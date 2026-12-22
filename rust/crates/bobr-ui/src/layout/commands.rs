@@ -27,6 +27,15 @@ actions!(
         Preferences,
         CommandPalette,
         Quit,
+        NewConnection,
+        Connect,
+        Reconnect,
+        Disconnect,
+        Commit,
+        Rollback,
+        AutoCommit,
+        ManualCommit,
+        TransactionLog,
     ]
 );
 
@@ -66,7 +75,7 @@ fn entry(key: &'static str, action: impl Action) -> Option<Entry> {
 }
 
 /// `None` is a separator.
-fn catalog() -> [(&'static str, Vec<Option<Entry>>); 4] {
+fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
     [
         (
             "menu.file",
@@ -93,6 +102,21 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 4] {
             ],
         ),
         ("menu.edit", vec![entry("command.preferences", Preferences)]),
+        (
+            "menu.database",
+            vec![
+                entry("command.new_connection", NewConnection),
+                entry("command.connect", Connect),
+                entry("command.reconnect", Reconnect),
+                entry("command.disconnect", Disconnect),
+                None,
+                entry("command.commit", Commit),
+                entry("command.rollback", Rollback),
+                entry("command.auto_commit", AutoCommit),
+                entry("command.manual_commit", ManualCommit),
+                entry("command.transaction_log", TransactionLog),
+            ],
+        ),
         ("menu.help", vec![entry("command.palette", CommandPalette)]),
     ]
 }
@@ -112,7 +136,9 @@ pub(crate) fn all() -> Vec<(String, Box<dyn Action>)> {
 /// File, Edit, …, Window, Help.
 pub(crate) fn set_menus(cx: &mut App) {
     let mut catalog = catalog();
+    // To File, Edit, Database, Window, Help
     catalog.swap(1, 2);
+    catalog.swap(2, 3);
     let menus = catalog
         .into_iter()
         .map(|(title, entries)| {

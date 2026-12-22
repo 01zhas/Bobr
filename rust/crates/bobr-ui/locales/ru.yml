@@ -61,3 +61,21 @@ settings.light: Светлое
 settings.dark: Тёмное
 settings.language: Язык
 settings.scale: Масштаб
+menu.database: "База данных"
+command.new_connection: "Новое соединение"
+command.connect: "Подключить"
+command.reconnect: "Переподключить"
+command.disconnect: "Отключить"
+command.commit: "Commit"
+command.rollback: "Rollback"
+command.auto_commit: "Автокоммит"
+command.manual_commit: "Ручной коммит"
+command.transaction_log: "Журнал транзакций"
+toolbar.sql: "SQL"
+toolbar.transaction_mode: "Режим транзакций"
+toolbar.manual: "Ручной"
+toolbar.connection: "Текущее соединение"
+toolbar.no_connection: "<нет>"
+toolbar.schema: "Текущая схема"
+status.writable: "Запись"
+status.insert: "Вставка"
