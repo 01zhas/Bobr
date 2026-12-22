@@ -21,13 +21,16 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 quick-xml = "0.41"
 serde = "1"
 serde_json = "1"
+# The JDBC worker process, its providers and SQL rules
+bobr-jdbc = { path = "../bobr-jdbc" }
+bobr-providers = { path = "../bobr-providers" }
+bobr-sql = { path = "../bobr-sql" }
 # Encodings of script files, already part of the tree
 encoding_rs = "0.8"
 # The client's own workspace copy: scripts, tabs and unsaved buffers
 bobr-workspace = { path = "../bobr-workspace" }
 # Proposals, errors and formatting of the editor
 bobr-catalog = { path = "../bobr-catalog" }
-bobr-sql = { path = "../bobr-sql" }
 # The types of the completion interface of GPUI Kit, the version it uses
 lsp-types = { version = "0.97", features = ["proposed"] }
 anyhow = "1"

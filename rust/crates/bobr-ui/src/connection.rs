@@ -1,0 +1,224 @@
+//! The active connection of the window: what the SQL console, the navigator, the wizard and the
+//! completion ask before they reach a database.
+//!
+//! ```ignore
+//! let connections = connection::global(cx);
+//! cx.subscribe(&connections, |_, _, _: &ConnectionEvent, cx| ...);
+//! if let Some(active) = connections.read(cx).active() {
+//!     // `active.worker` and `active.session` on a background task
+//! }
+//! ```
+//!
+//! Calls of the worker block, so they belong to `cx.background_spawn`. A password comes from the
+//! form, is handed to the driver and is kept nowhere else.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use bobr_jdbc::protocol::Message;
+use bobr_jdbc::supervisor::{Launch, Session, Supervisor};
+use bobr_providers::{Driver, DriverRegistry, Password, Settings};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, EventEmitter, Global};
+use serde_json::Value;
+
+const CONNECT_WAIT: Duration = Duration::from_secs(60);
+
+/// What the client needs to start the JDBC worker.
+#[derive(Debug, Clone)]
+pub struct Java {
+    pub java: PathBuf,
+    /// The classes or the jar of the worker.
+    pub worker: PathBuf,
+    /// The folder with the jars of the drivers.
+    pub drivers: PathBuf,
+}
+
+impl Java {
+    /// `JAVA_HOME`, `BOBR_JDBC_WORKER` and `BOBR_JDBC_DRIVERS`, with `jdbc-worker` and `drivers`
+    /// in the data folder of the client when they are not set.
+    pub fn from_environment(data: &Path) -> Self {
+        let path = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        Self {
+            java: path("JAVA_HOME").map_or_else(|| "java".into(), |home| home.join("bin/java")),
+            worker: path("BOBR_JDBC_WORKER").unwrap_or_else(|| data.join("jdbc-worker")),
+            drivers: path("BOBR_JDBC_DRIVERS").unwrap_or_else(|| data.join("drivers")),
+        }
+    }
+
+    fn jars(&self) -> Vec<String> {
+        let entries = std::fs::read_dir(&self.drivers).into_iter().flatten();
+        let mut jars: Vec<String> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == "jar"))
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        jars.sort();
+        jars
+    }
+}
+
+/// A connection profile of the workspace.
+#[derive(Debug, Clone)]
+pub struct Profile {
+    pub project: String,
+    pub id: String,
+    pub name: String,
+    pub driver: String,
+    pub settings: Settings,
+}
+
+/// The profiles of the state of the workspace, by project and name.
+pub fn profiles(state: &Value) -> Vec<Profile> {
+    let projects = state["projects"].as_object().into_iter().flatten();
+    let mut found: Vec<Profile> = projects
+        .flat_map(|(project, content)| {
+            let profiles = content["profiles"].as_object().into_iter().flatten();
+            profiles.map(move |(id, profile)| {
+                let configuration = &profile["configuration"];
+                let text = |key: &str| configuration[key].as_str().map(str::to_owned);
+                let properties = configuration["properties"]
+                    .as_object()
+                    .into_iter()
+                    .flatten();
+                Profile {
+                    project: project.clone(),
+                    id: id.clone(),
+                    name: profile["name"].as_str().unwrap_or(id).to_owned(),
+                    driver: profile["driver"].as_str().unwrap_or_default().to_owned(),
+                    settings: Settings {
+                        host: text("host"),
+                        port: text("port"),
+                        database: text("database"),
+                        server: text("server"),
+                        user: text("user"),
+                        url: text("url"),
+                        properties: properties
+                            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                            .collect(),
+                    },
+                }
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| (&a.project, &a.name).cmp(&(&b.project, &b.name)));
+    found
+}
+
+/// An open connection.
+pub struct Active {
+    pub name: String,
+    /// Its `provider` and `dialect` say how to read it.
+    pub driver: Driver,
+    pub worker: Arc<Supervisor>,
+    pub session: Session,
+    /// Grows with each connection, so that late answers of an earlier one are told apart.
+    pub generation: u64,
+}
+
+/// Connects and waits for the answer. The error is for the user; it may quote the database.
+pub fn open(
+    java: &Java,
+    profile: &Profile,
+    password: Option<Password>,
+    generation: u64,
+) -> Result<Active, String> {
+    let drivers = DriverRegistry::built_in();
+    let driver = drivers
+        .get(&profile.driver)
+        .ok_or_else(|| format!("No driver {}", profile.driver))?;
+    let connection = driver
+        .connection(&profile.settings, password.as_ref(), java.jars())
+        .map_err(|error| error.to_string())?;
+    let worker = Arc::new(Supervisor::new(Launch {
+        java: java.java.clone(),
+        classpath: java.worker.clone(),
+        options: vec!["-Xmx512m".to_owned()],
+        start_timeout: CONNECT_WAIT,
+    }));
+    let mut request = worker
+        .open(|request| connection.message(request, true))
+        .map_err(|gone| gone.error.to_string())?;
+    let reply = request
+        .next_timeout(CONNECT_WAIT)
+        .ok_or("The database did not answer in time")?
+        .map_err(|gone| gone.error.to_string())?;
+    match request.session(&reply) {
+        Some(session) => Ok(Active {
+            name: profile.name.clone(),
+            driver: driver.clone(),
+            worker,
+            session,
+            generation,
+        }),
+        None => Err(match reply {
+            Message::Failed(failure) => failure.message.0,
+            _ => "The worker did not connect".to_owned(),
+        }),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectionEvent;
+
+#[derive(Default)]
+pub struct Connections {
+    active: Option<Arc<Active>>,
+}
+
+impl EventEmitter<ConnectionEvent> for Connections {}
+
+impl Connections {
+    pub fn active(&self) -> Option<Arc<Active>> {
+        self.active.clone()
+    }
+
+    /// Makes another connection the active one, or none. The one before is closed.
+    pub fn set(&mut self, active: Option<Active>, cx: &mut Context<Self>) {
+        if let Some(before) = std::mem::replace(&mut self.active, active.map(Arc::new)) {
+            cx.background_spawn(async move { before.worker.stop(Duration::from_secs(5)) })
+                .detach();
+        }
+        cx.emit(ConnectionEvent);
+        cx.notify();
+    }
+}
+
+struct Shared(Entity<Connections>);
+
+impl Global for Shared {}
+
+/// The one [`Connections`] of the application.
+pub fn global(cx: &mut App) -> Entity<Connections> {
+    if let Some(shared) = cx.try_global::<Shared>() {
+        return shared.0.clone();
+    }
+    let connections = cx.new(|_| Connections::default());
+    cx.set_global(Shared(connections.clone()));
+    connections
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profiles_are_read_from_the_workspace_state() {
+        let state = serde_json::json!({"projects": {"General": {"profiles": {
+            "p1": {"name": "local", "driver": "postgres-jdbc", "configuration": {
+                "host": "localhost", "port": "5432", "database": "db",
+                "properties": {"ssl": "true"}}},
+        }}}});
+        let found = profiles(&state);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "local");
+        assert_eq!(found[0].settings.port.as_deref(), Some("5432"));
+        assert_eq!(
+            found[0].settings.properties,
+            [("ssl".into(), "true".into())]
+        );
+        assert!(profiles(&Value::Null).is_empty());
+    }
+}
