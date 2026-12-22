@@ -24,6 +24,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 use super::data::Data;
+use super::terminal::{TERMINAL, TerminalPanel};
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent, metadata};
 use crate::editor::view::{SqlEditor, SqlEditorEvent};
@@ -86,6 +87,9 @@ pub(crate) fn register(cx: &mut App) {
     }
     register_panel(cx, LOG, |_, _, cx| {
         panel_handle(cx.new(|cx| ToolPanel::new(LOG, cx)))
+    });
+    register_panel(cx, TERMINAL, |_, _, cx| {
+        panel_handle(cx.new(TerminalPanel::new))
     });
     register_panel(cx, results::PANEL, |_, window, cx| {
         panel_handle(cx.new(|cx| ResultsView::new(window, cx)))
@@ -220,6 +224,8 @@ pub struct EditorPanel {
     pub(crate) source: Source,
     /// The connection the user chose for this tab, over that of the script.
     pub(super) chosen: Option<String>,
+    /// The text of the SQL terminal of the tab, when it is on.
+    pub(super) terminal: Option<String>,
     /// The name of the recovery buffer.
     pub(crate) buffer: String,
     /// The text of the file when it was read or saved last.
@@ -354,12 +360,18 @@ impl EditorPanel {
             editor,
             generation: None,
             chosen: None,
+            terminal: None,
             state,
             dirty,
             pinned: false,
             autosave: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The text of the SQL terminal of the tab, when it is on.
+    pub fn terminal_text(&self) -> Option<&str> {
+        self.terminal.as_deref()
     }
 
     /// The open connection of this tab; the active one for a tab without its own.

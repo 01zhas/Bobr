@@ -42,6 +42,7 @@ actions!(
         ExecuteNewTab,
         ExplainPlan,
         QueryHistory,
+        SqlTerminal,
     ]
 );
 
@@ -129,6 +130,7 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
                 entry("command.execute_new_tab", ExecuteNewTab),
                 entry("command.explain", ExplainPlan),
                 entry("command.history", QueryHistory),
+                entry("command.terminal", SqlTerminal),
                 None,
                 entry("command.commit", Commit),
                 entry("command.rollback", Rollback),

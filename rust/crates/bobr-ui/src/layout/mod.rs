@@ -5,6 +5,7 @@ pub mod commands;
 pub mod data;
 pub mod panels;
 pub mod status;
+mod terminal;
 pub mod toolbar;
 pub mod value;
 mod window;

@@ -26,6 +26,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, WeakEntity, Window};
 
 use super::super::commands::*;
+use super::super::terminal::{self, TerminalPanel};
 use super::super::toolbar::Session;
 use super::{EditorPanel, MainWindow, Shared, Source, history, save};
 use crate::connection::{self, Active, Java, Profile};
@@ -56,6 +57,8 @@ pub(super) struct Console {
     /// The result which still has rows, and the number of its tab.
     open: Option<(usize, Execution)>,
     variables: Variables,
+    /// The panel of the SQL terminal, once it was opened.
+    terminal: Option<WeakEntity<TerminalPanel>>,
 }
 
 impl Console {
@@ -69,6 +72,7 @@ impl Console {
             tabs: Vec::new(),
             open: None,
             variables: Variables::default(),
+            terminal: None,
         }
     }
 
@@ -709,6 +713,7 @@ impl MainWindow {
         let cancel = Arc::new(AtomicBool::new(false));
         self.console.running = Some(cancel.clone());
         let started = Instant::now();
+        let editor = Self::active_editor(cx).map(|editor| editor.downgrade());
         let task = cx.background_spawn(async move {
             let ran = run(&active, &job, &mut variables, &cancel);
             (ran, variables)
@@ -720,6 +725,9 @@ impl MainWindow {
                 match ran {
                     Some(ran) => {
                         this.console.variables = variables;
+                        if let Some(editor) = &editor {
+                            this.print(editor, &request.text, &ran, cx);
+                        }
                         this.finished(ran, request, started.elapsed(), window, cx);
                     }
                     None => this.confirm_dangerous(request, window, cx),
@@ -1043,6 +1051,71 @@ impl MainWindow {
         // statement, which the usual question then covers.
         let approved = !statement.contains(';');
         self.send(request, approved, window, cx);
+    }
+
+    /// Turns the SQL terminal of the current tab on or off.
+    pub(super) fn sql_terminal(
+        &mut self,
+        _: &SqlTerminal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = Self::active_editor(cx) else {
+            return;
+        };
+        let on = editor.read(cx).terminal.is_none();
+        editor.update(cx, |editor, _| editor.terminal = on.then(String::new));
+        if on {
+            self.show_terminal(window, cx);
+        } else if let Some(panel) = self.console.terminal.take().and_then(|p| p.upgrade()) {
+            self.area
+                .update(cx, |area, cx| area.remove_panel(panel, window, cx));
+        }
+        cx.update_global::<Shared, _>(|_, _| {});
+    }
+
+    fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The lower area with its results has to be there
+        self.main_results(window, cx);
+        let shown = self.console.terminal.as_ref().and_then(WeakEntity::upgrade);
+        let panel = shown.unwrap_or_else(|| {
+            let panel = cx.new(TerminalPanel::new);
+            self.console.terminal = Some(panel.downgrade());
+            let handle = panel_handle(panel.clone());
+            self.area.update(cx, |area, cx| {
+                area.add_panel_view(handle, DockPlacement::Bottom, None, window, cx)
+            });
+            panel
+        });
+        let id = panel_handle(panel).panel_id(cx);
+        self.area
+            .update(cx, |area, cx| area.select_panel(id, window, cx));
+    }
+
+    /// Writes what a run answered to the terminal of its tab, if that is on.
+    fn print(&mut self, editor: &WeakEntity<EditorPanel>, sql: &str, ran: &Ran, cx: &mut App) {
+        let Some(editor) = editor.upgrade() else {
+            return;
+        };
+        if editor.read(cx).terminal.is_none() {
+            return;
+        }
+        let mut text = format!("> {}\n", sql.trim());
+        for result in &ran.results {
+            text += &terminal::table(&result.columns, &result.rows);
+            text += &format!("{}: {}\n", tr("console.fetched"), result.rows.len());
+        }
+        for message in &ran.messages {
+            text += message;
+            text.push('\n');
+        }
+        text.push('\n');
+        editor.update(cx, |editor, _| {
+            if let Some(kept) = &mut editor.terminal {
+                terminal::append(kept, &text);
+            }
+        });
+        cx.update_global::<Shared, _>(|_, _| {});
     }
 
     pub(super) fn execute_new_tab(

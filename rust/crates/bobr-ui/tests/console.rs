@@ -273,6 +273,23 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     assert_eq!(rows(cx, &main), [["Int(3)"]]);
     dispatch(cx, window, commands::Rollback);
 
+    // The SQL terminal keeps the answers of its tab as text
+    dispatch(cx, window, commands::SqlTerminal);
+    script(
+        cx,
+        window,
+        "select 7 as seven;\ndelete from t where id = -1;",
+    );
+    let text = cx.update(|cx| {
+        let editor = MainWindow::active_editor(cx).unwrap();
+        editor.read(cx).terminal_text().map(str::to_owned)
+    });
+    let text = text.expect("the terminal is on");
+    assert!(text.contains("seven|\n-----+\n7    |\n"), "{text}");
+    assert!(text.contains("Updated rows: 0"), "{text}");
+    dispatch(cx, window, commands::SqlTerminal);
+    dispatch(cx, window, commands::Rollback);
+
     dispatch(cx, window, commands::Disconnect);
     assert_eq!(pending(cx, &main), (false, 0));
 }
