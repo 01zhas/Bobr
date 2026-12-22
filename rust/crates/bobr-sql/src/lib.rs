@@ -7,6 +7,7 @@
 
 pub mod analysis;
 pub mod completion;
+pub mod format;
 mod profile;
 mod scanner;
 mod splitter;

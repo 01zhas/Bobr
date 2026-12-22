@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 pub(crate) struct CharSet(Vec<(u16, u16)>);
 
 impl CharSet {
-    fn parse(ranges: &str) -> Self {
+    pub fn parse(ranges: &str) -> Self {
         let code = |hex: &str| u16::from_str_radix(hex, 16).expect("profile range");
         CharSet(
             ranges

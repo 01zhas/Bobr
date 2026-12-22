@@ -127,6 +127,13 @@ impl<'a> Offsets<'a> {
 
 /// The tokens up to the end, or up to the unclosed literal or comment with its diagnostic.
 pub(crate) fn tokenize(grammar: Grammar, sql: &str) -> (Vec<Lexeme>, Option<Diagnostic>) {
+    let (mut lexemes, diagnostic) = tokenize_all(grammar, sql);
+    lexemes.retain(|l| !matches!(l.token, Token::Whitespace(_)));
+    (lexemes, diagnostic)
+}
+
+/// As [`tokenize`], with the blanks and comments.
+pub(crate) fn tokenize_all(grammar: Grammar, sql: &str) -> (Vec<Lexeme>, Option<Diagnostic>) {
     let mut tokens: Vec<TokenWithSpan> = Vec::new();
     let error = Tokenizer::new(grammar.dialect(), sql)
         .with_unescape(false)
@@ -149,7 +156,7 @@ pub(crate) fn tokenize(grammar: Grammar, sql: &str) -> (Vec<Lexeme>, Option<Diag
     let lexemes = tokens
         .into_iter()
         .zip(starts.into_iter().zip(ends))
-        .filter(|(t, _)| !matches!(t.token, Token::Whitespace(_) | Token::EOF))
+        .filter(|(t, _)| !matches!(t.token, Token::EOF))
         .map(|(t, (start, end))| Lexeme {
             token: t.token,
             start,
