@@ -14,7 +14,7 @@ objects.empty: There are none
 objects.partial: The list is not complete
 objects.denied: No access
 objects.failed: Could not be read
-objects.unsupported: Dependencies are not read by this version yet.
+objects.unsupported: "Dependencies of functions are not read by this version yet."
 objects.property.name: Name
 objects.property.property: Property
 objects.property.value: Value
@@ -64,3 +64,6 @@ objects.refused.empty: "Fill in the fields."
 objects.refused.unread: "The object is not read yet."
 objects.refused.type: "A type may not hold ; or a comment."
 objects.refused.privilege: "No such privilege for this object."
+objects.page.compare: "Compare"
+objects.field.other_schema: "Other schema"
+objects.compare.hint: "Type the name of another schema and press Compare."

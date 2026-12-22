@@ -3,7 +3,10 @@
 //!
 //! ```sh
 //! cargo run --example objects -- localhost 5432 postgres postgres public table orders
+//! cargo run --example objects -- localhost 5432 postgres postgres public schema other
 //! ```
+//!
+//! With `schema` the last argument is the schema to compare with.
 //!
 //! The password, if the server asks for one, is read from `PGPASSWORD`.
 
@@ -17,7 +20,7 @@ use bobr_jdbc::supervisor::{Launch, Session, Supervisor};
 use bobr_providers::{DriverRegistry, pg};
 use bobr_ui::components::assets::Assets;
 use bobr_ui::layout::{self, MainWindow, data::Data};
-use bobr_ui::objects::{ObjectRef, pg::PgSource};
+use bobr_ui::objects::{ObjectRef, Page, pg::PgSource};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, WindowBounds, WindowOptions};
 
@@ -49,13 +52,14 @@ fn connect(worker: &Supervisor, values: &BTreeMap<String, String>) -> Session {
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let [host, port, database, user, schema, kind, name] = arguments.as_slice() else {
-        panic!("host port database user schema table|view|function name");
+        panic!("host port database user schema table|view|function|schema name");
     };
     let kind = match kind.as_str() {
         "table" => ObjectKind::Table,
         "view" => ObjectKind::View,
         "function" => ObjectKind::Procedure,
-        other => panic!("table, view or function, not {other}"),
+        "schema" => ObjectKind::Schema,
+        other => panic!("table, view, function or schema, not {other}"),
     };
     let mut values: BTreeMap<String, String> = [
         ("host", host),
@@ -76,7 +80,11 @@ fn main() {
     }));
     let session = connect(&worker, &values);
     let source = Arc::new(PgSource::new(worker, session, TIMEOUT));
-    let object = ObjectRef::new(kind, schema, name);
+    let other = (kind == ObjectKind::Schema).then(|| name.clone());
+    let object = match &other {
+        Some(_) => ObjectRef::new(kind, schema, schema),
+        None => ObjectRef::new(kind, schema, name),
+    };
     let directory = std::env::temp_dir().join("bobr-objects-example");
 
     gpui_kit::application()
@@ -94,7 +102,12 @@ fn main() {
             gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| {
                     let mut main = MainWindow::new(data, window, cx);
-                    main.open_object(object, source, window, cx);
+                    let panel = main.open_object(object, source, window, cx);
+                    let view = panel.read(cx).view().cloned();
+                    if let (Some(view), Some(other)) = (view, other) {
+                        view.update(cx, |view, cx| view.compare_with(&other, window, cx));
+                        debug_assert_eq!(view.read(cx).page(), Page::Compare);
+                    }
                     main
                 })
             })

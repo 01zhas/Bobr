@@ -2,11 +2,12 @@
 
 use std::sync::{Arc, Mutex};
 
+use bobr_catalog::compare::{Column, Name, Schema as Snapshot, Table};
 use bobr_catalog::{Answer, Object, ObjectKind, Request, Segment};
 use bobr_core::{Error, ErrorCode};
 use bobr_ui::layout::{self, MainWindow, data::Data};
 use bobr_ui::objects::{
-    Action, Content, ObjectRef, ObjectView, Page, Sheet, Source, key_columns, statement,
+    Action, Content, ObjectRef, ObjectView, Page, Sheet, Source, compare, key_columns, statement,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{Entity, TestAppContext, px, size};
@@ -70,6 +71,14 @@ impl Source for Fake {
     fn ddl(&self, _: &ObjectRef) -> Result<String, Error> {
         *self.scripts.lock().unwrap() += 1;
         Ok("CREATE TABLE public.orders (\n    id integer\n);\n".to_owned())
+    }
+
+    fn snapshot(&self, schema: &str) -> Result<Snapshot, Error> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((vec![schema.to_owned()], Request::List(ObjectKind::Schema)));
+        Ok(both())
     }
 
     fn apply(&self, sql: &str) -> Result<(), Error> {
@@ -179,10 +188,11 @@ fn pages_are_read_when_shown_and_again_after_refresh(cx: &mut TestAppContext) {
         Content::Denied(_)
     ));
     assert_eq!(show(cx, window, &view, Page::Triggers), Content::Empty);
-    assert_eq!(
+    // the fake snapshot has nothing which reads this table: still not called empty
+    assert!(matches!(
         show(cx, window, &view, Page::Dependencies),
-        Content::Unsupported
-    );
+        Content::Rows { partial: true, .. }
+    ));
     assert_eq!(*source.scripts.lock().unwrap(), 0);
     assert!(matches!(
         show(cx, window, &view, Page::Ddl),
@@ -337,4 +347,80 @@ fn a_change_runs_only_when_confirmed(cx: &mut TestAppContext) {
         view.confirm(window, cx);
     });
     assert!(cx.update(|cx| view.read(cx).is_dropped()));
+}
+
+/// Schemas `a` and `b` with the same table, `a` also with an index and another column.
+fn both() -> Snapshot {
+    let mut snapshot = Snapshot::default();
+    for schema in ["a", "b"] {
+        snapshot.namespaces.insert(schema.to_owned());
+        let mut table = Table {
+            columns: vec![Column {
+                name: "id".into(),
+                data_type: "integer".into(),
+                ..Column::default()
+            }],
+            ..Table::default()
+        };
+        table.indexes.insert(
+            "i".into(),
+            format!("CREATE INDEX i ON {schema}.t USING btree (id)"),
+        );
+        snapshot.tables.insert(Name::new(schema, "t"), table);
+    }
+    snapshot
+}
+
+#[test]
+fn equal_schemas_have_no_differences_whatever_their_names() {
+    let text = compare(both(), "a", both(), "b");
+    assert!(text.contains("-- No differences."), "{text}");
+}
+
+#[test]
+fn differences_change_only_the_other_schema() {
+    let mut this = both();
+    let table = this.tables.get_mut(&Name::new("a", "t")).unwrap();
+    table.columns.push(Column {
+        name: "note".into(),
+        data_type: "text".into(),
+        ..Column::default()
+    });
+    let mut other = both();
+    other.tables.insert(Name::new("b", "old"), Table::default());
+    let text = compare(this, "a", other, "b");
+    assert!(
+        text.contains(r#"ALTER TABLE "b"."t" ADD COLUMN "note" text"#),
+        "{text}"
+    );
+    assert!(text.contains("-- destroys data\nDROP TABLE"), "{text}");
+    assert!(!text.contains(r#""a"."t""#), "{text}");
+}
+
+#[gpui_kit::test]
+fn a_schema_is_compared_without_running_anything(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let source = Arc::new(Fake::default());
+    let mut view = None;
+    let window = cx.open_window(size(px(900.), px(600.)), |window, cx| {
+        let object = ObjectRef::new(ObjectKind::Schema, "a", "a");
+        let new = cx.new(|cx| ObjectView::new(object, source.clone(), window, cx));
+        view = Some(new.clone());
+        gpui_kit::base::Root::new(new, window, cx)
+    });
+    let view = view.unwrap();
+    assert_eq!(
+        show(cx, window.into(), &view, Page::Compare),
+        Content::Empty
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |view, cx| view.compare_with("b", window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let Content::Script(text) = cx.update(|cx| view.read(cx).content().clone()) else {
+        panic!("a script");
+    };
+    assert!(text.contains("-- No differences."), "{text}");
+    assert!(source.applied.lock().unwrap().is_empty());
 }

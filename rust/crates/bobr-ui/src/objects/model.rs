@@ -43,6 +43,7 @@ pub enum Page {
     Dependencies,
     Privileges,
     Ddl,
+    Compare,
 }
 
 impl Page {
@@ -63,6 +64,7 @@ impl Page {
             ],
             ObjectKind::View => &[Properties, Columns, Triggers, Dependencies, Privileges, Ddl],
             ObjectKind::Procedure => &[Properties, Dependencies, Privileges, Ddl],
+            ObjectKind::Schema => &[Properties, Compare],
             _ => &[Properties],
         }
     }
@@ -79,6 +81,7 @@ impl Page {
             Page::Dependencies => "objects.page.dependencies",
             Page::Privileges => "objects.page.privileges",
             Page::Ddl => "objects.page.ddl",
+            Page::Compare => "objects.page.compare",
         }
     }
 
@@ -100,7 +103,7 @@ impl Page {
             Page::Partitions => list(ObjectKind::Partition),
             Page::Triggers => list(ObjectKind::Trigger),
             Page::Privileges => list(ObjectKind::Privilege),
-            Page::Dependencies | Page::Ddl => None,
+            Page::Dependencies | Page::Ddl | Page::Compare => None,
         }
     }
 }
