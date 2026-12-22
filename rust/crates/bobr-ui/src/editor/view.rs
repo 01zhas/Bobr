@@ -20,21 +20,35 @@
 
 use std::hash::{DefaultHasher, Hasher};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
+use bobr_sql::Dialect;
+use bobr_sql::analysis::Diagnostic;
+use bobr_sql::format::{self, Edit};
 use encoding_rs::Encoding;
+use gpui_kit::component::highlighter::{Diagnostic as Mark, DiagnosticSeverity};
 use gpui_kit::component::input::{
     Editor, EditorState, GutterDecoration, GutterDecorationCollection, InputEvent, Rope,
-    RopeExt as _,
+    RopeExt as _, ShowCompletions,
 };
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, EventEmitter, KeyBinding, Window, actions, div};
+use gpui_kit::{App, Context, Entity, EventEmitter, KeyBinding, Task, Window, actions, div};
 
 use super::buffer::{Document, FileError, LARGE};
+use super::language::{self, Analyzer, LIMIT, Language, Provider};
 use crate::i18n::tr;
 use crate::primary;
 
-actions!(sql_editor, [Save, ToggleBookmark, NextBookmark]);
+actions!(
+    sql_editor,
+    [Save, ToggleBookmark, NextBookmark, Format, OpenObject]
+);
+
+/// Errors are looked for when typing pauses.
+const PAUSE: Duration = Duration::from_millis(300);
 
 const CONTEXT: &str = "BobrSqlEditor";
 
@@ -44,6 +58,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("s"), Save, Some(CONTEXT)),
         KeyBinding::new(primary!("f2"), ToggleBookmark, Some(CONTEXT)),
         KeyBinding::new("f2", NextBookmark, Some(CONTEXT)),
+        KeyBinding::new(primary!("shift-f"), Format, Some(CONTEXT)),
+        KeyBinding::new("f4", OpenObject, Some(CONTEXT)),
+        KeyBinding::new("ctrl-space", ShowCompletions, Some(CONTEXT)),
     ]);
 }
 
@@ -53,6 +70,10 @@ pub enum SqlEditorEvent {
     Changed(u64),
     /// Saving did not happen. The file and the text are as they were.
     SaveFailed(FileError),
+    /// The formatter left the text as it was, with the reason.
+    FormatRefused(Diagnostic),
+    /// The person asked for the object named at the cursor; the host knows where it is.
+    OpenObject(Vec<String>),
 }
 
 pub struct SqlEditor {
@@ -63,6 +84,14 @@ pub struct SqlEditor {
     dirty: bool,
     revision: u64,
     bookmarks: GutterDecorationCollection,
+    dialect: Option<Dialect>,
+    analyzer: Option<Analyzer>,
+    /// Shared with the providers of the language, see [`Provider::epoch`].
+    epoch: Arc<AtomicU64>,
+    diagnostics: Vec<Diagnostic>,
+    /// The waiting or running search for errors; replacing it cancels it.
+    analysis: Task<()>,
+    signature: Option<String>,
 }
 
 impl EventEmitter<SqlEditorEvent> for SqlEditor {}
@@ -94,6 +123,8 @@ impl SqlEditor {
                 this.dirty = text.len() != this.saved.0 || hash(text) != this.saved;
                 this.revision += 1;
                 cx.emit(SqlEditorEvent::Changed(this.revision));
+                this.signature = None;
+                this.analyze(cx);
                 cx.notify();
             }
         })
@@ -110,6 +141,12 @@ impl SqlEditor {
             dirty: false,
             revision: 0,
             bookmarks,
+            dialect: None,
+            analyzer: None,
+            epoch: Arc::default(),
+            diagnostics: Vec::new(),
+            analysis: Task::ready(()),
+            signature: None,
         }
     }
 
@@ -122,6 +159,13 @@ impl SqlEditor {
         cx: &mut Context<Self>,
     ) -> Result<(), FileError> {
         let (document, text) = Document::open(path, encoding)?;
+        self.document = Some(document);
+        self.set_text(text, window, cx);
+        Ok(())
+    }
+
+    /// Puts in the text of a host which reads and writes the file itself.
+    pub fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let large = text.len() > LARGE;
         self.bookmarks.set(Vec::new(), cx);
         self.state.update(cx, |state, cx| {
@@ -130,13 +174,155 @@ impl SqlEditor {
             state.set_folding(!large, window, cx);
             state.set_value(text, window, cx);
         });
-        self.document = Some(document);
         self.saved = hash(self.state.read(cx).text());
         self.dirty = false;
         self.revision += 1;
         cx.emit(SqlEditorEvent::Changed(self.revision));
+        self.analyze(cx);
         cx.notify();
-        Ok(())
+    }
+
+    /// Sets the dialect and the connection of the script. Call it again when either changes:
+    /// answers asked for before are not shown.
+    pub fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
+        self.epoch.fetch_add(1, Ordering::Relaxed);
+        let dialect = language.dialect;
+        let analyzer = language::analyzer(dialect);
+        let provider = language.connection.map(|source| {
+            language::provider(Provider {
+                dialect,
+                analyzer: analyzer.clone(),
+                source,
+                epoch: self.epoch.clone(),
+                editor: cx.weak_entity(),
+            })
+        });
+        self.state.update(cx, |state, cx| {
+            state.lsp_mut().completion_provider = provider;
+            // setting the selection closes the list and drops the hint of the old connection
+            state.set_selected_range(state.selected_range(), cx);
+        });
+        self.dialect = Some(dialect);
+        self.analyzer = Some(analyzer);
+        self.signature = None;
+        self.analyze(cx);
+        cx.notify();
+    }
+
+    /// Errors found in the current text.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
+    /// Asks the host to show the object named at the cursor.
+    pub fn open_object(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let name = language::name_at(state.text(), state.cursor());
+        if !name.is_empty() {
+            cx.emit(SqlEditorEvent::OpenObject(name));
+        }
+    }
+
+    pub(super) fn show_signature(&mut self, signature: Option<String>, cx: &mut Context<Self>) {
+        self.signature = signature;
+        cx.notify();
+    }
+
+    fn analyze(&mut self, cx: &mut Context<Self>) {
+        let Some(analyzer) = self.analyzer.clone() else {
+            return;
+        };
+        let (revision, text) = self.snapshot(cx);
+        self.analysis = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let found = cx.background_executor().spawn(async move {
+                if text.len() > LIMIT {
+                    return (text, Vec::new());
+                }
+                let script = text.to_string();
+                let mut document = analyzer.lock().unwrap_or_else(|p| p.into_inner());
+                document.update(&script);
+                let found: Vec<Diagnostic> = document.diagnostics().collect();
+                (text, found)
+            });
+            let (text, found) = found.await;
+            // the editor may be closed by now
+            let _ = this.update(cx, |this, cx| this.mark_errors(revision, &text, found, cx));
+        });
+    }
+
+    fn mark_errors(
+        &mut self,
+        revision: u64,
+        text: &Rope,
+        found: Vec<Diagnostic>,
+        cx: &mut Context<Self>,
+    ) {
+        if revision != self.revision {
+            return;
+        }
+        let position = |offset| text.offset_to_position(text.offset_utf16_to_offset(offset));
+        self.state.update(cx, |state, cx| {
+            if let Some(set) = state.diagnostics_mut() {
+                set.reset(text);
+                set.extend(found.iter().map(|d| {
+                    Mark::new(
+                        position(d.offset)..position(d.offset + d.length.max(1)),
+                        d.message.clone(),
+                    )
+                    .with_severity(DiagnosticSeverity::Error)
+                }));
+            }
+            cx.notify();
+        });
+        self.diagnostics = found;
+        cx.notify();
+    }
+
+    /// Formats the selection, or without one the whole script, as one step of undo.
+    pub fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialect) = self.dialect else {
+            return;
+        };
+        let state = self.state.read(cx);
+        let text = state.text();
+        let selected = state.selected_range();
+        let selection = (!selected.is_empty()).then(|| {
+            text.offset_to_offset_utf16(selected.start)..text.offset_to_offset_utf16(selected.end)
+        });
+        let cursor = text.offset_to_offset_utf16(state.cursor());
+        let script = text.to_string();
+        let options = format::Options::new(dialect);
+        match format::format(dialect, &script, selection, cursor, &options) {
+            Ok(formatted) => self.apply(&formatted.edits, formatted.cursor, window, cx),
+            Err(refused) => cx.emit(SqlEditorEvent::FormatRefused(refused)),
+        }
+    }
+
+    fn apply(
+        &mut self,
+        edits: &[Edit],
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if edits.is_empty() {
+            return;
+        }
+        self.state.update(cx, |state, cx| {
+            state.begin_undo_group();
+            // from the end, so that the offsets of the earlier edits stay
+            for edit in edits.iter().rev() {
+                let text = state.text();
+                let range =
+                    text.offset_utf16_to_offset(edit.start)..text.offset_utf16_to_offset(edit.end);
+                state.set_selected_range(range, cx);
+                state.replace(edit.text.clone(), window, cx);
+            }
+            state.end_undo_group();
+            let at = state.text().offset_utf16_to_offset(cursor);
+            state.set_selected_range(at..at, cx);
+        });
     }
 
     /// The first [`SqlEditor::save`] of a script without a file writes it to `path`.
@@ -252,7 +438,19 @@ impl SqlEditor {
             let end = if document.is_crlf() { "CRLF" } else { "LF" };
             status.push_str(&format!("   {}{bom}   {end}", document.encoding()));
         }
-        if self.dirty {
+        if !self.diagnostics.is_empty() {
+            status.push_str(&format!(
+                "   {}: {}",
+                tr("editor.errors"),
+                self.diagnostics.len()
+            ));
+        }
+        if let Some(signature) = &self.signature {
+            status.push_str("   ");
+            status.push_str(signature);
+        }
+        // a host which keeps the file shows this itself
+        if self.dirty && self.document.is_some() {
             status.push_str("   ");
             status.push_str(&tr("editor.modified"));
         }
@@ -272,6 +470,8 @@ impl Render for SqlEditor {
             }))
             .on_action(cx.listener(|this, _: &ToggleBookmark, _, cx| this.toggle_bookmark(cx)))
             .on_action(cx.listener(|this, _: &NextBookmark, _, cx| this.next_bookmark(cx)))
+            .on_action(cx.listener(|this, _: &OpenObject, _, cx| this.open_object(cx)))
+            .on_action(cx.listener(|this, _: &Format, window, cx| this.format(window, cx)))
             .child(
                 div()
                     .flex_1()

@@ -25,6 +25,12 @@ serde_json = "1"
 encoding_rs = "0.8"
 # The client's own workspace copy: scripts, tabs and unsaved buffers
 bobr-workspace = { path = "../bobr-workspace" }
+# Proposals, errors and formatting of the editor
+bobr-catalog = { path = "../bobr-catalog" }
+bobr-sql = { path = "../bobr-sql" }
+# The types of the completion interface of GPUI Kit, the version it uses
+lsp-types = { version = "0.97", features = ["proposed"] }
+anyhow = "1"
 
 [dev-dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["test-support"] }

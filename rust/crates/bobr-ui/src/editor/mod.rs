@@ -18,4 +18,5 @@
 //! The editor of SQL scripts. [`buffer`] is its file, [`view`] what the user sees.
 
 pub mod buffer;
+pub mod language;
 pub mod view;

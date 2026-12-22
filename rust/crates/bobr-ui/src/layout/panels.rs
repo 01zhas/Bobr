@@ -8,12 +8,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use bobr_sql::Dialect;
 use bobr_workspace::{Buffer, Stamp, write_atomic};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
     BasePanel, Panel, PanelEvent, PanelInfo, PanelState, panel_handle, register_panel,
 };
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
+use gpui_kit::component::input::{EditorState, InputEvent, Position};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -24,6 +25,8 @@ use serde_json::{Value, json};
 
 use super::data::Data;
 use crate::components::icon;
+use crate::editor::language::Language;
+use crate::editor::view::{SqlEditor, SqlEditorEvent};
 use crate::i18n::tr;
 use crate::results::{self, ResultsView};
 
@@ -264,7 +267,7 @@ pub(crate) enum SaveError {
     Failed(String),
 }
 
-/// A script editor. The text field is the code editor of GPUI Kit until BOBR-104.
+/// A script editor: a [`SqlEditor`] with the file and the recovery buffer of its tab.
 pub struct EditorPanel {
     pub(crate) source: Source,
     /// The name of the recovery buffer.
@@ -272,6 +275,8 @@ pub struct EditorPanel {
     /// The text of the file when it was read or saved last.
     saved: String,
     base: Option<Stamp>,
+    editor: Entity<SqlEditor>,
+    /// The text field of `editor`.
     pub(crate) state: Entity<EditorState>,
     pub(crate) dirty: bool,
     pub(crate) pinned: bool,
@@ -348,16 +353,29 @@ impl EditorPanel {
             None => saved.clone(),
         };
         let dirty = text != saved;
-        let state = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("sql")
-                .default_value(text)
+        let editor = cx.new(|cx| {
+            let mut editor = SqlEditor::new(window, cx);
+            editor.set_text(text, window, cx);
+            // The connection of the tab gives the proposals, BOBR-118
+            let language = Language {
+                dialect: Dialect::PostgreSql,
+                connection: None,
+            };
+            editor.set_language(language, cx);
+            editor
         });
+        let state = editor.read(cx).state().clone();
         let focus = state.focus_handle(cx);
         let subscriptions = vec![
             cx.subscribe_in(&state, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.changed(cx);
+                }
+            }),
+            cx.subscribe(&editor, |_, _, event, cx| {
+                if let SqlEditorEvent::FormatRefused(refused) = event {
+                    let message = refused.message.clone();
+                    cx.global_mut::<Shared>().log.push(message);
                 }
             }),
             cx.on_focus_in(&focus, window, |_, _, cx| {
@@ -373,6 +391,7 @@ impl EditorPanel {
             buffer,
             saved,
             base,
+            editor,
             state,
             dirty,
             pinned: false,
@@ -578,10 +597,6 @@ impl Focusable for EditorPanel {
 
 impl Render for EditorPanel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(
-            Editor::new(&self.state)
-                .h(gpui_kit::relative(1.))
-                .bordered(false),
-        )
+        div().size_full().child(self.editor.clone())
     }
 }
