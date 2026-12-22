@@ -54,6 +54,9 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual([f"bundle {P}ext.wmi: Rust check no/such.rs does not exist"],
                          self.edit_row(P + "ext.wmi", "checks", "no/such.rs"))
 
+    def test_excluded_module_is_accepted(self):
+        self.assertEqual([], self.edit_row(P + "ext.wmi", "state", "excluded"))
+
     def test_extension_points_need_a_known_fate_and_a_row(self):
         def edit(lines):
             return [line.replace("\texporter\t", "\tmagic\t") for line in lines
