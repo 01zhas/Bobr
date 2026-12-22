@@ -38,6 +38,25 @@ pub enum Value {
     },
     /// A value that Bobr cannot represent. See [`Opaque`].
     Opaque(Opaque),
+    /// A large object which stays with the driver. See [`Lob`].
+    Lob(Lob),
+}
+
+/// A large object: only its beginning is here, the rest is read through [`crate::LobSource`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lob {
+    /// The handle of the JVM side. It is valid while the page which brought it is loaded.
+    pub id: u64,
+    /// Bytes of binary content, characters of text, when the driver knows.
+    pub length: Option<u64>,
+    pub preview: LobPreview,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LobPreview {
+    Bytes(Vec<u8>),
+    /// Cut at a character boundary by the sender.
+    Text(String),
 }
 
 /// What is known about a value that has no type of its own here.

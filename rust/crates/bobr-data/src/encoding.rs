@@ -4,7 +4,7 @@
 
 use bobr_core::Error;
 
-use crate::{Date, DateTime, Decimal, Opaque, Time, UtcOffset, Value, invalid};
+use crate::{Date, DateTime, Decimal, Lob, LobPreview, Opaque, Time, UtcOffset, Value, invalid};
 
 /// Deeper nesting is refused, so that hostile data cannot exhaust the stack.
 const MAX_DEPTH: usize = 64;
@@ -13,6 +13,19 @@ impl Value {
     /// Appends the lossless binary form to `out`. Fails only on nesting beyond 64 levels.
     pub fn encode(&self, out: &mut Vec<u8>) -> Result<(), Error> {
         write(self, out, 0)
+    }
+
+    /// Reads the cells of a row, encoded one after another, which take the whole of `bytes`.
+    pub(crate) fn decode_row(bytes: &[u8], columns: usize) -> Result<Vec<Self>, Error> {
+        let mut reader = Reader(bytes);
+        let row = (0..columns)
+            .map(|_| reader.value(0))
+            .collect::<Result<_, _>>()?;
+        if reader.0.is_empty() {
+            Ok(row)
+        } else {
+            Err(invalid("Extra bytes after the encoded row"))
+        }
     }
 
     /// Reads a value that takes the whole of `bytes`.
@@ -108,6 +121,24 @@ fn write(value: &Value, out: &mut Vec<u8>, depth: usize) -> Result<(), Error> {
                 write(value, out, depth + 1)?;
             }
         }
+        Value::Lob(v) => {
+            out.push(17);
+            out.extend(v.id.to_be_bytes());
+            out.push(u8::from(v.length.is_some()));
+            if let Some(length) = v.length {
+                out.extend(length.to_be_bytes());
+            }
+            match &v.preview {
+                LobPreview::Bytes(bytes) => {
+                    out.push(0);
+                    write_bytes(bytes, out)?;
+                }
+                LobPreview::Text(text) => {
+                    out.push(1);
+                    write_bytes(text.as_bytes(), out)?;
+                }
+            }
+        }
         Value::Opaque(v) => {
             out.push(16);
             write_bytes(v.provider.as_bytes(), out)?;
@@ -199,6 +230,19 @@ impl<'a> Reader<'a> {
                     Some(self.text()?)
                 } else {
                     None
+                },
+            }),
+            17 => Value::Lob(Lob {
+                id: u64::from_be_bytes(self.array()?),
+                length: if self.flag()? {
+                    Some(u64::from_be_bytes(self.array()?))
+                } else {
+                    None
+                },
+                preview: if self.flag()? {
+                    LobPreview::Text(self.text()?)
+                } else {
+                    LobPreview::Bytes(self.bytes()?.to_vec())
                 },
             }),
             _ => return Err(invalid("Unknown tag of an encoded value")),

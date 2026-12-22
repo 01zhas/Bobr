@@ -5,7 +5,7 @@ use base64::prelude::BASE64_STANDARD;
 use bobr_core::Error;
 use num_bigint::BigUint;
 
-use crate::{Value, invalid};
+use crate::{LobPreview, Value, invalid};
 
 /// `DBConstants.NULL_VALUE_LABEL`
 const NULL_LABEL: &str = "[NULL]";
@@ -60,6 +60,11 @@ impl Value {
                     .collect();
                 format!("[{}]", items.join(", "))
             }
+            // Only the beginning is here
+            Self::Lob(v) => match &v.preview {
+                LobPreview::Text(text) => text.clone(),
+                LobPreview::Bytes(bytes) => BinaryFormat::Hex.text(bytes),
+            },
             Self::Opaque(v) => match &v.text {
                 Some(text) => text.clone(),
                 None => format!("[{}]", v.type_name),

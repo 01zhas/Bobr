@@ -1,0 +1,18 @@
+[package]
+name = "bobr-result-pages-stand"
+description = "Memory of one million rows: Bobr pages, plain values and Arrow (BOBR-81), not a part of the product"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Not a member of rust/: the product must not get Arrow with a measurement
+[workspace]
+
+[dependencies]
+arrow-array = "60"
+bobr-data = { path = "../../rust/crates/bobr-data" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

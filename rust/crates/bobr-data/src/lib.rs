@@ -6,13 +6,15 @@
 mod decimal;
 mod encoding;
 mod format;
+mod pages;
 mod temporal;
 mod value;
 
 pub use decimal::Decimal;
 pub use format::{BinaryFormat, NumberStyle, NumericColumn, Rounding, array_text, list_text};
+pub use pages::{Cell, Change, LobSource, LobStream, Refused, RowId, Table};
 pub use temporal::{Date, DateTime, Pattern, Time, TimeZone, UtcOffset};
-pub use value::{NumberKind, Opaque, Value};
+pub use value::{Lob, LobPreview, NumberKind, Opaque, Value};
 
 use bobr_core::{Error, ErrorCode};
 

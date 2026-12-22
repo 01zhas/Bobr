@@ -98,7 +98,7 @@ bundle	org.jkiss.dbeaver.ext.yashandb	provider	BOBR-124		java
 bundle	org.jkiss.dbeaver.ext.yashandb.ui	ui	BOBR-124		java
 bundle	org.jkiss.dbeaver.headless	infra	BOBR-112,BOBR-143		java
 bundle	org.jkiss.dbeaver.launcher	infra	BOBR-101,BOBR-143,BOBR-144,BOBR-147		java
-bundle	org.jkiss.dbeaver.model	core	BOBR-74,BOBR-77,BOBR-80,BOBR-81,BOBR-93,BOBR-96,BOBR-99,BOBR-128,BOBR-140	rust/crates/bobr-core/src/hex.rs,rust/crates/bobr-data/tests/value_parity.rs,rust/crates/bobr-catalog/tests/cache.rs	partial
+bundle	org.jkiss.dbeaver.model	core	BOBR-74,BOBR-77,BOBR-80,BOBR-81,BOBR-93,BOBR-96,BOBR-99,BOBR-128,BOBR-140	rust/crates/bobr-core/src/hex.rs,rust/crates/bobr-data/tests/value_parity.rs,rust/crates/bobr-catalog/tests/cache.rs,rust/crates/bobr-data/tests/pages.rs	partial
 bundle	org.jkiss.dbeaver.model.ai	core	BOBR-137		java
 bundle	org.jkiss.dbeaver.model.cli	core	BOBR-112		java
 bundle	org.jkiss.dbeaver.model.dashboard	core	BOBR-125		java
@@ -143,7 +143,7 @@ bundle	org.jkiss.dbeaver.ui.datadam	ui	BOBR-136		java
 bundle	org.jkiss.dbeaver.ui.editors.acl	ui	BOBR-127,BOBR-133		java
 bundle	org.jkiss.dbeaver.ui.editors.base	ui	BOBR-104,BOBR-107		java
 bundle	org.jkiss.dbeaver.ui.editors.connection	ui	BOBR-118,BOBR-135		java
-bundle	org.jkiss.dbeaver.ui.editors.data	ui	BOBR-75,BOBR-81,BOBR-93,BOBR-116,BOBR-128,BOBR-131,BOBR-141		java
+bundle	org.jkiss.dbeaver.ui.editors.data	ui	BOBR-75,BOBR-81,BOBR-93,BOBR-116,BOBR-128,BOBR-131,BOBR-141	rust/crates/bobr-data/tests/pages.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.entity	ui	BOBR-127,BOBR-135		java
 bundle	org.jkiss.dbeaver.ui.editors.erd	ui	BOBR-129		java
 bundle	org.jkiss.dbeaver.ui.editors.hex	ui	BOBR-107		java
