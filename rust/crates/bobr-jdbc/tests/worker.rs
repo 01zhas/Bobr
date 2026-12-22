@@ -312,7 +312,11 @@ fn postgresql_pages_types_and_cancel() {
 }
 
 mod statements {
+    use bobr_data::Table;
+    use bobr_data::changes::{ColumnTarget, Dialect, Target, plan};
+    use bobr_jdbc::apply::{Reason, Saved, save};
     use bobr_jdbc::execution::{End, Event, Execution, Statement, Transaction, transaction};
+    use bobr_jdbc::script::Connection;
     use bobr_sql::analysis::{Danger, Grammar};
 
     use super::*;
@@ -437,6 +441,148 @@ mod statements {
             "{events:?}"
         );
         assert!(execution.close().is_empty());
+    }
+
+    /// Changes of a result are written all or none, and another user's change is noticed.
+    fn saving(worker: &Supervisor, session: Session, other: Session, dialect: Dialect) {
+        let grammar = match dialect {
+            Dialect::Postgres => Grammar::PostgreSql,
+            Dialect::Sqlite => Grammar::Sqlite,
+        };
+        let mut connection = Connection {
+            worker,
+            session,
+            generation: 1,
+            operation: 100,
+            grammar,
+            page_rows: 100,
+        };
+        let run_on = |session: Session, sql: &str| {
+            let whole = statement(sql, grammar, 100, true);
+            let (mut execution, _) =
+                Execution::start(worker, session, 1, 1, whole).expect("confirmed");
+            let found = finish(&mut execution);
+            assert!(completed(&found.1), "{sql}: {:?}", found.1);
+            found.0
+        };
+        run_on(session, "drop table if exists bobr_s");
+        run_on(
+            session,
+            "create table bobr_s(id integer primary key, name text unique)",
+        );
+        run_on(session, "insert into bobr_s values (1, 'a'), (2, 'b')");
+        transaction(worker, session, Transaction::AutoCommit(true), WAIT).expect("auto commit");
+        let names = |session| {
+            let rows = run_on(session, "select name from bobr_s order by id");
+            let names = rows
+                .into_iter()
+                .map(|row| row[0].text().unwrap_or_default());
+            names.collect::<Vec<_>>().join(",")
+        };
+        let load = || {
+            let mut table = Table::new(2, usize::MAX);
+            let rows = run_on(session, "select id, name from bobr_s order by id");
+            assert!(table.append(rows).is_ok());
+            table
+        };
+        let column = |name: &str| ColumnTarget {
+            name: name.to_owned(),
+            comparable: true,
+        };
+        let target = Target {
+            schema: None,
+            table: "bobr_s".to_owned(),
+            columns: vec![column("id"), column("name")],
+            key: vec![0],
+        };
+        let text = |text: &str| Value::Text(text.to_owned());
+        let mut save_all = |table: &Table, manual| {
+            let statements = plan(table, &target, dialect).expect("plan");
+            save(&mut connection, &statements, manual, &|| false)
+        };
+
+        let mut table = load();
+        let (first, second) = (table.order()[0], table.order()[1]);
+        table.set(first, 1, text("it's")).unwrap();
+        table.remove(second).unwrap();
+        table.add(2, vec![Value::Int(3), text("c")]).unwrap();
+        assert_eq!(save_all(&table, false), Saved::All);
+        assert_eq!(names(session), "it's,c");
+
+        // the second change fails, so the first is not written either
+        let mut table = load();
+        let second = table.order()[1];
+        table.set(second, 1, text("d")).unwrap();
+        table.add(2, vec![Value::Int(9), text("it's")]).unwrap();
+        let saved = save_all(&table, false);
+        assert!(
+            matches!(
+                saved,
+                Saved::Nothing {
+                    index: 1,
+                    reason: Reason::Failed(_)
+                }
+            ),
+            "{saved:?}"
+        );
+        assert_eq!(names(session), "it's,c");
+
+        // another editor was first
+        let mut table = load();
+        let first = table.order()[0];
+        table.set(first, 1, text("mine")).unwrap();
+        run_on(other, "update bobr_s set name = 'theirs' where id = 1");
+        transaction(worker, other, Transaction::Commit, WAIT).expect("commit");
+        let lost = Saved::Nothing {
+            index: 0,
+            reason: Reason::Rows(Some(0)),
+        };
+        assert_eq!(save_all(&table, false), lost);
+        assert_eq!(names(session), "theirs,c");
+
+        // with manual commit the changes stay in the user's transaction
+        transaction(worker, session, Transaction::AutoCommit(false), WAIT).expect("manual");
+        run_on(session, "insert into bobr_s values (4, 'before')");
+        let mut table = load();
+        let first = table.order()[0];
+        table.set(first, 1, text("kept")).unwrap();
+        assert_eq!(save_all(&table, true), Saved::All);
+        assert_eq!(names(session), "kept,c,before");
+        let mut table = load();
+        table.add(3, vec![Value::Int(3), text("twice")]).unwrap();
+        assert!(matches!(save_all(&table, true), Saved::Nothing { .. }));
+        assert_eq!(names(session), "kept,c,before", "the earlier work stays");
+        transaction(worker, session, Transaction::Rollback, WAIT).expect("rollback");
+        assert_eq!(names(session), "theirs,c");
+    }
+
+    #[test]
+    #[ignore = "needs Java"]
+    fn sqlite_saves_changes() {
+        let (database, file) = sqlite("saving");
+        let worker = supervisor();
+        let session = database.connect(&worker, false);
+        let other = database.connect(&worker, false);
+        saving(&worker, session, other, Dialect::Sqlite);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    #[ignore = "needs Java and PostgreSQL"]
+    fn postgresql_saves_changes() {
+        let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+            return;
+        };
+        let database = Database {
+            driver: "org.postgresql.Driver",
+            jar: env("BOBR_JDBC_PG_JAR"),
+            url,
+            properties: vec![("user".to_owned(), env("BOBR_JDBC_PG_USER"))],
+        };
+        let worker = supervisor();
+        let session = database.connect(&worker, false);
+        let other = database.connect(&worker, false);
+        saving(&worker, session, other, Dialect::Postgres);
     }
 
     #[test]

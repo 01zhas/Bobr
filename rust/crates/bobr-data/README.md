@@ -174,3 +174,8 @@ $record 200 1 > $fixtures/values.tsv
 $record 60000 7 > /tmp/values-long.tsv    # длинная сверка, в Git не хранится
 (cd rust && BOBR_VALUE_CASES=/tmp/values-long.tsv cargo test --release --locked -p bobr-data)
 ```
+
+## Запись правок
+
+`changes::plan` превращает `Table::changes` в команды по одной строке: удаления, изменения, вставки. Ключ задаёт вызывающий (`Target`); без него, с NULL в ключе, при конфликте, выгруженной странице или значении без точного литерала (массив, структура, большой объект) плана нет. NULL в новой строке не пишется, чтобы сработали значения по умолчанию. Выполняет команды `bobr_jdbc::apply::save`.
+

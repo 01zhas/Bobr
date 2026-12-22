@@ -3,6 +3,7 @@
 //! [`Value`] keeps what the driver returned. Text for people and for SQL is made from it on
 //! request and is never the only copy. The rules and the differences from Java are in `README.md`.
 
+pub mod changes;
 mod decimal;
 mod encoding;
 mod format;
