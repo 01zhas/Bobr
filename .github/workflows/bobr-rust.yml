@@ -59,11 +59,12 @@ jobs:
 
       - name: Remove Rust from the runner
         run: |
+          mvn -version
           rm -rf ~/.cargo ~/.rustup
           if command -v cargo || command -v rustc; then echo '::error::Rust is still available'; exit 1; fi
 
       - name: Build and test
-        run: ../dbeaver-common/mvnw verify
+        run: mvn verify
 
       - name: Check that there is no Rust library and count the tests
         run: |
@@ -116,7 +117,7 @@ jobs:
         working-directory: dbeaver/rust
         run: |
           rustup toolchain install
-          uname -srm; java -version; rustc --version --verbose
+          uname -srm; mvn -version; rustc --version --verbose
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
@@ -127,7 +128,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/empty"
           JAVA_TOOL_OPTIONS="-Dbobr.hex.mode=rust -Dbobr.native.dir=$RUNNER_TEMP/empty" \
-            ../dbeaver-common/mvnw verify $HEX_TEST -Dmaven.test.failure.ignore=true
+            mvn verify $HEX_TEST -Dmaven.test.failure.ignore=true
           grep -m1 '<testsuite ' "$HEX_REPORT"
           if ! grep -q 'Rust hex encoder is not available' "$HEX_REPORT"; then
             echo '::error::Strict mode did not report the missing library'; exit 1
@@ -137,7 +138,7 @@ jobs:
       - name: Strict mode with the library
         run: |
           JAVA_TOOL_OPTIONS="-Dbobr.hex.mode=rust -Dbobr.native.dir=$PWD/rust/target/release" \
-            ../dbeaver-common/mvnw verify $HEX_TEST
+            mvn verify $HEX_TEST
           grep -m1 '<testsuite ' "$HEX_REPORT" | tee -a "$GITHUB_STEP_SUMMARY"
           grep -q '<testcase ' "$HEX_REPORT"
 
