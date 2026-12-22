@@ -19,14 +19,30 @@ package org.jkiss.dbeaver.tools.transfer;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
+import org.jkiss.dbeaver.model.DBPDataKind;
 import org.jkiss.dbeaver.model.data.DBDAttributeBinding;
 import org.jkiss.dbeaver.model.data.DBDContent;
 import org.jkiss.dbeaver.model.data.DBDContentStorage;
+import org.jkiss.dbeaver.model.data.DBDDataFormatter;
+import org.jkiss.dbeaver.model.data.DBDDataFormatterProfile;
+import org.jkiss.dbeaver.model.data.DBDDisplayFormat;
+import org.jkiss.dbeaver.model.data.DBDFormatSettings;
 import org.jkiss.dbeaver.model.data.DBDValueHandler;
 import org.jkiss.dbeaver.model.exec.DBCException;
+import org.jkiss.dbeaver.model.exec.DBCExecutionContext;
 import org.jkiss.dbeaver.model.exec.DBCResultSet;
 import org.jkiss.dbeaver.model.exec.DBCSession;
+import org.jkiss.dbeaver.model.impl.data.formatters.NumberDataFormatter;
+import org.jkiss.dbeaver.model.impl.data.formatters.NumberFormatSample;
+import org.jkiss.dbeaver.model.impl.jdbc.data.JDBCCollection;
+import org.jkiss.dbeaver.model.impl.jdbc.data.JDBCContentCLOB;
+import org.jkiss.dbeaver.model.impl.jdbc.data.JDBCContentChars;
+import org.jkiss.dbeaver.model.impl.jdbc.data.handlers.JDBCArrayValueHandler;
+import org.jkiss.dbeaver.model.impl.jdbc.data.handlers.JDBCNumberValueHandler;
 import org.jkiss.dbeaver.model.impl.jdbc.data.handlers.JDBCStringValueHandler;
+import org.jkiss.dbeaver.model.runtime.VoidProgressMonitor;
+import org.jkiss.dbeaver.model.struct.DBSDataType;
+import org.jkiss.dbeaver.model.struct.DBSTypedObject;
 import org.jkiss.dbeaver.tools.transfer.stream.IStreamDataExporterSite;
 import org.jkiss.dbeaver.tools.transfer.stream.exporter.DataExporterCSV;
 import org.jkiss.junit.DBeaverUnitTest;
@@ -39,10 +55,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ArgumentsProvider;
 import org.junit.jupiter.params.provider.ArgumentsSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.support.ParameterDeclarations;
 import org.mockito.Mock;
 
 import java.io.*;
+import java.math.BigDecimal;
 import java.util.*;
 import java.util.stream.Stream;
 
@@ -593,6 +611,313 @@ public class DataExporterCSVTest extends DBeaverUnitTest {
         };
 
         assertRowsEquals("Привет,こんにちは,😀", valueSeparator, quoteSeparator, rowContentCreator, rows);
+    }
+
+    @ParameterizedTest
+    @MethodSource("nullCases")
+    public void testNullEmptyAndNullText(
+        @Nullable String quoteAlways,
+        @Nullable String nullString,
+        @NotNull DBDDisplayFormat valueFormat,
+        @NotNull String expectedRow
+    ) throws DBException, IOException {
+        properties.put("header", "none");
+        putIfNotNull("quoteAlways", quoteAlways);
+        putIfNotNull("nullString", nullString);
+        when(site.getExportFormat()).thenReturn(valueFormat);
+        addStringColumns(3);
+
+        assertEquals(expectedRow + "\n", exportAll(new Object[]{null, "", "NULL"}));
+    }
+
+    @NotNull
+    private static Stream<Arguments> nullCases() {
+        return Stream.of(
+            Arguments.of(null, null, DBDDisplayFormat.UI, ",\"\",NULL"),
+            Arguments.of("disabled", null, DBDDisplayFormat.UI, ",\"\",NULL"),
+            Arguments.of("disabled", "", DBDDisplayFormat.UI, ",\"\",NULL"),
+            Arguments.of("disabled", "\\N", DBDDisplayFormat.UI, "\\N,\"\",NULL"),
+            // NULL and the text "NULL" can't be told apart
+            Arguments.of("disabled", "NULL", DBDDisplayFormat.UI, "NULL,\"\",NULL"),
+            // nullString is not escaped as a formula, but it is quoted when it contains a delimiter
+            Arguments.of("disabled", "-", DBDDisplayFormat.UI, "-,\"\",NULL"),
+            Arguments.of("disabled", "n,a", DBDDisplayFormat.UI, "\"n,a\",\"\",NULL"),
+            Arguments.of("all", null, DBDDisplayFormat.UI, ",\"\",\"NULL\""),
+            Arguments.of("all", "NULL", DBDDisplayFormat.UI, "\"NULL\",\"\",\"NULL\""),
+            Arguments.of("strings", null, DBDDisplayFormat.UI, ",\"\",\"NULL\""),
+            // The value format decides if nullString is quoted: NULL is displayed as "[NULL]" in UI and as "" in others
+            Arguments.of("strings", "NULL", DBDDisplayFormat.UI, "\"NULL\",\"\",\"NULL\""),
+            Arguments.of("strings", "NULL", DBDDisplayFormat.EDIT, "NULL,\"\",\"NULL\""),
+            Arguments.of("strings", "NULL", DBDDisplayFormat.NATIVE, "NULL,\"\",\"NULL\""),
+            Arguments.of("all but numbers", null, DBDDisplayFormat.UI, ",\"\",\"NULL\""),
+            Arguments.of("all but numbers", "NULL", DBDDisplayFormat.UI, "\"NULL\",\"\",\"NULL\""),
+            Arguments.of("all including nulls", null, DBDDisplayFormat.UI, "\"\",\"\",\"NULL\""),
+            Arguments.of("all including nulls", "NULL", DBDDisplayFormat.UI, "\"NULL\",\"\",\"NULL\""),
+            // Values of the old boolean setting
+            Arguments.of("true", null, DBDDisplayFormat.UI, ",\"\",\"NULL\""),
+            Arguments.of("false", null, DBDDisplayFormat.UI, ",\"\",NULL"),
+            // Constant names are not setting values
+            Arguments.of("ALL_INCLUDING_NULLS", null, DBDDisplayFormat.UI, ",\"\",NULL")
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("nullQuoteNeverCases")
+    public void testNullQuoteNever(
+        @NotNull String quoteAlways,
+        @Nullable String nullString,
+        @NotNull String expectedRow
+    ) throws DBException, IOException {
+        properties.put("header", "none");
+        properties.put(DataExporterCSV.PROP_QUOTE_NEVER, true);
+        properties.put("quoteAlways", quoteAlways);
+        putIfNotNull("nullString", nullString);
+        addStringColumns(3);
+
+        assertEquals(expectedRow + "\n", exportAll(new Object[]{null, "", "NULL"}));
+    }
+
+    @NotNull
+    private static Stream<Arguments> nullQuoteNeverCases() {
+        return Stream.of(
+            Arguments.of("disabled", null, ",,NULL"),
+            Arguments.of("disabled", "\\N", "\\N,,NULL"),
+            Arguments.of("all", "\\N", "\\N,,NULL"),
+            Arguments.of("all including nulls", null, ",,NULL")
+        );
+    }
+
+    /**
+     * Current behavior: nullString is ignored for LOBs, and the result depends on the LOB implementation.
+     */
+    @Test
+    public void testNullContentIgnoresNullString() throws DBException, IOException {
+        properties.put("header", "none");
+        properties.put("nullString", "\\N");
+        addStringColumns(3);
+        DBCExecutionContext context = mock(DBCExecutionContext.class);
+
+        assertEquals("[NULL],\"\",\\N\n", exportAll(
+            new Object[]{new JDBCContentCLOB(context, null), new JDBCContentChars(context, null), null}));
+    }
+
+    @ParameterizedTest
+    @MethodSource("quoteStrategyCases")
+    public void testNumbersAndNumericText(
+        @NotNull String quoteAlways,
+        @NotNull String expectedRow
+    ) throws DBException, IOException {
+        properties.put("header", "none");
+        properties.put("quoteAlways", quoteAlways);
+        addNumberColumn(Locale.US);
+        addStringColumns(3);
+
+        assertEquals(expectedRow + "\n", exportAll(new Object[]{-12, "-12", "12", "text"}));
+    }
+
+    @NotNull
+    private static Stream<Arguments> quoteStrategyCases() {
+        return Stream.of(
+            Arguments.of("disabled", "-12,'-12,\"12\",text"),
+            Arguments.of("strings", "-12,\"'-12\",\"12\",\"text\""),
+            Arguments.of("all but numbers", "-12,\"'-12\",\"12\",\"text\""),
+            Arguments.of("all", "\"-12\",\"'-12\",\"12\",\"text\""),
+            Arguments.of("all including nulls", "\"-12\",\"'-12\",\"12\",\"text\"")
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("formatNumbersCases")
+    public void testFormatNumbers(
+        boolean formatNumbers,
+        @NotNull Locale locale,
+        @NotNull String delimiter,
+        @NotNull String expected
+    ) throws DBException, IOException {
+        properties.put("header", "none");
+        properties.put("formatNumbers", formatNumbers);
+        properties.put(DataExporterCSV.PROP_DELIMITER, delimiter);
+        when(site.getExportFormat()).thenReturn(DBDDisplayFormat.UI);
+        addNumberColumn(locale);
+        addNumberColumn(locale);
+
+        assertEquals(expected, exportAll(
+            new Object[]{new BigDecimal("1234567.500"), -12},
+            new Object[]{new BigDecimal("1E+3"), null}
+        ));
+    }
+
+    @NotNull
+    private static Stream<Arguments> formatNumbersCases() {
+        return Stream.of(
+            Arguments.of(false, Locale.US, ",", "1234567.500,-12\n1000,\n"),
+            Arguments.of(false, Locale.GERMANY, ",", "1234567.500,-12\n1000,\n"),
+            Arguments.of(true, Locale.US, ",", "\"1,234,567.5\",-12\n\"1,000\",\n"),
+            Arguments.of(true, Locale.US, ";", "1,234,567.5;-12\n1,000;\n"),
+            Arguments.of(true, Locale.GERMANY, ",", "\"1.234.567,5\",-12\n1.000,\n"),
+            Arguments.of(true, Locale.GERMANY, ";", "1.234.567,5;-12\n1.000;\n")
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("arrayCases")
+    public void testFormatArray(@Nullable String formatArray, @NotNull String expected) throws DBException, IOException {
+        properties.put("header", "none");
+        properties.put(DataExporterCSV.PROP_DELIMITER, ";");
+        putIfNotNull("formatArray", formatArray);
+        for (int i = 0; i < 4; i++) {
+            when(addColumn("A" + i, "A" + i, JDBCArrayValueHandler.INSTANCE).getDataKind()).thenReturn(DBPDataKind.ARRAY);
+        }
+
+        assertEquals(expected + "\n", exportAll(new Object[]{
+            array(DBPDataKind.NUMERIC, 1, 2),
+            array(DBPDataKind.NUMERIC),
+            array(DBPDataKind.ARRAY, array(DBPDataKind.NUMERIC, 1, 2), array(DBPDataKind.NUMERIC, 3)),
+            null
+        }));
+    }
+
+    @NotNull
+    private static Stream<Arguments> arrayCases() {
+        return Stream.of(
+            Arguments.of(null, "{1,2};{};{'{1,2}','{3}'};"),
+            Arguments.of("", "{1,2};{};{'{1,2}','{3}'};"),
+            Arguments.of("{ }", "{1,2};{};{'{1,2}','{3}'};"),
+            Arguments.of("[ ]", "[1,2];[];['[1,2]','[3]'];"),
+            Arguments.of("( )", "(1,2);();('(1,2)','(3)');")
+        );
+    }
+
+    /**
+     * Current behavior: only double quotes protect brackets inside of an element. JDBC arrays wrap strings
+     * into single quotes, so their brackets are changed, and an unpaired double quote stops the replacement.
+     */
+    @ParameterizedTest
+    @MethodSource("arrayElementCases")
+    public void testFormatArrayWithBracketsInsideElement(
+        @NotNull String element,
+        @NotNull String expected
+    ) throws DBException, IOException {
+        properties.put("header", "none");
+        properties.put("formatArray", "[ ]");
+        when(addColumn("A", "A", JDBCArrayValueHandler.INSTANCE).getDataKind()).thenReturn(DBPDataKind.ARRAY);
+
+        assertEquals(expected + "\n", exportAll(new Object[]{array(DBPDataKind.STRING, element)}));
+    }
+
+    @NotNull
+    private static Stream<Arguments> arrayElementCases() {
+        return Stream.of(
+            Arguments.of("a(b)", "['a(b)']"),
+            Arguments.of("a{b}", "['a[b]']"),
+            Arguments.of("\"a{b}\"", "\"['\"\"a{b}\"\"']\""),
+            Arguments.of("5\"", "\"['5\"\"'}\"")
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("headerCases")
+    public void testHeaderPositionAndCase(
+        @NotNull String position,
+        @Nullable String headerCase,
+        @NotNull String expectedEmpty,
+        @NotNull String expectedTwoRows
+    ) throws DBException, IOException {
+        properties.put("header", position);
+        putIfNotNull("headerCase", headerCase);
+        addColumn("COL_ID", "Id", JDBCStringValueHandler.INSTANCE);
+        addColumn("COL_NAME", "Name", JDBCStringValueHandler.INSTANCE);
+
+        assertEquals(expectedEmpty, exportAll());
+        writerReset();
+        assertEquals(expectedTwoRows, exportAll(new Object[]{"a", "b"}, new Object[]{"c", "d"}));
+    }
+
+    @NotNull
+    private static Stream<Arguments> headerCases() {
+        String asIs = "\"Id\",\"Name\"\n";
+        String lower = "\"id\",\"name\"\n";
+        String upper = "\"ID\",\"NAME\"\n";
+        String rows = "a,b\nc,d\n";
+        return Stream.of(
+            Arguments.of("none", "as is", "", rows),
+            Arguments.of("top", "as is", asIs, asIs + rows),
+            Arguments.of("bottom", "as is", asIs, rows + asIs),
+            Arguments.of("both", "as is", asIs + asIs, asIs + rows + asIs),
+            Arguments.of("both", "lower", lower + lower, lower + rows + lower),
+            Arguments.of("both", "upper", upper + upper, upper + rows + upper),
+            // Exporter default, the default in plugin.xml is "as is"
+            Arguments.of("top", null, upper, upper + rows)
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("rowDelimiterCases")
+    public void testRowDelimiter(@NotNull String rowDelimiter, @NotNull String expected) throws DBException, IOException {
+        rowsSeparator = rowDelimiter;
+        properties.put("header", "both");
+        properties.put("headerCase", "as is");
+        addColumn("ID", "Id", JDBCStringValueHandler.INSTANCE);
+
+        assertEquals(expected, exportAll(new Object[]{"say \"hi\"\nbye"}, new Object[]{"x"}));
+    }
+
+    @NotNull
+    private static Stream<Arguments> rowDelimiterCases() {
+        // The setting holds escape sequences. A line break inside of a value is kept as is
+        return Stream.of(
+            Arguments.of("\\n", "\"Id\"\n\"say \"\"hi\"\"\nbye\"\nx\n\"Id\"\n"),
+            Arguments.of("\\r\\n", "\"Id\"\r\n\"say \"\"hi\"\"\nbye\"\r\nx\r\n\"Id\"\r\n")
+        );
+    }
+
+    /**
+     * Runs the whole export and returns the output as is, with headers and the last row delimiter.
+     */
+    @NotNull
+    private String exportAll(@NotNull Object[]... rows) throws DBException, IOException {
+        initExporter();
+        dataExporterCSV.exportHeader(dbcSession);
+        for (Object[] row : rows) {
+            dataExporterCSV.exportRow(dbcSession, resultSetMock, row);
+        }
+        dataExporterCSV.exportFooter(new VoidProgressMonitor());
+        return stringWriter.toString();
+    }
+
+    private void putIfNotNull(@NotNull String property, @Nullable String value) {
+        if (value != null) {
+            properties.put(property, value);
+        }
+    }
+
+    private void addStringColumns(int count) {
+        for (int i = 0; i < count; i++) {
+            addColumn("S" + i, "S" + i, JDBCStringValueHandler.INSTANCE);
+        }
+    }
+
+    private void addNumberColumn(@NotNull Locale locale) throws DBException {
+        NumberDataFormatter formatter = new NumberDataFormatter();
+        formatter.init(null, locale, new NumberFormatSample().getDefaultProperties(locale));
+        DBDDataFormatterProfile profile = mock(DBDDataFormatterProfile.class);
+        DBDFormatSettings settings = mock(DBDFormatSettings.class);
+        when(settings.getDataFormatterProfile()).thenReturn(profile);
+        DBDAttributeBinding column = addColumn("N", "N", new JDBCNumberValueHandler(mock(DBSTypedObject.class), settings));
+        when(column.getDataKind()).thenReturn(DBPDataKind.NUMERIC);
+        try {
+            when(profile.createFormatter(DBDDataFormatter.TYPE_NAME_NUMBER, column)).thenReturn(formatter);
+        } catch (ReflectiveOperationException e) {
+            throw new DBException("Error creating number formatter", e);
+        }
+    }
+
+    @NotNull
+    private static JDBCCollection array(@NotNull DBPDataKind elementKind, @NotNull Object... elements) {
+        DBSDataType elementType = mock(DBSDataType.class);
+        when(elementType.getDataKind()).thenReturn(elementKind);
+        DBDValueHandler handler = elementKind == DBPDataKind.ARRAY ? JDBCArrayValueHandler.INSTANCE : JDBCStringValueHandler.INSTANCE;
+        return new JDBCCollection(new VoidProgressMonitor(), elementType, handler, elements);
     }
 
     private void assertRowsEquals(
