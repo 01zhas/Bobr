@@ -18,5 +18,6 @@ use gpui_kit::App;
 pub fn init(cx: &mut App) {
     panels::register(cx);
     value::register(cx);
+    crate::objects::register(cx);
     commands::bind_keys(cx);
 }

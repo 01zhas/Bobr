@@ -1,0 +1,534 @@
+//! The properties window of one object: a tab for each page, read when first shown.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Editor, EditorState, Input, InputEvent, InputState},
+    tab::{Tab, TabBar},
+    table::{Column, DataTable, TableDelegate, TableState},
+    v_flex,
+};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, Global, Subscription, Window, div, px};
+
+use super::{Action, Content, ObjectRef, Page, Sheet, Source, key_columns, statement};
+use crate::components::icon;
+use crate::i18n::tr;
+
+/// The page each object was left on, until the program ends.
+#[derive(Default)]
+struct LastPage(HashMap<ObjectRef, Page>);
+
+impl Global for LastPage {}
+
+struct Rows {
+    sheet: Sheet,
+    /// Names which get the key icon: the columns of the primary key.
+    keys: Vec<String>,
+}
+
+impl TableDelegate for Rows {
+    fn columns_count(&self, _: &App) -> usize {
+        self.sheet.columns.len()
+    }
+
+    fn rows_count(&self, _: &App) -> usize {
+        self.sheet.rows.len()
+    }
+
+    fn column(&self, col_ix: usize, _: &App) -> Column {
+        let name = &self.sheet.columns[col_ix];
+        let width = match name.as_str() {
+            "definition" | "value" => 480.,
+            _ => 160.,
+        };
+        Column::new(name.clone(), property(name)).width(px(width))
+    }
+
+    fn render_td(
+        &mut self,
+        row_ix: usize,
+        col_ix: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let text = self.sheet.rows[row_ix][col_ix].clone();
+        let text = match self.sheet.columns[col_ix].as_str() {
+            // the form names its rows the way the headers of a list are named
+            "property" => property(&text),
+            _ => text,
+        };
+        let key = col_ix == 0 && self.keys.contains(&text);
+        h_flex()
+            .gap_1()
+            .when(key, |cell| cell.child(icon("key")))
+            .child(text)
+    }
+}
+
+/// The catalog name of a property, or the name itself when the catalog has none.
+fn property(name: &str) -> String {
+    let key = format!("objects.property.{name}");
+    let text = tr(&key);
+    if text.ends_with(&key) {
+        name.to_owned()
+    } else {
+        text
+    }
+}
+
+/// A change the user is filling in. Nothing is sent until it is confirmed.
+struct Form {
+    action: Action,
+    fields: Vec<Entity<InputState>>,
+    /// The statement is at the database.
+    running: bool,
+    /// What the database said about the last try.
+    error: Option<String>,
+    _subscriptions: Vec<Subscription>,
+}
+
+enum Shown {
+    Table(Entity<TableState<Rows>>),
+    Script(Entity<EditorState>),
+}
+
+pub struct ObjectView {
+    object: ObjectRef,
+    source: Arc<dyn Source>,
+    page: Page,
+    /// The pages read since the last refresh.
+    pages: HashMap<Page, Content>,
+    shown: Option<Shown>,
+    /// Answers of reads which began before a refresh are dropped.
+    generation: u64,
+    form: Option<Form>,
+    dropped: bool,
+}
+
+impl ObjectView {
+    pub fn new(
+        object: ObjectRef,
+        source: Arc<dyn Source>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let pages = Page::of(object.kind);
+        let page = cx
+            .default_global::<LastPage>()
+            .0
+            .get(&object)
+            .copied()
+            .filter(|page| pages.contains(page))
+            .unwrap_or(Page::Properties);
+        let mut view = Self {
+            object,
+            source,
+            page,
+            pages: HashMap::new(),
+            shown: None,
+            generation: 0,
+            form: None,
+            dropped: false,
+        };
+        // the changes need the type of the object, which is among its properties
+        if page != Page::Properties {
+            view.load(Page::Properties, window, cx);
+        }
+        view.show(page, window, cx);
+        view
+    }
+
+    pub fn object(&self) -> &ObjectRef {
+        &self.object
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    /// What the page on screen holds.
+    pub fn content(&self) -> &Content {
+        self.pages.get(&self.page).unwrap_or(&Content::Loading)
+    }
+
+    pub fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        cx.default_global::<LastPage>()
+            .0
+            .insert(self.object.clone(), page);
+        if self.pages.contains_key(&page) {
+            self.build(window, cx);
+        } else {
+            self.load(page, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Reads everything anew.
+    pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.pages.clear();
+        self.show(self.page, window, cx);
+    }
+
+    /// Opens the form of a change.
+    pub fn begin(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        let mut subscriptions = Vec::new();
+        let fields = action
+            .fields()
+            .iter()
+            .map(|label| {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(label)));
+                subscriptions.push(cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                }));
+                input
+            })
+            .collect();
+        self.form = Some(Form {
+            action,
+            fields,
+            running: false,
+            error: None,
+            _subscriptions: subscriptions,
+        });
+        cx.notify();
+    }
+
+    pub fn fill(&mut self, field: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = self.form.as_ref().and_then(|form| form.fields.get(field)) {
+            input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+            cx.notify();
+        }
+    }
+
+    fn texts(&self, cx: &App) -> Vec<String> {
+        let fields = self.form.iter().flat_map(|form| &form.fields);
+        fields
+            .map(|field| field.read(cx).value().to_string())
+            .collect()
+    }
+
+    fn type_name(&self) -> &str {
+        let Some(Content::Rows { sheet, .. }) = self.pages.get(&Page::Properties) else {
+            return "";
+        };
+        let row = sheet.rows.iter().find(|row| row[0] == "type");
+        row.map_or("", |row| row[1].as_str())
+    }
+
+    /// The statement the open form would run, or why there is none.
+    pub fn preview(&self, cx: &App) -> Option<Result<String, String>> {
+        let form = self.form.as_ref()?;
+        let sql = statement(&self.object, self.type_name(), form.action, &self.texts(cx));
+        Some(sql.map_err(tr))
+    }
+
+    /// What the database said about the last try.
+    pub fn problem(&self) -> Option<&str> {
+        self.form.as_ref()?.error.as_deref()
+    }
+
+    /// Closes the form. Nothing was sent.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        // a statement which is on its way cannot be taken back by closing the form
+        if self.form.as_ref().is_some_and(|form| !form.running) {
+            self.form = None;
+            cx.notify();
+        }
+    }
+
+    /// Runs the statement of the preview.
+    pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Ok(sql)) = self.preview(cx) else {
+            return;
+        };
+        let texts = self.texts(cx);
+        let Some(form) = self.form.as_mut().filter(|form| !form.running) else {
+            return;
+        };
+        form.running = true;
+        form.error = None;
+        let action = form.action;
+        cx.notify();
+        let source = self.source.clone();
+        let run = cx.background_spawn(async move { source.apply(&sql) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = run.await;
+            _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(()) => {
+                    this.form = None;
+                    match action {
+                        Action::Drop => {
+                            this.dropped = true;
+                            cx.notify();
+                        }
+                        Action::Rename => {
+                            this.object.name = texts[0].clone();
+                            this.refresh(window, cx);
+                        }
+                        _ => this.refresh(window, cx),
+                    }
+                }
+                Err(error) => {
+                    if let Some(form) = &mut this.form {
+                        form.running = false;
+                        form.error = Some(error.to_string());
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the object was dropped here.
+    pub fn is_dropped(&self) -> bool {
+        self.dropped
+    }
+
+    fn actions(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let buttons = Action::of(self.object.kind).iter().map(|action| {
+            let action = *action;
+            Button::new(action.title())
+                .xsmall()
+                .ghost()
+                .label(tr(action.title()))
+                .on_click(cx.listener(move |this, _, window, cx| this.begin(action, window, cx)))
+        });
+        h_flex().px_2().gap_1().children(buttons).into_any_element()
+    }
+
+    fn form_view(&self, form: &Form, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let preview = self.preview(cx);
+        let ready = matches!(preview, Some(Ok(_))) && !form.running;
+        let text = match preview {
+            Some(Ok(sql)) => sql,
+            Some(Err(why)) => why,
+            None => String::new(),
+        };
+        let fields = form
+            .fields
+            .iter()
+            .map(|field| div().w(px(240.)).child(Input::new(field).small()));
+        v_flex()
+            .p_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(tr(form.action.title()))
+                    .children(fields),
+            )
+            .child(
+                div()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .child(text),
+            )
+            .when(form.action.irreversible(), |view| {
+                view.child(
+                    div()
+                        .text_color(cx.theme().danger)
+                        .child(tr("objects.irreversible")),
+                )
+            })
+            .when_some(form.error.clone(), |view, error| {
+                view.child(div().text_color(cx.theme().danger).child(error))
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("execute")
+                            .small()
+                            .primary()
+                            .disabled(!ready)
+                            .label(tr("objects.execute"))
+                            .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                    )
+                    .child(
+                        Button::new("cancel")
+                            .small()
+                            .disabled(form.running)
+                            .label(tr("button.cancel"))
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn load(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        let first = match page {
+            Page::Dependencies => Some(Content::Unsupported),
+            _ => None,
+        };
+        self.pages
+            .insert(page, first.clone().unwrap_or(Content::Loading));
+        self.build(window, cx);
+        if first.is_some() {
+            return;
+        }
+        let (object, source) = (self.object.clone(), self.source.clone());
+        let read = cx.background_spawn(async move {
+            let content = match page.request(&object) {
+                Some((path, request)) => Content::of(page, source.load(path, request)),
+                None => match source.ddl(&object) {
+                    Ok(script) => Content::Script(script),
+                    Err(error) => Content::Failed(error.to_string()),
+                },
+            };
+            // the key icons of the columns
+            let keys = match (page, Page::Keys.request(&object)) {
+                (Page::Columns, Some((path, request)))
+                    if object.kind == bobr_catalog::ObjectKind::Table =>
+                {
+                    primary_key(&Content::of(Page::Keys, source.load(path, request)))
+                }
+                _ => Vec::new(),
+            };
+            (content, keys)
+        });
+        let generation = self.generation;
+        cx.spawn_in(window, async move |this, cx| {
+            let (content, keys) = read.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.pages.insert(page, content);
+                if this.page == page {
+                    this.build(window, cx);
+                    if let Some(Shown::Table(table)) = &this.shown {
+                        table.update(cx, |table, _| table.delegate_mut().keys = keys);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The table or the editor of the page on screen.
+    fn build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown = match self.pages.get(&self.page) {
+            Some(Content::Rows { sheet, .. }) => {
+                let rows = Rows {
+                    sheet: sheet.clone(),
+                    keys: Vec::new(),
+                };
+                Some(Shown::Table(cx.new(|cx| {
+                    TableState::new(rows, window, cx).col_selectable(false)
+                })))
+            }
+            Some(Content::Script(script)) => {
+                let script = script.clone();
+                Some(Shown::Script(cx.new(|cx| {
+                    EditorState::new(window, cx)
+                        .language("sql")
+                        .line_number(true)
+                        .searchable(true)
+                        .soft_wrap(false)
+                        .default_value(script)
+                })))
+            }
+            _ => None,
+        };
+    }
+
+    fn body(&self, cx: &App) -> gpui_kit::AnyElement {
+        let message = |text: String| {
+            div()
+                .p_2()
+                .text_color(cx.theme().muted_foreground)
+                .child(text)
+                .into_any_element()
+        };
+        match (self.content(), &self.shown) {
+            _ if self.dropped => message(tr("objects.dropped")),
+            (Content::Loading, _) => message(tr("objects.loading")),
+            (Content::Empty, _) => message(tr("objects.empty")),
+            (Content::Unsupported, _) => message(tr("objects.unsupported")),
+            (Content::Denied(error), _) => message(format!("{}: {error}", tr("objects.denied"))),
+            (Content::Failed(error), _) => message(format!("{}: {error}", tr("objects.failed"))),
+            (Content::Rows { partial, .. }, Some(Shown::Table(table))) => v_flex()
+                .size_full()
+                .when(*partial, |body| body.child(message(tr("objects.partial"))))
+                .child(div().flex_1().min_h_0().child(DataTable::new(table)))
+                .into_any_element(),
+            (Content::Script(_), Some(Shown::Script(state))) => div()
+                .size_full()
+                .font_family(cx.theme().mono_font_family.clone())
+                .child(Editor::new(state).h_full().bordered(false).readonly(true))
+                .into_any_element(),
+            _ => div().into_any_element(),
+        }
+    }
+}
+
+/// The columns of the primary key among the rows of the Keys page.
+fn primary_key(keys: &Content) -> Vec<String> {
+    let Content::Rows { sheet, .. } = keys else {
+        return Vec::new();
+    };
+    let Some(at) = sheet.columns.iter().position(|c| c == "definition") else {
+        return Vec::new();
+    };
+    sheet
+        .rows
+        .iter()
+        .flat_map(|row| key_columns(&row[at]))
+        .collect()
+}
+
+impl Render for ObjectView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pages = Page::of(self.object.kind);
+        let selected = pages.iter().position(|page| *page == self.page);
+        let tabs = TabBar::new("pages")
+            .selected_index(selected.unwrap_or_default())
+            .children(pages.iter().map(|page| Tab::new().label(tr(page.title()))))
+            .on_click(cx.listener(|this, index: &usize, window, cx| {
+                if let Some(page) = Page::of(this.object.kind).get(*index) {
+                    this.show(*page, window, cx);
+                }
+            }));
+        let name = format!("{}.{}", self.object.schema, self.object.name);
+        v_flex()
+            .size_full()
+            .child(
+                h_flex()
+                    .px_2()
+                    .py_1()
+                    .gap_2()
+                    .child(icon(match self.object.kind {
+                        bobr_catalog::ObjectKind::View => "view",
+                        bobr_catalog::ObjectKind::Procedure => "script",
+                        bobr_catalog::ObjectKind::Schema => "folder",
+                        _ => "table",
+                    }))
+                    .child(div().flex_1().child(name))
+                    .child(
+                        Button::new("refresh")
+                            .small()
+                            .ghost()
+                            .label(tr("objects.refresh"))
+                            .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
+                    ),
+            )
+            .when(!self.dropped, |view| view.child(self.actions(cx)))
+            .when_some(self.form.as_ref(), |view, form| {
+                view.child(self.form_view(form, cx))
+            })
+            .child(tabs)
+            .child(div().flex_1().min_h_0().child(self.body(cx)))
+    }
+}

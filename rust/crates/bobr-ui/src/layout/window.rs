@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -26,6 +27,7 @@ use super::status::status_line;
 use super::toolbar::{Session, toolbar};
 use super::value::ValuePanel;
 use crate::i18n::{self, tr};
+use crate::objects::{self, ObjectPanel, ObjectRef};
 use crate::results::ResultsView;
 use crate::theme;
 
@@ -41,6 +43,8 @@ pub struct MainWindow {
     session: Session,
     console: console::Console,
     save_layout: Option<Task<()>>,
+    /// The tabs of database objects which were opened.
+    objects: Vec<WeakEntity<ObjectPanel>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -97,6 +101,7 @@ impl MainWindow {
             session: Session::default(),
             console: console::Console::new(java),
             save_layout: None,
+            objects: Vec::new(),
             _subscriptions: subscriptions,
         };
         this.restore_layout(window, cx);
@@ -353,6 +358,42 @@ impl MainWindow {
         }
         let editor = cx.new(|cx| EditorPanel::new(source, window, cx));
         self.add(editor, window, cx);
+    }
+
+    /// Shows the properties window of a database object, opening one if there is none.
+    pub fn open_object(
+        &mut self,
+        object: ObjectRef,
+        source: Arc<dyn objects::Source>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ObjectPanel> {
+        self.objects.retain(|panel| panel.upgrade().is_some());
+        let open = self
+            .objects
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .find(|panel| {
+                let view = panel.read(cx).view();
+                view.is_some_and(|view| *view.read(cx).object() == object)
+            });
+        let panel = match open {
+            Some(panel) => panel,
+            None => {
+                let panel = cx.new(|cx| ObjectPanel::new(object, source, window, cx));
+                self.objects.push(panel.downgrade());
+                let view = panel_handle(panel.clone());
+                self.area.update(cx, |area, cx| {
+                    area.add_panel_view(view, DockPlacement::Center, None, window, cx);
+                });
+                panel
+            }
+        };
+        let id = panel_handle(panel.clone()).panel_id(cx);
+        self.area
+            .update(cx, |area, cx| area.select_panel(id, window, cx));
+        panel.focus_handle(cx).focus(window, cx);
+        panel
     }
 
     /// Opens a file given by its path.

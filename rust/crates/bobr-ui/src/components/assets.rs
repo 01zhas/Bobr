@@ -22,6 +22,7 @@ icons! {
     "connect" => "org.jkiss.dbeaver.ui/icons/sql/connect.svg",
     "database" => "org.jkiss.dbeaver.model/icons/tree/database.svg",
     "disconnect" => "org.jkiss.dbeaver.ui/icons/sql/disconnect.svg",
+    "key" => "org.jkiss.dbeaver.model/icons/tree/key.svg",
     "folder" => "org.jkiss.dbeaver.model/icons/tree/folder.svg",
     "folder_table" => "org.jkiss.dbeaver.model/icons/tree/folder_table.svg",
     "folder_view" => "org.jkiss.dbeaver.model/icons/tree/folder_view.svg",
