@@ -13,3 +13,8 @@ check.save: Сохранить пароль
 dialog.title: Удаление соединения
 dialog.text: Соединение будет удалено из этого проекта. База данных не изменяется.
 notification.text: Соединение с базой установлено
+button.menu: Действия
+menu.copy: Копировать имя
+menu.refresh: Обновить
+menu.rename: Переименовать
+menu.delete: Удалить
