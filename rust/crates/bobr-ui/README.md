@@ -11,7 +11,7 @@ cargo deny check licenses bans sources
 cargo run --locked --example gallery -- --dark --ru --scale 1.5
 ```
 
-Для сборки на Linux нужны `libxkbcommon-x11-dev` и `libxkbcommon-dev`, для окна без видеокарты ещё `mesa-vulkan-drivers`.
+Для сборки на Linux нужны `libfontconfig-dev`, `libxkbcommon-x11-dev` и `libxkbcommon-dev`, для окна без видеокарты ещё `mesa-vulkan-drivers`.
 
 ## Что взято откуда
 

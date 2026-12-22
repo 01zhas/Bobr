@@ -40,7 +40,7 @@ jobs:
           persist-credentials: false
       - name: Install system libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev
       - name: Check, test and build the gallery
         run: |
           rustup toolchain install
