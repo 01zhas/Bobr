@@ -60,12 +60,16 @@ impl Global for Shared {}
 pub(crate) enum Request {
     Open(Source),
     Close(WeakEntity<EditorPanel>),
-    /// Open the connection of a profile, or close the one which is open.
+    /// Open the connection of a profile.
     Connect {
         project: String,
         id: String,
     },
-    Disconnect,
+    /// Close the open connection of a profile.
+    Disconnect {
+        project: String,
+        id: String,
+    },
     /// The properties of an object of the database which is connected.
     Object(ObjectRef),
 }

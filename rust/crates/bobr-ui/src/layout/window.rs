@@ -22,7 +22,6 @@ mod export;
 mod history;
 mod save;
 
-use super::commands::Disconnect;
 use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
 use super::panels::*;
@@ -73,7 +72,9 @@ impl MainWindow {
                     Request::Open(source) => this.open(source, window, cx),
                     Request::Close(editor) => this.close(editor, window, cx),
                     Request::Connect { project, id } => this.connect_to(&project, &id, window, cx),
-                    Request::Disconnect => this.disconnect(&Disconnect, window, cx),
+                    Request::Disconnect { project, id } => {
+                        this.disconnect_of(&project, &id, window, cx)
+                    }
                     Request::Object(object) => this.show_object(object, window, cx),
                 });
             });

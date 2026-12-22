@@ -629,14 +629,43 @@ impl MainWindow {
         let Some(active) = self.current_connection(cx) else {
             return;
         };
+        self.close_connection(active, window, cx);
+    }
+
+    /// Closes the connection of the profile which was chosen in the navigator.
+    pub(super) fn disconnect_of(
+        &mut self,
+        project: &str,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let all = connection::global(cx);
+        let mut open = all.read(cx).all().iter();
+        let Some(active) = open.find(|a| a.project == project && a.id == id).cloned() else {
+            return;
+        };
+        self.close_connection(active, window, cx);
+    }
+
+    fn close_connection(
+        &mut self,
+        active: Arc<Active>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy_on(Some(active.generation), window, cx)
             || self.held(Some(active.clone()), window, cx)
         {
             return;
         }
         self.drop_result(active.generation, cx);
+        self.console.generation += 1;
         self.console.sessions.remove(&active.generation);
-        connection::global(cx).update(cx, |all, cx| all.set(None, cx));
+        connection::global(cx).update(cx, |all, cx| {
+            all.select(active.generation, cx);
+            all.set(None, cx);
+        });
         cx.notify();
     }
 
