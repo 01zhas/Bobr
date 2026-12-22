@@ -1,0 +1,15 @@
+_version: 1
+button.ok: ОК
+button.cancel: Отмена
+button.disabled: Недоступно
+button.loading: Подключение
+button.delete: Удалить соединение
+button.dialog: Открыть диалог
+button.notify: Показать уведомление
+field.filter: Фильтр соединений по имени
+field.disabled: Только чтение
+field.error: Порт должен быть числом от 1 до 65535
+check.save: Сохранить пароль
+dialog.title: Удаление соединения
+dialog.text: Соединение будет удалено из этого проекта. База данных не изменяется.
+notification.text: Соединение с базой установлено

@@ -1,0 +1,16 @@
+_version: 1
+gallery.title: Bobr components
+button.ok: OK
+button.cancel: Cancel
+button.disabled: Disabled
+button.loading: Connecting
+button.delete: Delete connection
+button.dialog: Open dialog
+button.notify: Show notification
+field.filter: Filter connections by name
+field.disabled: Read only
+field.error: Port must be a number from 1 to 65535
+check.save: Save password
+dialog.title: Delete connection
+dialog.text: The connection will be removed from this project. Its database is not changed.
+notification.text: Connected to the database

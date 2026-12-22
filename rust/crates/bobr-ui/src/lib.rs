@@ -1,0 +1,15 @@
+//! Look and input of the Bobr client: themes of DBeaver CE, icons and the string catalog.
+
+rust_i18n::i18n!("locales", fallback = "en");
+
+pub mod components;
+pub mod i18n;
+pub mod theme;
+
+use gpui_kit::App;
+
+/// Sets up the component library for Bobr: light or dark theme as the system has it.
+pub fn init(cx: &mut App) {
+    gpui_kit::init(cx);
+    theme::init(cx);
+}

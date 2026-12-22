@@ -1,0 +1,21 @@
+# Own workspace: the UI toolkit brings about 500 crates and system libraries,
+# which the core crates and their checks must not need.
+[workspace]
+
+[package]
+name = "bobr-ui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "tree-sitter-sql"] }
+rust-i18n = "4.2"
+
+[dev-dependencies]
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["test-support"] }
+
+[profile.release]
+strip = true

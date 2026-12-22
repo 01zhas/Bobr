@@ -1,0 +1,53 @@
+//! Icons of DBeaver CE from this repository, then the icons of the component library.
+//! The CE icons keep their names and are compiled in from `plugins/`, Apache-2.0 like the rest of CE.
+
+use std::borrow::Cow;
+
+use gpui_kit::{AssetSource, Result, SharedString};
+
+macro_rules! icons {
+    ($($name:literal => $path:literal),* $(,)?) => {
+        fn dbeaver_icon(name: &str) -> Option<&'static [u8]> {
+            match name {
+                $($name => Some(include_bytes!(concat!("../../../../../plugins/", $path))),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+icons! {
+    "column" => "org.jkiss.dbeaver.model/icons/tree/column.svg",
+    "commit" => "org.jkiss.dbeaver.ui/icons/sql/commit.svg",
+    "connect" => "org.jkiss.dbeaver.ui/icons/sql/connect.svg",
+    "database" => "org.jkiss.dbeaver.model/icons/tree/database.svg",
+    "disconnect" => "org.jkiss.dbeaver.ui/icons/sql/disconnect.svg",
+    "folder" => "org.jkiss.dbeaver.model/icons/tree/folder.svg",
+    "folder_table" => "org.jkiss.dbeaver.model/icons/tree/folder_table.svg",
+    "folder_view" => "org.jkiss.dbeaver.model/icons/tree/folder_view.svg",
+    "grid" => "org.jkiss.dbeaver.ui/icons/sql/grid.svg",
+    "reconnect" => "org.jkiss.dbeaver.ui/icons/sql/reconnect.svg",
+    "rollback" => "org.jkiss.dbeaver.ui/icons/sql/rollback.svg",
+    "script" => "org.jkiss.dbeaver.model/icons/tree/script.svg",
+    "sql_exec" => "org.jkiss.dbeaver.ui/icons/sql/sql_exec.svg",
+    "sql_exec_new" => "org.jkiss.dbeaver.ui/icons/sql/sql_exec_new.svg",
+    "sql_plan" => "org.jkiss.dbeaver.ui/icons/sql/sql_plan.svg",
+    "sql_script_exec" => "org.jkiss.dbeaver.ui/icons/sql/sql_script_exec.svg",
+    "table" => "org.jkiss.dbeaver.model/icons/tree/table.svg",
+    "view" => "org.jkiss.dbeaver.model/icons/tree/view.svg",
+}
+
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match path.strip_prefix("dbeaver/") {
+            Some(name) => Ok(dbeaver_icon(name).map(Cow::Borrowed)),
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        gpui_kit::assets::Assets.list(path)
+    }
+}
