@@ -119,7 +119,7 @@ bundle	org.jkiss.dbeaver.net.ssh.jsch	core	BOBR-100		java
 bundle	org.jkiss.dbeaver.net.ssh.sshj	core	BOBR-100		java
 bundle	org.jkiss.dbeaver.net.ssh.ui	ui	BOBR-100,BOBR-118		java
 bundle	org.jkiss.dbeaver.osgi.test.runner	infra	BOBR-73,BOBR-140,BOBR-142,BOBR-143,BOBR-146		java
-bundle	org.jkiss.dbeaver.registry	core	BOBR-80,BOBR-83,BOBR-84,BOBR-103,BOBR-118		java
+bundle	org.jkiss.dbeaver.registry	core	BOBR-80,BOBR-83,BOBR-84,BOBR-103,BOBR-118	rust/crates/bobr-workspace/tests/workspace.rs	partial
 bundle	org.jkiss.dbeaver.slf4j	infra	BOBR-74,BOBR-86,BOBR-143		java
 bundle	org.jkiss.dbeaver.tasks.native	core	BOBR-120,BOBR-130		java
 bundle	org.jkiss.dbeaver.tasks.native.ui	ui	BOBR-130		java
