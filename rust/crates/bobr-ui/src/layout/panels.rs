@@ -1,0 +1,583 @@
+//! The panels of the dock: the two trees on the left, the log and the script editors.
+//!
+//! A panel is a [`gpui_kit::component::dock::Panel`] with a name which never changes, because it
+//! is written into the layout file, and a builder registered in [`register`].
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use bobr_workspace::{Buffer, Stamp, write_atomic};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dock::{
+    BasePanel, Panel, PanelEvent, PanelInfo, PanelState, panel_handle, register_panel,
+};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, MouseButton,
+    Subscription, Task, WeakEntity, Window, div,
+};
+use serde_json::{Value, json};
+
+use super::data::Data;
+use crate::components::icon;
+use crate::i18n::tr;
+
+pub const NAVIGATOR: &str = "navigator";
+pub const PROJECTS: &str = "projects";
+pub const SCRIPTS: &str = "scripts";
+pub const LOG: &str = "log";
+pub const EDITOR: &str = "editor";
+
+/// What the panels share.
+pub(crate) struct Shared {
+    pub data: Rc<Data>,
+    /// Every editor which is in the dock.
+    pub editors: Vec<WeakEntity<EditorPanel>>,
+    /// The editor which the commands act on.
+    pub active: Option<WeakEntity<EditorPanel>>,
+    /// The messages of this run, newest last.
+    pub log: Vec<String>,
+}
+
+impl Global for Shared {}
+
+/// What the panels ask of the window.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Request {
+    Open(Source),
+    Close(WeakEntity<EditorPanel>),
+}
+
+type Handler = Rc<dyn Fn(Request, &mut Window, &mut App)>;
+
+/// The window sets this; panels call it.
+pub(crate) struct Requests(pub Handler);
+
+impl Global for Requests {}
+
+fn request(request: Request, window: &mut Window, cx: &mut App) {
+    if let Some(requests) = cx.try_global::<Requests>() {
+        requests.0.clone()(request, window, cx);
+    }
+}
+
+pub(crate) fn register(cx: &mut App) {
+    for name in [NAVIGATOR, PROJECTS, SCRIPTS, LOG] {
+        register_panel(cx, name, move |_, _, cx| {
+            panel_handle(cx.new(|cx| ToolPanel::new(name, cx)))
+        });
+    }
+    register_panel(cx, EDITOR, |context, window, cx| {
+        let info = match context.info() {
+            PanelInfo::Panel(value) => value.clone(),
+            _ => Value::Null,
+        };
+        panel_handle(cx.new(|cx| EditorPanel::restore(&info, window, cx)))
+    });
+}
+
+/// A panel around the editors. The navigator and the trees are plain lists until BOBR-103.
+pub struct ToolPanel {
+    name: &'static str,
+    focus: FocusHandle,
+}
+
+impl ToolPanel {
+    pub(crate) fn new(name: &'static str, cx: &mut Context<Self>) -> Self {
+        Self {
+            name,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    fn row(
+        id: usize,
+        image: &str,
+        depth: usize,
+        text: String,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        h_flex()
+            .id(id)
+            .w_full()
+            .gap_1()
+            .pl(gpui_kit::px(8. + 16. * depth as f32))
+            .child(icon(image))
+            .child(text)
+    }
+
+    fn rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(shared) = cx.try_global::<Shared>() else {
+            return Vec::new();
+        };
+        if self.name == LOG {
+            return shared
+                .log
+                .iter()
+                .map(|line| div().pl_2().child(line.clone()).into_any_element())
+                .collect();
+        }
+        let data = shared.data.clone();
+        let hover = cx.theme().list_hover;
+        let mut rows = Vec::new();
+        for project in data.projects() {
+            let id = rows.len();
+            rows.push(Self::row(id, "folder", 0, project.clone()).into_any_element());
+            if self.name == NAVIGATOR {
+                for name in data.connections(&project) {
+                    let id = rows.len();
+                    rows.push(Self::row(id, "database", 1, name).into_any_element());
+                }
+            } else if self.name == SCRIPTS {
+                for path in data.scripts(&project) {
+                    let id = rows.len();
+                    let source = Source::Script {
+                        project: project.clone(),
+                        path: path.clone(),
+                    };
+                    rows.push(
+                        Self::row(id, "script", 1, path)
+                            .hover(move |row| row.bg(hover))
+                            .on_click(move |_, window, cx| {
+                                request(Request::Open(source.clone()), window, cx)
+                            })
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        rows
+    }
+
+    fn title_key(&self) -> &'static str {
+        match self.name {
+            NAVIGATOR => "panel.navigator",
+            PROJECTS => "panel.projects",
+            SCRIPTS => "panel.scripts",
+            _ => "panel.log",
+        }
+    }
+}
+
+impl BasePanel for ToolPanel {
+    fn panel_name(&self) -> &'static str {
+        self.name
+    }
+
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+}
+
+impl Panel for ToolPanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        tr(self.title_key())
+    }
+}
+
+impl EventEmitter<PanelEvent> for ToolPanel {}
+
+impl Focusable for ToolPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for ToolPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.rows(cx);
+        v_flex()
+            .id(self.name)
+            .track_focus(&self.focus)
+            .size_full()
+            .overflow_y_scroll()
+            .children(rows)
+    }
+}
+
+/// Where the text of an editor comes from and goes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A script of a project of the workspace.
+    Script { project: String, path: String },
+    /// A file outside the workspace, by its absolute path.
+    File(PathBuf),
+    /// A script which was never saved, by its number.
+    New(usize),
+}
+
+impl Source {
+    /// The name on the tab.
+    pub fn name(&self) -> String {
+        let file = |path: &Path| {
+            path.file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+        };
+        match self {
+            Source::Script { path, .. } => file(Path::new(path)),
+            Source::File(path) => file(path),
+            Source::New(n) => format!("{} {n}", tr("editor.new")),
+        }
+    }
+
+    /// What tells two tabs of the same name apart.
+    pub fn location(&self) -> String {
+        match self {
+            Source::Script { project, path } => format!("{project}/{path}"),
+            Source::File(path) => path.display().to_string(),
+            Source::New(_) => self.name(),
+        }
+    }
+}
+
+/// The text of a source as it is stored now, with its stamp for a script.
+fn read(data: &Data, source: &Source) -> Result<(String, Option<Stamp>), String> {
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).map_err(|_| tr("error.not_utf8"));
+    match source {
+        Source::Script { project, path } => {
+            let (content, stamp) = data
+                .store
+                .read_script(project, path)
+                .map_err(|error| error.to_string())?;
+            Ok((text(content)?, Some(stamp)))
+        }
+        Source::File(path) => {
+            let content = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+            Ok((text(content)?, None))
+        }
+        Source::New(_) => Ok((String::new(), None)),
+    }
+}
+
+/// Why a save did not happen.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SaveError {
+    /// The file is not what the editor read. The user decides.
+    Changed,
+    Failed(String),
+}
+
+/// A script editor. The text field is the code editor of GPUI Kit until BOBR-104.
+pub struct EditorPanel {
+    pub(crate) source: Source,
+    /// The name of the recovery buffer.
+    pub(crate) buffer: String,
+    /// The text of the file when it was read or saved last.
+    saved: String,
+    base: Option<Stamp>,
+    pub(crate) state: Entity<EditorState>,
+    pub(crate) dirty: bool,
+    pub(crate) pinned: bool,
+    autosave: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EditorPanel {
+    pub fn source(&self) -> &Source {
+        &self.source
+    }
+
+    pub fn text(&self, cx: &App) -> String {
+        self.state.read(cx).value().to_string()
+    }
+
+    /// Whether the text differs from the file.
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub(crate) fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::restore_with(source, Data::buffer_id(), window, cx)
+    }
+
+    /// An editor as the layout file describes it, with its unsaved text if it had any.
+    pub(crate) fn restore(info: &Value, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let text = |key: &str| info[key].as_str().unwrap_or_default().to_owned();
+        let source = match info["source"].as_str() {
+            Some("script") => Source::Script {
+                project: text("project"),
+                path: text("path"),
+            },
+            Some("file") => Source::File(PathBuf::from(text("path"))),
+            _ => Source::New(info["number"].as_u64().unwrap_or(1) as usize),
+        };
+        let buffer = info["buffer"]
+            .as_str()
+            .map_or_else(Data::buffer_id, str::to_owned);
+        let mut this = Self::restore_with(source, buffer, window, cx);
+        this.pinned = info["pinned"].as_bool().unwrap_or(false);
+        let position = Position::new(
+            info["line"].as_u64().unwrap_or(0) as u32,
+            info["column"].as_u64().unwrap_or(0) as u32,
+        );
+        this.state.update(cx, |state, cx| {
+            state.set_cursor_position(position, window, cx)
+        });
+        this
+    }
+
+    fn restore_with(
+        source: Source,
+        buffer: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let data = cx.global::<Shared>().data.clone();
+        let (saved, mut base) = read(&data, &source).unwrap_or_else(|error| {
+            cx.global_mut::<Shared>().log.push(error);
+            (String::new(), None)
+        });
+        let unsaved = data
+            .store
+            .recovered()
+            .ok()
+            .and_then(|(buffers, _)| buffers.into_iter().find(|b| b.id == buffer));
+        let text = match &unsaved {
+            Some(unsaved) => {
+                // The base of the buffer, so a change made meanwhile is noticed when saving
+                base = unsaved.base;
+                unsaved.text.clone()
+            }
+            None => saved.clone(),
+        };
+        let dirty = text != saved;
+        let state = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("sql")
+                .default_value(text)
+        });
+        let focus = state.focus_handle(cx);
+        let subscriptions = vec![
+            cx.subscribe_in(&state, window, |this, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.changed(cx);
+                }
+            }),
+            cx.on_focus_in(&focus, window, |_, _, cx| {
+                let this = cx.weak_entity();
+                cx.update_global::<Shared, _>(|shared, _| shared.active = Some(this));
+                cx.notify();
+            }),
+        ];
+        let this = cx.weak_entity();
+        cx.global_mut::<Shared>().editors.push(this);
+        Self {
+            source,
+            buffer,
+            saved,
+            base,
+            state,
+            dirty,
+            pinned: false,
+            autosave: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.dirty = self.state.read(cx).value().as_ref() != self.saved;
+        // Kept after a second without typing; `flush` does it at once
+        self.autosave = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            _ = this.update(cx, |this, cx| this.flush(cx));
+        }));
+        cx.notify();
+    }
+
+    /// Writes the recovery buffer, or removes it when there is nothing to recover.
+    pub(crate) fn flush(&mut self, cx: &mut Context<Self>) {
+        let data = cx.global::<Shared>().data.clone();
+        let result = if self.dirty {
+            let (project, path) = match &self.source {
+                Source::Script { project, path } => (project.clone(), path.clone()),
+                Source::File(path) => (String::new(), path.display().to_string()),
+                Source::New(_) => (String::new(), String::new()),
+            };
+            data.store.autosave(&Buffer {
+                id: self.buffer.clone(),
+                project,
+                path,
+                text: self.state.read(cx).value().to_string(),
+                base: self.base,
+            })
+        } else {
+            data.store.discard(&self.buffer)
+        };
+        if let Err(error) = result {
+            cx.global_mut::<Shared>().log.push(error.to_string());
+        }
+    }
+
+    /// Forgets the unsaved text, which the user gave up.
+    pub(crate) fn discard(&mut self, cx: &mut Context<Self>) {
+        self.autosave = None;
+        self.dirty = false;
+        self.flush(cx);
+    }
+
+    /// Writes the text to its file. `overwrite` replaces a file which changed outside.
+    pub(crate) fn save(
+        &mut self,
+        overwrite: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), SaveError> {
+        let data = cx.global::<Shared>().data.clone();
+        let text = self.state.read(cx).value().to_string();
+        let failed = |error: bobr_workspace::Error| match error {
+            bobr_workspace::Error::Conflict(_)
+            | bobr_workspace::Error::Exists(_)
+            | bobr_workspace::Error::Missing(_) => SaveError::Changed,
+            other => SaveError::Failed(other.to_string()),
+        };
+        match self.source.clone() {
+            Source::Script { project, path } => {
+                let expected = if overwrite {
+                    data.store.stamp(&project, &path).ok()
+                } else {
+                    self.base
+                };
+                self.base = Some(
+                    data.store
+                        .save_script(&project, &path, text.as_bytes(), expected)
+                        .map_err(failed)?,
+                );
+            }
+            Source::File(path) => {
+                // A link stays a link: its target is what gets replaced
+                let target = fs::canonicalize(&path).unwrap_or(path);
+                if !overwrite && fs::read(&target).ok().as_deref() != Some(self.saved.as_bytes()) {
+                    return Err(SaveError::Changed);
+                }
+                let permissions = fs::metadata(&target).ok().map(|m| m.permissions());
+                write_atomic(&target, text.as_bytes()).map_err(failed)?;
+                if let Some(permissions) = permissions {
+                    _ = fs::set_permissions(&target, permissions);
+                }
+            }
+            Source::New(_) => {
+                let project = data
+                    .projects()
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| super::data::DEFAULT_PROJECT.to_owned());
+                let path = data.new_script_path(&project);
+                self.base = Some(
+                    data.store
+                        .save_script(&project, &path, text.as_bytes(), None)
+                        .map_err(failed)?,
+                );
+                self.source = Source::Script { project, path };
+            }
+        }
+        self.saved = text;
+        self.dirty = false;
+        self.autosave = None;
+        self.flush(cx);
+        cx.emit(PanelEvent::LayoutChanged);
+        cx.notify();
+        Ok(())
+    }
+}
+
+impl BasePanel for EditorPanel {
+    fn panel_name(&self) -> &'static str {
+        EDITOR
+    }
+
+    /// Never closed by the dock itself, only by the window, which asks about unsaved text first.
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if active {
+            let this = cx.weak_entity();
+            cx.update_global::<Shared, _>(|shared, _| shared.active = Some(this));
+            self.state.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        cx.update_global::<Shared, _>(|shared, _| {
+            shared.editors.retain(|editor| *editor != this);
+            if shared.active.as_ref() == Some(&this) {
+                shared.active = None;
+            }
+        });
+    }
+
+    fn dump(&self, cx: &App) -> PanelState {
+        let position = self.state.read(cx).cursor_position();
+        let mut info = match &self.source {
+            Source::Script { project, path } => {
+                json!({"source": "script", "project": project, "path": path})
+            }
+            Source::File(path) => json!({"source": "file", "path": path.to_string_lossy()}),
+            Source::New(number) => json!({"source": "new", "number": number}),
+        };
+        info["buffer"] = self.buffer.clone().into();
+        info["pinned"] = self.pinned.into();
+        info["line"] = position.line.into();
+        info["column"] = position.character.into();
+        let mut state = PanelState::new(EDITOR);
+        state.info = PanelInfo::panel(info);
+        state
+    }
+}
+
+impl Panel for EditorPanel {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.weak_entity();
+        let close = move |window: &mut Window, cx: &mut App| {
+            request(Request::Close(this.clone()), window, cx)
+        };
+        let middle = close.clone();
+        h_flex()
+            .gap_1()
+            .child(icon("script"))
+            .child(format!(
+                "{}{}",
+                if self.dirty { "*" } else { "" },
+                self.source.name()
+            ))
+            .when(self.pinned, |row| {
+                row.child(Icon::new(IconName::Star).xsmall())
+            })
+            .when(!self.pinned, |row| {
+                row.child(
+                    Button::new("close")
+                        .icon(IconName::Close)
+                        .ghost()
+                        .xsmall()
+                        .accessibility_label(tr("command.close_tab"))
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            close(window, cx);
+                        }),
+                )
+            })
+            .on_mouse_down(MouseButton::Middle, move |_, window, cx| middle(window, cx))
+    }
+}
+
+impl EventEmitter<PanelEvent> for EditorPanel {}
+
+impl Focusable for EditorPanel {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.state.focus_handle(cx)
+    }
+}
+
+impl Render for EditorPanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(
+            Editor::new(&self.state)
+                .h(gpui_kit::relative(1.))
+                .bordered(false),
+        )
+    }
+}

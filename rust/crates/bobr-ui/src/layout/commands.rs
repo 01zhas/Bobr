@@ -1,0 +1,130 @@
+//! The commands of the main window: one list for the menu bar, the command palette and the keys.
+//! Bindings are those of DBeaver CE on Linux where it has the command.
+
+use gpui_kit::component::global_state::GlobalState;
+use gpui_kit::{Action, App, KeyBinding, Menu, MenuItem, actions};
+
+use crate::i18n::tr;
+use crate::primary;
+
+// Commands of CE behind these: `org.jkiss.dbeaver.core.sql.editor.create` (New SQL script),
+// `org.eclipse.ui.file.save`, `.file.close`, `.file.closeOthers`, `.file.closeAll`, `.file.exit`,
+// `.window.pinEditor`, `.window.resetPerspective`, `.window.preferences`, `.window.quickAccess`.
+actions!(
+    bobr,
+    [
+        NewScript,
+        OpenFile,
+        Save,
+        CloseTab,
+        CloseOthers,
+        CloseAll,
+        PinTab,
+        ToggleNavigator,
+        ToggleLog,
+        ResetLayout,
+        Preferences,
+        CommandPalette,
+        Quit,
+    ]
+);
+
+/// Key context of the window.
+pub const CONTEXT: &str = "Bobr";
+
+pub(crate) fn bind_keys(cx: &mut App) {
+    // The text editor has bindings of its own for some of these keys, so each one is bound in the
+    // context of the editor too, which is deeper than that of the window.
+    for context in [CONTEXT, "Bobr > Input"] {
+        let context = Some(context);
+        cx.bind_keys([
+            KeyBinding::new("f3", NewScript, context),
+            KeyBinding::new(primary!("]"), NewScript, context),
+            KeyBinding::new(primary!("o"), OpenFile, context),
+            KeyBinding::new(primary!("s"), Save, context),
+            KeyBinding::new(primary!("w"), CloseTab, context),
+            KeyBinding::new(primary!("shift-w"), CloseAll, context),
+            KeyBinding::new(primary!("3"), CommandPalette, context),
+            KeyBinding::new(primary!("shift-p"), CommandPalette, context),
+            KeyBinding::new(primary!("q"), Quit, context),
+        ]);
+    }
+}
+
+struct Entry {
+    key: &'static str,
+    action: Box<dyn Action>,
+}
+
+fn entry(key: &'static str, action: impl Action) -> Option<Entry> {
+    Some(Entry {
+        key,
+        action: Box::new(action),
+    })
+}
+
+/// `None` is a separator.
+fn catalog() -> [(&'static str, Vec<Option<Entry>>); 4] {
+    [
+        (
+            "menu.file",
+            vec![
+                entry("command.new_script", NewScript),
+                entry("command.open_file", OpenFile),
+                entry("command.save", Save),
+                None,
+                entry("command.quit", Quit),
+            ],
+        ),
+        (
+            "menu.window",
+            vec![
+                entry("command.close_tab", CloseTab),
+                entry("command.close_others", CloseOthers),
+                entry("command.close_all", CloseAll),
+                entry("command.pin_tab", PinTab),
+                None,
+                entry("command.navigator", ToggleNavigator),
+                entry("command.log", ToggleLog),
+                entry("command.reset_layout", ResetLayout),
+            ],
+        ),
+        ("menu.edit", vec![entry("command.preferences", Preferences)]),
+        ("menu.help", vec![entry("command.palette", CommandPalette)]),
+    ]
+}
+
+/// Every command with its title, for the palette.
+pub(crate) fn all() -> Vec<(String, Box<dyn Action>)> {
+    catalog()
+        .into_iter()
+        .flat_map(|(_, entries)| entries)
+        .flatten()
+        .filter(|entry| entry.key != "command.palette")
+        .map(|entry| (tr(entry.key), entry.action))
+        .collect()
+}
+
+/// Puts the menus into the application, in the current language. The order is that of DBeaver:
+/// File, Edit, …, Window, Help.
+pub(crate) fn set_menus(cx: &mut App) {
+    let mut catalog = catalog();
+    catalog.swap(1, 2);
+    let menus = catalog
+        .into_iter()
+        .map(|(title, entries)| {
+            let items = entries.into_iter().map(|entry| match entry {
+                Some(entry) => MenuItem::Action {
+                    name: tr(entry.key).into(),
+                    action: entry.action,
+                    os_action: None,
+                    checked: false,
+                    disabled: false,
+                },
+                None => MenuItem::separator(),
+            });
+            Menu::new(tr(title)).items(items).owned()
+        })
+        .collect();
+    GlobalState::global_mut(cx).set_app_menus(menus);
+}

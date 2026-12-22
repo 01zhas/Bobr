@@ -839,12 +839,22 @@ version = "0.1.0"
 dependencies = [
  "bobr-core",
  "bobr-data",
+ "bobr-workspace",
  "encoding_rs",
  "gpui-kit",
  "image",
  "quick-xml",
  "rust-i18n",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bobr-workspace"
+version = "0.1.0"
+dependencies = [
+ "bobr-core",
+ "roxmltree",
  "serde_json",
 ]
 

@@ -1,6 +1,6 @@
 # bobr-ui
 
-Оформление и ввод клиента Bobr: темы DBeaver CE (светлая и тёмная), значки CE, каталог строк, общие элементы на [GPUI Kit](https://gpui-kit.com/) 1.1.0.
+Интерфейс клиента Bobr: основное окно, темы DBeaver CE (светлая и тёмная), значки CE, каталог строк, общие элементы на [GPUI Kit](https://gpui-kit.com/) 1.1.0.
 
 У crate своё workspace и свой `Cargo.lock`: GPUI Kit тянет несколько сотен crate и системные библиотеки, которые не нужны ядру. Команды запускаются из этой папки.
 
@@ -9,11 +9,28 @@ cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
 cargo deny check licenses bans sources
 cargo run --locked --example gallery -- --dark --ru --scale 1.5
+cargo run --locked --release --bin bobr -- --import <workspace DBeaver>
 cargo run --release --locked --example grid -- --measure
 ```
 
 Для сборки на Linux нужны `libfontconfig-dev`, `libxkbcommon-x11-dev` и `libxkbcommon-dev`, для окна без видеокарты ещё `mesa-vulkan-drivers`.
 
+## Основное окно
+
+`src/layout`, программа `src/bin/bobr.rs`: `bobr [--data <каталог>] [--import <workspace>] [файл…]`. Данные по умолчанию в `~/.local/share/bobr`: `workspace/` (копия `bobr-workspace`), `layout.json`, `settings.json`. Сломанный `layout.json` заменяется стандартной раскладкой; профили, скрипты и несохранённый текст при этом не трогаются. Java не нужна.
+
+Слева навигатор и проекты (25 % ширины), под ними обозреватель проектов (30 % высоты), в центре редакторы, снизу по команде журнал. Вкладки перетаскиваются и делят область.
+
+Куда подключать свои части:
+
+- **Панель** это `gpui_kit::component::dock::Panel`. Имя панели записано в `layout.json` и не меняется, строитель регистрируется в `layout::panels::register`, место в `MainWindow::default_layout`.
+- **Навигатор** (BOBR-103): заменить `ToolPanel` с именами `navigator`, `projects`, `scripts`.
+- **Редактор** (BOBR-104): поле внутри `EditorPanel` это `EditorState` из GPUI Kit. Замене нужны `value`, позиция каретки и событие изменения; сохранение, восстановление и закрытие остаются в `EditorPanel`.
+- **Таблица результата** (BOBR-116): своя панель, снизу под редактором.
+- **Панель инструментов и строка состояния** (BOBR-164): `MainWindow::render`, между меню и докингом и под докингом.
+- **Команда:** действие и строка в `layout::commands::catalog`; из неё берутся меню и палитра. Клавиши там же в `bind_keys`.
+
+Чего пока нет: настоящего состояния соединения (BOBR-99, 118), панели инструментов (BOBR-164), дерева объектов (BOBR-103), редактора с автодополнением (BOBR-104), «Сохранить как». Два окна на одном каталоге данных не поддерживаются.
 ## Таблица результата
 
 `grid` — виртуальная таблица поверх `bobr_data::Table` (BOBR-116). `Grid` отвечает за колонки, выделение, копирование, поиск, запись и текстовый вид без окна, `GridView` рисует её таблицей GPUI Kit. Запросов она не выполняет: сортировка и фильтр работают по загруженным строкам, а в конце неполного результата `GridView` сообщает `GridEvent::NeedRows`. Строки добавляются через `GridView::update`.

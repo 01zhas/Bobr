@@ -19,3 +19,44 @@ menu.copy: Copy name
 menu.refresh: Refresh
 menu.rename: Rename
 menu.delete: Delete
+menu.file: File
+menu.edit: Edit
+menu.window: Window
+menu.help: Help
+command.new_script: New SQL script
+command.open_file: Open file
+command.save: Save
+command.quit: Exit
+command.close_tab: Close
+command.close_others: Close others
+command.close_all: Close all
+command.pin_tab: Pin or unpin tab
+command.navigator: Show or hide navigator
+command.log: Show or hide log
+command.reset_layout: Reset layout
+command.preferences: Preferences
+command.palette: Find actions
+panel.navigator: Database Navigator
+panel.projects: Projects
+panel.scripts: Project Explorer
+panel.log: Log
+editor.new: Script
+status.not_connected: not connected
+close.title: Unsaved changes
+close.text: Save the changes before closing the tab?
+close.discard: Do not save
+close.kept: Tabs with unsaved changes stay open
+quit.title: Exit Bobr
+quit.text: There are unsaved changes. They are kept and come back at the next start.
+changed.title: The file changed
+changed.text: The file was changed or removed outside this editor. Replace it with the text of the editor?
+changed.overwrite: Replace
+layout.broken: The saved layout could not be read, the default layout is used
+error.not_utf8: The file is not UTF-8 text and was not opened
+error.recovery: Unsaved text could not be read
+settings.appearance: Appearance
+settings.system: System
+settings.light: Light
+settings.dark: Dark
+settings.language: Language
+settings.scale: Scale

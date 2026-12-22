@@ -1,0 +1,751 @@
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::command::{Command, CommandItem, CommandState};
+use gpui_kit::component::dock::{
+    DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, PanelStyle, panel_handle,
+};
+use gpui_kit::component::menu::AppMenuBar;
+use gpui_kit::component::{ActiveTheme as _, ThemeMode, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Bounds, Context, Entity, FocusHandle, Focusable, PathPromptOptions, Pixels, SharedString,
+    Subscription, Task, WeakEntity, Window, div, point, px, size,
+};
+use serde_json::{Value, json};
+
+use super::commands::*;
+use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
+use super::panels::*;
+use crate::i18n::{self, tr};
+use crate::theme;
+
+/// The default size of the left column and of its lower part, as in the DBeaver perspective.
+const LEFT_SHARE: f32 = 0.25;
+const LOWER_SHARE: f32 = 0.3;
+
+pub struct MainWindow {
+    area: Entity<DockArea>,
+    menu_bar: Entity<AppMenuBar>,
+    focus: FocusHandle,
+    settings: Settings,
+    save_layout: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl MainWindow {
+    /// The window of the workspace in `data`, as it was left.
+    pub fn new(data: Data, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let data = Rc::new(data);
+        let settings = data.settings();
+        apply(&settings, window, cx);
+        cx.set_global(Shared {
+            data: data.clone(),
+            editors: Vec::new(),
+            active: None,
+            log: Vec::new(),
+        });
+        let this = cx.weak_entity();
+        cx.set_global(Requests(Rc::new(move |request, window, cx| {
+            let this = this.clone();
+            // Later, because the request comes from inside an update of the dock
+            window.defer(cx, move |window, cx| {
+                _ = this.update(cx, |this, cx| match request {
+                    Request::Open(source) => this.open(source, window, cx),
+                    Request::Close(editor) => this.close(editor, window, cx),
+                });
+            });
+        })));
+        set_menus(cx);
+        let menu_bar = AppMenuBar::new(cx);
+
+        let (area, skin) = DockSkin::dock_area("main", Some(LAYOUT_VERSION), window, cx);
+        skin.set_panel_style(PanelStyle::TabBar, cx);
+        area.update(cx, |area, cx| area.set_center_emptiable(true, window, cx));
+
+        let subscriptions = vec![
+            cx.subscribe_in(&area, window, |this, _, event, _, cx| {
+                if matches!(event, DockEvent::LayoutChanged) {
+                    this.layout_changed(cx);
+                }
+            }),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                if this.settings.appearance == Appearance::System {
+                    apply(&this.settings, window, cx);
+                }
+            }),
+        ];
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let mut this = Self {
+            area,
+            menu_bar,
+            focus,
+            settings,
+            save_layout: None,
+            _subscriptions: subscriptions,
+        };
+        this.restore_layout(window, cx);
+
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |this, cx| this.may_close(window, cx))
+                .unwrap_or(true)
+        });
+        this
+    }
+
+    fn data(cx: &App) -> Rc<Data> {
+        cx.global::<Shared>().data.clone()
+    }
+
+    /// The editors in the dock, in the order they were created.
+    pub fn editors(cx: &App) -> Vec<Entity<EditorPanel>> {
+        cx.global::<Shared>()
+            .editors
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .collect()
+    }
+
+    /// The editor which the commands act on.
+    pub fn active_editor(cx: &App) -> Option<Entity<EditorPanel>> {
+        cx.global::<Shared>().active.as_ref()?.upgrade()
+    }
+
+    pub fn dock(&self) -> &Entity<DockArea> {
+        &self.area
+    }
+
+    fn restore_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let data = Self::data(cx);
+        let saved = data.layout();
+        let loaded = saved
+            .as_ref()
+            .and_then(|layout| serde_json::from_value(layout["dock"].clone()).ok())
+            .filter(|state: &gpui_kit::component::dock::DockAreaState| {
+                state.version == Some(LAYOUT_VERSION)
+            })
+            .is_some_and(|state| {
+                self.area
+                    .update(cx, |area, cx| area.load(state, window, cx))
+                    .is_ok()
+            });
+        if !loaded {
+            if saved.is_some() {
+                self.log(tr("layout.broken"), cx);
+            }
+            self.default_layout(window, cx);
+            // The tabs which were open in the imported workspace
+            for tab in data.store.tabs().unwrap_or_default() {
+                let source = Source::Script {
+                    project: tab.project,
+                    path: tab.path,
+                };
+                self.open(source, window, cx);
+            }
+        }
+        self.reopen_unsaved(window, cx);
+    }
+
+    /// Unsaved text which no restored tab holds, for example after a broken layout.
+    fn reopen_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let data = Self::data(cx);
+        let Ok((buffers, broken)) = data.store.recovered() else {
+            return;
+        };
+        for path in broken {
+            self.log(format!("{}: {}", tr("error.recovery"), path.display()), cx);
+        }
+        let held: Vec<Value> = Self::editors(cx)
+            .iter()
+            .map(|editor| editor.read(cx).buffer.clone().into())
+            .collect();
+        for buffer in buffers {
+            if held.iter().any(|id| id.as_str() == Some(&buffer.id)) {
+                continue;
+            }
+            let info = if !buffer.project.is_empty() {
+                json!({"source": "script", "project": buffer.project, "path": buffer.path})
+            } else if !buffer.path.is_empty() {
+                json!({"source": "file", "path": buffer.path})
+            } else {
+                json!({"source": "new", "number": self.next_number(cx)})
+            };
+            let mut info = info;
+            info["buffer"] = buffer.id.into();
+            let editor = cx.new(|cx| EditorPanel::restore(&info, window, cx));
+            self.add(editor, window, cx);
+        }
+    }
+
+    fn default_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let viewport = window.viewport_size();
+        let tool =
+            |name, cx: &mut Context<Self>| panel_handle(cx.new(|cx| ToolPanel::new(name, cx)));
+        let upper = DockLayout::tabs()
+            .panel_view(tool(NAVIGATOR, cx), cx)
+            .panel_view(tool(PROJECTS, cx), cx);
+        let lower = DockLayout::tabs().panel_view(tool(SCRIPTS, cx), cx);
+        let left = DockLayout::v_split()
+            .child(upper, None)
+            .child(lower, Some(viewport.height * LOWER_SHARE));
+        // Editors which are open stay open
+        let editors = Self::editors(cx);
+        let mut center = DockLayout::tabs();
+        for editor in editors {
+            center = center.panel_view(panel_handle(editor), cx);
+        }
+        self.area.update(cx, |area, cx| {
+            area.remove_dock(DockPlacement::Bottom, window, cx);
+            area.set_center(center, window, cx);
+            area.set_dock(DockPlacement::Left, left, window, cx);
+            area.set_dock_size(DockPlacement::Left, viewport.width * LEFT_SHARE, window, cx);
+            if !area.is_dock_open(DockPlacement::Left) {
+                area.toggle_dock(DockPlacement::Left, window, cx);
+            }
+        });
+    }
+
+    fn layout_changed(&mut self, cx: &mut Context<Self>) {
+        self.save_layout = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            _ = this.update(cx, |this, cx| this.write_layout(None, cx));
+        }));
+        cx.notify();
+    }
+
+    fn write_layout(&mut self, window: Option<Bounds<Pixels>>, cx: &mut Context<Self>) {
+        let data = Self::data(cx);
+        let dock = serde_json::to_value(self.area.read(cx).dump(cx)).unwrap_or_default();
+        let mut layout = data.layout().filter(Value::is_object).unwrap_or(json!({}));
+        layout["dock"] = dock;
+        if let Some(bounds) = window {
+            layout["window"] = json!([
+                f32::from(bounds.origin.x),
+                f32::from(bounds.origin.y),
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+            ]);
+        }
+        if let Err(error) = data.save_layout(&layout) {
+            self.log(error.to_string(), cx);
+        }
+    }
+
+    /// Keeps unsaved text and the layout for the next start.
+    pub fn persist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for editor in Self::editors(cx) {
+            editor.update(cx, |editor, cx| editor.flush(cx));
+        }
+        self.write_layout(Some(window.bounds()), cx);
+    }
+
+    /// Where the window was, if it is still on a screen. A window saved on a monitor which was
+    /// disconnected opens in the middle of the first one.
+    pub fn saved_bounds(data: &Data, cx: &App) -> Bounds<Pixels> {
+        let saved = data.layout().and_then(|layout| {
+            let values: Vec<f32> = serde_json::from_value(layout["window"].clone()).ok()?;
+            let [x, y, width, height] = values.try_into().ok()?;
+            (width >= 200. && height >= 150.).then(|| Bounds {
+                origin: point(px(x), px(y)),
+                size: size(px(width), px(height)),
+            })
+        });
+        match saved {
+            Some(bounds) if cx.displays().iter().any(|d| d.bounds().intersects(&bounds)) => bounds,
+            Some(bounds) => Bounds::centered(None, bounds.size, cx),
+            None => Bounds::centered(None, size(px(1200.), px(800.)), cx),
+        }
+    }
+
+    fn unsaved(cx: &App) -> usize {
+        Self::editors(cx)
+            .iter()
+            .filter(|e| e.read(cx).dirty)
+            .count()
+    }
+
+    /// Whether the window may close now. With unsaved text it asks first.
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.persist(window, cx);
+        if Self::unsaved(cx) == 0 {
+            return true;
+        }
+        if !window.has_active_dialog(cx) {
+            window.open_alert_dialog(cx, |alert, _, _| {
+                alert
+                    .title(tr("quit.title"))
+                    .description(tr("quit.text"))
+                    .ok_text(tr("command.quit"))
+                    .show_cancel(true)
+                    .on_ok(|_, _, cx| {
+                        cx.quit();
+                        true
+                    })
+            });
+        }
+        false
+    }
+
+    fn log(&mut self, message: String, cx: &mut Context<Self>) {
+        cx.global_mut::<Shared>().log.push(message);
+        cx.notify();
+    }
+
+    fn report(&mut self, message: String, window: &mut Window, cx: &mut Context<Self>) {
+        window.push_notification(message.clone(), cx);
+        self.log(message, cx);
+    }
+
+    fn add(&mut self, editor: Entity<EditorPanel>, window: &mut Window, cx: &mut Context<Self>) {
+        let view = panel_handle(editor.clone());
+        let id = view.panel_id(cx);
+        self.area.update(cx, |area, cx| {
+            area.add_panel_view(view, DockPlacement::Center, None, window, cx);
+            area.select_panel(id, window, cx);
+        });
+        let weak = editor.downgrade();
+        cx.global_mut::<Shared>().active = Some(weak);
+        editor.focus_handle(cx).focus(window, cx);
+        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+    }
+
+    /// Shows the editor of `source`, opening one if there is none.
+    pub fn open(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        let open = Self::editors(cx)
+            .into_iter()
+            .find(|editor| editor.read(cx).source == source);
+        if let Some(editor) = open {
+            cx.global_mut::<Shared>().active = Some(editor.downgrade());
+            let view = panel_handle(editor.clone());
+            let id = view.panel_id(cx);
+            self.area
+                .update(cx, |area, cx| area.select_panel(id, window, cx));
+            editor.focus_handle(cx).focus(window, cx);
+            return;
+        }
+        let editor = cx.new(|cx| EditorPanel::new(source, window, cx));
+        self.add(editor, window, cx);
+    }
+
+    /// Opens a file given by its path.
+    pub fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        match std::fs::read(&path).map(String::from_utf8) {
+            Ok(Ok(_)) => self.open(Source::File(path), window, cx),
+            Ok(Err(_)) => self.report(
+                format!("{}: {}", tr("error.not_utf8"), path.display()),
+                window,
+                cx,
+            ),
+            Err(error) => self.report(format!("{}: {error}", path.display()), window, cx),
+        }
+    }
+
+    fn next_number(&self, cx: &App) -> usize {
+        Self::editors(cx)
+            .iter()
+            .filter_map(|editor| match editor.read(cx).source {
+                Source::New(n) => Some(n),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0)
+            + 1
+    }
+
+    fn new_script(&mut self, _: &NewScript, window: &mut Window, cx: &mut Context<Self>) {
+        let number = self.next_number(cx);
+        self.open(Source::New(number), window, cx);
+    }
+
+    fn choose_file(&mut self, _: &OpenFile, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = paths.await;
+            _ = this.update_in(cx, |this, window, cx| match chosen {
+                Ok(Ok(Some(paths))) => {
+                    for path in paths {
+                        this.open_file(path, window, cx);
+                    }
+                }
+                Ok(Err(error)) => this.report(error.to_string(), window, cx),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    fn save(
+        &mut self,
+        editor: Entity<EditorPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match editor.update(cx, |editor, cx| editor.save(false, cx)) {
+            Ok(()) => true,
+            Err(SaveError::Failed(message)) => {
+                self.report(message, window, cx);
+                false
+            }
+            Err(SaveError::Changed) => {
+                window.open_alert_dialog(cx, move |alert, _, _| {
+                    let editor = editor.clone();
+                    alert
+                        .title(tr("changed.title"))
+                        .description(tr("changed.text"))
+                        .ok_text(tr("changed.overwrite"))
+                        .show_cancel(true)
+                        .on_ok(move |_, window, cx| {
+                            if let Err(SaveError::Failed(message)) =
+                                editor.update(cx, |editor, cx| editor.save(true, cx))
+                            {
+                                window.push_notification(message, cx);
+                            }
+                            true
+                        })
+                });
+                false
+            }
+        }
+    }
+
+    fn save_active(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = Self::active_editor(cx) {
+            self.save(editor, window, cx);
+        }
+    }
+
+    fn remove(&mut self, editor: Entity<EditorPanel>, window: &mut Window, cx: &mut Context<Self>) {
+        editor.update(cx, |editor, cx| editor.discard(cx));
+        self.area
+            .update(cx, |area, cx| area.remove_panel(editor, window, cx));
+        // The dock moves the focus within a group, not to another one when a group disappears
+        if Self::active_editor(cx).is_none() {
+            match Self::editors(cx).pop() {
+                Some(next) => self.open(next.read(cx).source.clone(), window, cx),
+                None => self.focus.focus(window, cx),
+            }
+        }
+        cx.notify();
+    }
+
+    /// Closes a tab. With unsaved text the user chooses to save it, give it up or keep the tab.
+    pub fn close(
+        &mut self,
+        editor: WeakEntity<EditorPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = editor.upgrade() else {
+            return;
+        };
+        if !editor.read(cx).dirty {
+            self.remove(editor, window, cx);
+            return;
+        }
+        let this = cx.weak_entity();
+        let name = editor.read(cx).source.location();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let button = |id: &'static str, key: &str| Button::new(id).label(tr(key));
+            let (save_this, save_editor) = (this.clone(), editor.clone());
+            let (drop_this, drop_editor) = (this.clone(), editor.clone());
+            dialog
+                .title(tr("close.title"))
+                .child(v_flex().gap_2().child(name.clone()).child(tr("close.text")))
+                .footer(
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(button("save", "command.save").primary().on_click(
+                            move |_, window, cx| {
+                                window.close_dialog(cx);
+                                _ = save_this.update(cx, |this, cx| {
+                                    if this.save(save_editor.clone(), window, cx) {
+                                        this.remove(save_editor.clone(), window, cx);
+                                    }
+                                });
+                            },
+                        ))
+                        .child(
+                            button("discard", "close.discard").on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                _ = drop_this.update(cx, |this, cx| {
+                                    this.remove(drop_editor.clone(), window, cx)
+                                });
+                            }),
+                        )
+                        .child(
+                            button("cancel", "button.cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        ),
+                )
+        });
+    }
+
+    fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = Self::active_editor(cx) {
+            self.close(editor.downgrade(), window, cx);
+        }
+    }
+
+    /// Closes every tab which is not pinned, has nothing unsaved and is not `keep`. Tabs with
+    /// unsaved text stay open.
+    fn close_many(
+        &mut self,
+        keep: Option<Entity<EditorPanel>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for editor in Self::editors(cx) {
+            let state = editor.read(cx);
+            if Some(&editor) != keep.as_ref() && !state.pinned && !state.dirty {
+                self.remove(editor, window, cx);
+            }
+        }
+        if Self::unsaved(cx) > 0 {
+            self.report(tr("close.kept"), window, cx);
+        }
+    }
+
+    fn close_others(&mut self, _: &CloseOthers, window: &mut Window, cx: &mut Context<Self>) {
+        let keep = Self::active_editor(cx);
+        self.close_many(keep, window, cx);
+    }
+
+    fn close_all(&mut self, _: &CloseAll, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_many(None, window, cx);
+    }
+
+    fn pin_tab(&mut self, _: &PinTab, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = Self::active_editor(cx) {
+            editor.update(cx, |editor, cx| {
+                editor.pinned = !editor.pinned;
+                cx.notify();
+            });
+            self.layout_changed(cx);
+        }
+    }
+
+    fn toggle_navigator(
+        &mut self,
+        _: &ToggleNavigator,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.area.update(cx, |area, cx| {
+            area.toggle_dock(DockPlacement::Left, window, cx)
+        });
+        self.layout_changed(cx);
+    }
+
+    fn toggle_log(&mut self, _: &ToggleLog, window: &mut Window, cx: &mut Context<Self>) {
+        let height = window.viewport_size().height * LOWER_SHARE;
+        self.area.update(cx, |area, cx| {
+            if area.has_dock(DockPlacement::Bottom) {
+                area.remove_dock(DockPlacement::Bottom, window, cx);
+            } else {
+                let log = panel_handle(cx.new(|cx| ToolPanel::new(LOG, cx)));
+                let layout = DockLayout::tabs().panel_view(log, cx);
+                area.set_dock(DockPlacement::Bottom, layout, window, cx);
+                area.set_dock_size(DockPlacement::Bottom, height, window, cx);
+            }
+        });
+    }
+
+    fn reset_layout(&mut self, _: &ResetLayout, window: &mut Window, cx: &mut Context<Self>) {
+        self.default_layout(window, cx);
+    }
+
+    fn command_palette(&mut self, _: &CommandPalette, window: &mut Window, cx: &mut Context<Self>) {
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        // The commands run on what had the focus, not on the palette
+        let context = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+        let palette = state.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let context = context.clone();
+            let items = super::commands::all()
+                .into_iter()
+                .map(|(title, _)| CommandItem::new().label(title));
+            dialog.close_button(false).child(
+                Command::new(&state)
+                    .placeholder(tr("command.palette"))
+                    .items(items)
+                    .on_confirm(move |index, window, cx| {
+                        window.close_dialog(cx);
+                        context.focus(window, cx);
+                        if let Some((_, action)) = super::commands::all().into_iter().nth(index.row)
+                        {
+                            window.dispatch_action(action, cx);
+                        }
+                    }),
+            )
+        });
+        palette.update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    fn change_settings(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
+        apply(&settings, window, cx);
+        set_menus(cx);
+        self.menu_bar.update(cx, |menu_bar, cx| menu_bar.reload(cx));
+        if let Err(error) = Self::data(cx).save_settings(&settings) {
+            self.report(error.to_string(), window, cx);
+        }
+        self.settings = settings;
+        window.refresh();
+    }
+
+    fn preferences(&mut self, _: &Preferences, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let current = this.read(cx).settings.clone();
+            let choice = |id: &'static str, label: String, settings: Settings| {
+                let this = this.clone();
+                let selected = settings == current;
+                Button::new(SharedString::from(format!("{id}-{label}")))
+                    .label(label)
+                    .map(|button| if selected { button.primary() } else { button })
+                    .on_click(move |_, window, cx| {
+                        let settings = settings.clone();
+                        this.update(cx, |this, cx| this.change_settings(settings, window, cx));
+                    })
+            };
+            let appearance = [
+                (Appearance::System, tr("settings.system")),
+                (Appearance::Light, tr("settings.light")),
+                (Appearance::Dark, tr("settings.dark")),
+            ]
+            .map(|(appearance, label)| {
+                let settings = Settings {
+                    appearance,
+                    ..current.clone()
+                };
+                choice("appearance", label, settings)
+            });
+            let locale = [
+                (None, tr("settings.system")),
+                (Some("en"), "English".to_owned()),
+                (Some("ru"), "Русский".to_owned()),
+            ]
+            .map(|(locale, label)| {
+                let settings = Settings {
+                    locale: locale.map(str::to_owned),
+                    ..current.clone()
+                };
+                choice("locale", label, settings)
+            });
+            let scale = [1.0f32, 1.25, 1.5, 2.0].map(|scale| {
+                let settings = Settings {
+                    scale,
+                    ..current.clone()
+                };
+                choice("scale", format!("{}%", scale * 100.), settings)
+            });
+            let group = |title: String, buttons: Vec<Button>| {
+                v_flex()
+                    .gap_1()
+                    .child(title)
+                    .child(h_flex().gap_2().children(buttons))
+            };
+            dialog.title(tr("command.preferences")).child(
+                v_flex()
+                    .gap_3()
+                    .child(group(tr("settings.appearance"), appearance.into()))
+                    .child(group(tr("settings.language"), locale.into()))
+                    .child(group(tr("settings.scale"), scale.into())),
+            )
+        });
+    }
+
+    fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_close(window, cx) {
+            cx.quit();
+        }
+    }
+
+    /// Project and path of the active script, its connection and the caret.
+    pub fn status(&self, cx: &App) -> String {
+        let Some(editor) = Self::active_editor(cx) else {
+            return String::new();
+        };
+        let editor = editor.read(cx);
+        let data = Self::data(cx);
+        let connection = match &editor.source {
+            Source::Script { project, path } => data.connection_of(project, path),
+            _ => None,
+        };
+        let position = editor.state.read(cx).cursor_position();
+        format!(
+            "{}  ·  {}  ·  {}:{}",
+            editor.source.location(),
+            match connection {
+                Some(name) => format!("{name} ({})", tr("status.not_connected")),
+                None => tr("status.not_connected"),
+            },
+            position.line + 1,
+            position.character + 1,
+        )
+    }
+}
+
+/// Light or dark, language and scale.
+fn apply(settings: &Settings, window: &mut Window, cx: &mut App) {
+    let mode = match settings.appearance {
+        Appearance::System => ThemeMode::from(window.appearance()),
+        Appearance::Light => ThemeMode::Light,
+        Appearance::Dark => ThemeMode::Dark,
+    };
+    theme::apply(mode, settings.scale, cx);
+    i18n::set_locale(
+        settings
+            .locale
+            .as_deref()
+            .unwrap_or_else(|| i18n::system_locale()),
+    );
+}
+
+impl Render for MainWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .id("main-window")
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .on_action(cx.listener(Self::new_script))
+            .on_action(cx.listener(Self::choose_file))
+            .on_action(cx.listener(Self::close_all))
+            // Without an editor these have no handler, so the menu shows them disabled
+            .when(Self::active_editor(cx).is_some(), |this| {
+                this.on_action(cx.listener(Self::save_active))
+                    .on_action(cx.listener(Self::close_tab))
+                    .on_action(cx.listener(Self::close_others))
+                    .on_action(cx.listener(Self::pin_tab))
+            })
+            .on_action(cx.listener(Self::toggle_navigator))
+            .on_action(cx.listener(Self::toggle_log))
+            .on_action(cx.listener(Self::reset_layout))
+            .on_action(cx.listener(Self::command_palette))
+            .on_action(cx.listener(Self::preferences))
+            .on_action(cx.listener(Self::quit))
+            .child(div().h_7().w_full().child(self.menu_bar.clone()))
+            .child(div().flex_1().min_h_0().child(self.area.clone()))
+            .child(
+                div()
+                    .px_2()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .min_h_5()
+                    .child(self.status(cx)),
+            )
+    }
+}
