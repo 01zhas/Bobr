@@ -109,6 +109,9 @@ pub fn profiles(state: &Value) -> Vec<Profile> {
 
 /// An open connection.
 pub struct Active {
+    /// The project and the id of its profile.
+    pub project: String,
+    pub id: String,
     pub name: String,
     /// Its `provider` and `dialect` say how to read it.
     pub driver: Driver,
@@ -147,6 +150,8 @@ pub fn open(
         .map_err(|gone| gone.error.to_string())?;
     match request.session(&reply) {
         Some(session) => Ok(Active {
+            project: profile.project.clone(),
+            id: profile.id.clone(),
             name: profile.name.clone(),
             driver: driver.clone(),
             worker,

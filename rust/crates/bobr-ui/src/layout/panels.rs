@@ -28,6 +28,7 @@ use crate::components::icon;
 use crate::editor::language::Language;
 use crate::editor::view::{SqlEditor, SqlEditorEvent};
 use crate::i18n::tr;
+use crate::objects::ObjectRef;
 use crate::results::{self, ResultsView};
 
 pub const NAVIGATOR: &str = "navigator";
@@ -54,6 +55,14 @@ impl Global for Shared {}
 pub(crate) enum Request {
     Open(Source),
     Close(WeakEntity<EditorPanel>),
+    /// Open the connection of a profile, or close the one which is open.
+    Connect {
+        project: String,
+        id: String,
+    },
+    Disconnect,
+    /// The properties of an object of the database which is connected.
+    Object(ObjectRef),
 }
 
 type Handler = Rc<dyn Fn(Request, &mut Window, &mut App)>;

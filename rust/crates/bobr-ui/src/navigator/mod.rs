@@ -6,7 +6,7 @@ pub mod model;
 mod search;
 mod view;
 
-pub use view::{TreePanel, panel, set_backend};
+pub use view::{TreePanel, panel, set_backend, set_connected};
 
 use gpui_kit::{App, KeyBinding, actions};
 

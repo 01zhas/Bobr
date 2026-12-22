@@ -21,6 +21,7 @@ mod console;
 mod history;
 mod save;
 
+use super::commands::Disconnect;
 use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
 use super::panels::*;
@@ -71,6 +72,9 @@ impl MainWindow {
                 _ = this.update(cx, |this, cx| match request {
                     Request::Open(source) => this.open(source, window, cx),
                     Request::Close(editor) => this.close(editor, window, cx),
+                    Request::Connect { project, id } => this.connect_to(&project, &id, window, cx),
+                    Request::Disconnect => this.disconnect(&Disconnect, window, cx),
+                    Request::Object(object) => this.show_object(object, window, cx),
                 });
             });
         })));
@@ -358,6 +362,23 @@ impl MainWindow {
         }
         let editor = cx.new(|cx| EditorPanel::new(source, window, cx));
         self.add(editor, window, cx);
+    }
+
+    /// The properties of an object of the active connection. It reads DDL on the same session,
+    /// which changes the search path for a moment, so a statement must not be running.
+    fn show_object(&mut self, object: ObjectRef, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = crate::connection::active(cx) else {
+            return;
+        };
+        if self.busy(window, cx) {
+            return;
+        }
+        let source = Arc::new(objects::pg::PgSource::new(
+            active.worker.clone(),
+            active.session,
+            Duration::from_secs(60),
+        ));
+        self.open_object(object, source, window, cx);
     }
 
     /// Shows the properties window of a database object, opening one if there is none.

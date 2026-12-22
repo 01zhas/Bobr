@@ -5,9 +5,8 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 
-use bobr_catalog::{Answer, ConnectionId};
+use bobr_catalog::{Answer, ObjectKind, Segment};
 use bobr_core::{Error, ErrorCode};
-use bobr_providers::Password;
 use bobr_workspace::write_atomic;
 use futures_channel::oneshot;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -25,21 +24,31 @@ use gpui_kit::{
 };
 use serde_json::Value;
 
-use super::backend::{Backend, Login, WorkerBackend};
+use super::backend::{ActiveBackend, Backend};
 use super::model::{
-    Catalogs, FILE_FOLDERS, List, Node, Note, Profile, Row, Session, Snapshot, Tree, View,
-    moved_node,
+    Catalogs, FILE_FOLDERS, List, Node, Note, Row, Snapshot, Tree, View, moved_node,
 };
 use super::{
     CONTEXT, CollapseRow, CopyName, DeleteRows, DisconnectRow, ExpandRow, MoveRow, OpenRow,
     RefreshRow, RenameRow, SearchObjects, SelectDown, SelectUp, ToggleFavorite,
 };
 use crate::components::icon;
-use crate::connection::Java;
+use crate::connection::{self, Active, ConnectionEvent};
 use crate::i18n::tr;
 use crate::layout::panels::{self, Request, Shared, Source};
+use crate::objects::ObjectRef;
 
 const FAVORITES: &str = "favorites.json";
+
+/// The object with a properties window, if the path leads to one.
+fn object_of(path: &[Segment]) -> Option<ObjectRef> {
+    let [schema, object] = path else { return None };
+    matches!(
+        object.kind,
+        ObjectKind::Table | ObjectKind::View | ObjectKind::Procedure
+    )
+    .then(|| ObjectRef::new(object.kind, &*schema.name, &*object.name))
+}
 
 /// What all the trees share.
 pub(crate) struct Hub {
@@ -55,19 +64,29 @@ impl Global for HubHandle {}
 
 /// Replaces how databases are reached. Call before the window is made.
 pub fn set_backend(backend: Arc<dyn Backend>, cx: &mut App) {
-    let hub = cx.new(|_| Hub {
-        catalogs: Catalogs::default(),
-        backend,
-        favorites: BTreeSet::new(),
-        panels: Vec::new(),
+    let connections = connection::global(cx);
+    let hub = cx.new(|cx| {
+        cx.subscribe(
+            &connections,
+            |hub: &mut Hub, connections, _: &ConnectionEvent, cx| {
+                let active = connections.read(cx).active();
+                hub.set_active(active, cx);
+            },
+        )
+        .detach();
+        Hub {
+            catalogs: Catalogs::default(),
+            backend,
+            favorites: BTreeSet::new(),
+            panels: Vec::new(),
+        }
     });
     cx.set_global(HubHandle(hub));
 }
 
 pub(crate) fn hub(cx: &mut App) -> Entity<Hub> {
     if !cx.has_global::<HubHandle>() {
-        let java = Java::from_environment(data(cx).root());
-        set_backend(Arc::new(WorkerBackend::new(java)), cx);
+        set_backend(Arc::new(ActiveBackend::default()), cx);
     }
     cx.global::<HubHandle>().0.clone()
 }
@@ -107,48 +126,36 @@ impl Hub {
         cx.notify();
     }
 
-    fn connect(&mut self, profile: Profile, login: Login, cx: &mut Context<Self>) {
-        let key = (profile.project.clone(), profile.id.clone());
-        let number: ConnectionId = self.catalogs.number(&key.0, &key.1);
-        self.catalogs
-            .sessions
-            .insert(key.clone(), Session::Connecting);
-        let backend = self.backend.clone();
-        let (sender, receiver) = oneshot::channel();
-        backend.connect(
-            number,
-            profile,
-            login,
-            Box::new(move |result| _ = sender.send(result)),
-        );
-        cx.spawn(async move |hub, cx| {
-            let result = receiver
-                .await
-                .unwrap_or_else(|_| Err("The connection was abandoned".to_owned()));
-            _ = hub.update(cx, |hub, cx| {
-                // A disconnect asked meanwhile wins
-                if hub.catalogs.sessions.get(&key) == Some(&Session::Connecting) {
-                    let session = match result {
-                        Ok(()) => Session::Connected,
-                        Err(error) => Session::Failed(error),
-                    };
-                    hub.catalogs.sessions.insert(key, session);
-                } else if result.is_ok() {
-                    backend.disconnect(number);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+    /// The window opened or closed a connection.
+    fn set_active(&mut self, active: Option<Arc<Active>>, cx: &mut Context<Self>) {
+        let profile = active.as_ref().map(|a| (a.project.clone(), a.id.clone()));
+        self.backend.active(active);
+        self.catalogs.set_active(profile.clone());
+        for panel in self.panels.iter().filter_map(WeakEntity::upgrade) {
+            if let Some((project, id)) = profile.clone() {
+                cx.defer(move |cx| {
+                    panel.update(cx, |panel, cx| panel.connected(project, id, cx));
+                });
+            }
+        }
         cx.notify();
     }
+}
 
-    fn disconnect(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
-        let number = self.catalogs.number(project, id);
-        self.backend.disconnect(number);
-        self.catalogs.disconnect(project, id);
+/// Shows the tree of a profile as connected, for tests without a database.
+pub fn set_connected(profile: Option<(String, String)>, cx: &mut App) {
+    hub(cx).update(cx, |hub, cx| {
+        hub.catalogs.set_active(profile.clone());
+        if let Some((project, id)) = profile {
+            for panel in hub.panels.iter().filter_map(WeakEntity::upgrade) {
+                let (project, id) = (project.clone(), id.clone());
+                cx.defer(move |cx| {
+                    panel.update(cx, |panel, cx| panel.connected(project, id, cx));
+                });
+            }
+        }
         cx.notify();
-    }
+    });
 }
 
 /// The panel of one of the three views, by its name in the layout file.
@@ -363,85 +370,18 @@ impl TreePanel {
             return;
         }
         self.tree.expanded.insert(node.clone());
-        // Opening again reads what failed before
-        let catalogs = &self.hub.read(cx).catalogs;
-        match node {
-            Node::Connection { project, id } if !catalogs.connected(project, id) => {
-                let connecting = catalogs.sessions.get(&(project.clone(), id.clone()))
-                    == Some(&Session::Connecting);
-                if !connecting {
-                    self.ask_login(project, id, window, cx);
-                }
-            }
-            _ => {}
+        if let Node::Connection { project, id } = node
+            && !self.hub.read(cx).catalogs.connected(project, id)
+        {
+            let (project, id) = (project.clone(), id.clone());
+            panels::request(Request::Connect { project, id }, window, cx);
         }
         self.changed(cx);
     }
 
-    /// Connects with what the login dialog gave.
-    pub fn connect(&mut self, project: &str, id: &str, login: Login, cx: &mut Context<Self>) {
-        let Some(profile) = self.snapshot.profile(project, id).cloned() else {
-            return;
-        };
-        self.tree.expanded.insert(Node::Connection {
-            project: project.to_owned(),
-            id: id.to_owned(),
-        });
-        self.hub
-            .update(cx, |hub, cx| hub.connect(profile, login, cx));
+    fn connected(&mut self, project: String, id: String, cx: &mut Context<Self>) {
+        self.tree.expanded.insert(Node::Connection { project, id });
         self.changed(cx);
-    }
-
-    fn ask_login(&mut self, project: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(profile) = self.snapshot.profile(project, id) else {
-            return;
-        };
-        let name = profile.name.clone();
-        let user = profile.configuration["user"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let user = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(user)
-                .placeholder(tr("navigator.user"))
-        });
-        let password = cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder(tr("navigator.password"))
-        });
-        let this = cx.weak_entity();
-        let (project, id) = (project.to_owned(), id.to_owned());
-        user.focus_handle(cx).focus(window, cx);
-        window.open_dialog(cx, move |dialog, _, _| {
-            let (this, project, id) = (this.clone(), project.clone(), id.clone());
-            let (user_input, password_input) = (user.clone(), password.clone());
-            dialog
-                .title(SharedString::from(name.clone()))
-                .child(
-                    v_flex()
-                        .gap_2()
-                        .child(Input::new(&user))
-                        .child(Input::new(&password)),
-                )
-                .footer(
-                    h_flex().justify_end().child(
-                        Button::new("connect")
-                            .label(tr("navigator.connect"))
-                            .primary()
-                            .on_click(move |_, window, cx| {
-                                let login = Login {
-                                    user: user_input.read(cx).value().to_string(),
-                                    password: Password(password_input.read(cx).value().to_string()),
-                                };
-                                window.close_dialog(cx);
-                                _ = this
-                                    .update(cx, |this, cx| this.connect(&project, &id, login, cx));
-                            }),
-                    ),
-                )
-        });
     }
 
     /// What a double click or Enter does.
@@ -453,6 +393,11 @@ impl TreePanel {
                     path: path.clone(),
                 };
                 panels::request(Request::Open(source), window, cx);
+            }
+            Node::Object { path, .. } if object_of(path).is_some() => {
+                if let Some(object) = object_of(path) {
+                    panels::request(Request::Object(object), window, cx);
+                }
             }
             _ => {
                 let open = self.tree.expanded.contains(node);
@@ -943,19 +888,16 @@ impl Render for TreePanel {
             )
             .on_action(cx.listener(|this, _: &MoveRow, window, cx| this.ask_path(true, window, cx)))
             .on_action(cx.listener(|this, _: &DeleteRows, window, cx| this.ask_delete(window, cx)))
-            .on_action(cx.listener(|this, _: &DisconnectRow, _, cx| {
-                let Some((project, id)) = this.tree.cursor.as_ref().and_then(Node::connection)
-                else {
-                    return;
-                };
-                let (project, id) = (project.to_owned(), id.to_owned());
-                this.tree.expanded.remove(&Node::Connection {
-                    project: project.clone(),
-                    id: id.clone(),
-                });
-                this.hub
-                    .update(cx, |hub, cx| hub.disconnect(&project, &id, cx));
-                this.changed(cx);
+            .on_action(cx.listener(|this, _: &DisconnectRow, window, cx| {
+                let connected = this
+                    .tree
+                    .cursor
+                    .as_ref()
+                    .and_then(Node::connection)
+                    .is_some_and(|(p, i)| this.hub.read(cx).catalogs.connected(p, i));
+                if connected {
+                    panels::request(Request::Disconnect, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &CopyName, _, cx| {
                 let name = this
