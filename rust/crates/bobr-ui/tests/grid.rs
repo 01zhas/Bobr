@@ -3,8 +3,10 @@
 use bobr_data::{Filter, Lob, LobPreview, SortKey, SortRule, Table, Value};
 use bobr_ui::grid::{CopyFormat, CopyRefused, Grid, GridEvent, GridView, Place};
 use bobr_ui::primary;
+use bobr_ui::results::{ResultsEvent, ResultsView};
 use gpui_kit::prelude::*;
 use gpui_kit::{Focusable as _, TestAppContext, px, size};
+use std::time::Duration;
 
 fn place(row: usize, column: usize) -> Place {
     Place { row, column }
@@ -315,4 +317,49 @@ fn enter_edits_a_cell_and_escape_leaves_it(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "escape");
     cx.run_until_parked();
     assert_eq!(rows(cx), before, "escape resets the changed cell");
+}
+
+#[gpui_kit::test]
+fn the_result_view_filters_loaded_rows_and_asks_for_the_rest(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let mut view = None;
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = asked.clone();
+    let window = cx.open_window(size(px(1200.), px(600.)), |window, cx| {
+        let results = cx.new(|cx| ResultsView::new(window, cx));
+        cx.subscribe(&results, move |_, _, event: &ResultsEvent, _| {
+            seen.borrow_mut().push(event.clone());
+        })
+        .detach();
+        view = Some(results.clone());
+        gpui_kit::base::Root::new(results, window, cx)
+    });
+    let view = view.unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.show(small(), Duration::from_millis(1500), false, window, cx);
+            assert_eq!(view.status(cx).as_ref(), "Rows: 3 · 1.500 s");
+            view.filter_loaded("two", cx);
+            assert_eq!(view.status(cx).as_ref(), "Rows: 1 · 1.500 s");
+            view.filter_loaded("", cx);
+            view.apply("id > 1".into(), cx);
+            view.apply("id > 2".into(), cx);
+            view.travel(false, window, cx);
+            view.travel(false, window, cx);
+            view.travel(false, window, cx);
+            view.travel(true, window, cx);
+            assert_eq!(view.fetch_size(cx), 200);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let conditions: Vec<_> = asked
+        .borrow()
+        .iter()
+        .map(|event| match event {
+            ResultsEvent::Filter(condition) => condition.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(conditions, ["id > 1", "id > 2", "id > 1", "", "id > 1"]);
 }

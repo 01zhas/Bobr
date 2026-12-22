@@ -372,6 +372,15 @@ impl GridView {
         })
     }
 
+    /// Selects a cell and scrolls to it.
+    pub(crate) fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.delegate_mut().grid.select(place);
+            state.scroll_to_row(place.row, cx);
+            cx.notify();
+        });
+    }
+
     fn step(&mut self, rows: isize, columns: isize, extend: bool, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             let grid = &mut state.delegate_mut().grid;
@@ -387,14 +396,14 @@ impl GridView {
         });
     }
 
-    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Grid)) {
+    pub(crate) fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Grid)) {
         self.update(cx, |delegate| {
             delegate.editor = None;
             change(&mut delegate.grid);
         });
     }
 
-    fn edit_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn edit_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The field passes Enter on: it ends the edit
         if self.state.read(cx).delegate().editor.is_some() {
             self.finish_edit(true, cx);

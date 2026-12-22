@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use super::data::Data;
 use crate::components::icon;
 use crate::i18n::tr;
+use crate::results::{self, ResultsView};
 
 pub const NAVIGATOR: &str = "navigator";
 pub const PROJECTS: &str = "projects";
@@ -71,6 +72,9 @@ pub(crate) fn register(cx: &mut App) {
             panel_handle(cx.new(|cx| ToolPanel::new(name, cx)))
         });
     }
+    register_panel(cx, results::PANEL, |_, window, cx| {
+        panel_handle(cx.new(|cx| ResultsView::new(window, cx)))
+    });
     register_panel(cx, EDITOR, |context, window, cx| {
         let info = match context.info() {
             PanelInfo::Panel(value) => value.clone(),

@@ -20,6 +20,7 @@ use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
 use super::panels::*;
 use crate::i18n::{self, tr};
+use crate::results::ResultsView;
 use crate::theme;
 
 /// The default size of the left column and of its lower part, as in the DBeaver perspective.
@@ -199,14 +200,15 @@ impl MainWindow {
             center = center.panel_view(panel_handle(editor), cx);
         }
         self.area.update(cx, |area, cx| {
-            area.remove_dock(DockPlacement::Bottom, window, cx);
             area.set_center(center, window, cx);
             area.set_dock(DockPlacement::Left, left, window, cx);
+            area.remove_dock(DockPlacement::Bottom, window, cx);
             area.set_dock_size(DockPlacement::Left, viewport.width * LEFT_SHARE, window, cx);
             if !area.is_dock_open(DockPlacement::Left) {
                 area.toggle_dock(DockPlacement::Left, window, cx);
             }
         });
+        self.open_lower(window, cx);
     }
 
     fn layout_changed(&mut self, cx: &mut Context<Self>) {
@@ -547,17 +549,32 @@ impl MainWindow {
         self.layout_changed(cx);
     }
 
+    /// The area under the editors: the result of a query and the log.
+    fn lower(window: &mut Window, cx: &mut Context<Self>) -> DockLayout {
+        let results = panel_handle(cx.new(|cx| ResultsView::new(window, cx)));
+        let log = panel_handle(cx.new(|cx| ToolPanel::new(LOG, cx)));
+        DockLayout::tabs()
+            .panel_view(results, cx)
+            .panel_view(log, cx)
+    }
+
+    /// Hides or shows the lower area.
     fn toggle_log(&mut self, _: &ToggleLog, window: &mut Window, cx: &mut Context<Self>) {
+        if self.area.read(cx).has_dock(DockPlacement::Bottom) {
+            self.area.update(cx, |area, cx| {
+                area.toggle_dock(DockPlacement::Bottom, window, cx)
+            });
+        } else {
+            self.open_lower(window, cx);
+        }
+    }
+
+    fn open_lower(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let height = window.viewport_size().height * LOWER_SHARE;
+        let layout = Self::lower(window, cx);
         self.area.update(cx, |area, cx| {
-            if area.has_dock(DockPlacement::Bottom) {
-                area.remove_dock(DockPlacement::Bottom, window, cx);
-            } else {
-                let log = panel_handle(cx.new(|cx| ToolPanel::new(LOG, cx)));
-                let layout = DockLayout::tabs().panel_view(log, cx);
-                area.set_dock(DockPlacement::Bottom, layout, window, cx);
-                area.set_dock_size(DockPlacement::Bottom, height, window, cx);
-            }
+            area.set_dock(DockPlacement::Bottom, layout, window, cx);
+            area.set_dock_size(DockPlacement::Bottom, height, window, cx);
         });
     }
 
