@@ -117,7 +117,7 @@ jobs:
         working-directory: dbeaver/rust
         run: |
           rustup toolchain install
-          uname -srm; mvn -version; rustc --version --verbose
+          uname -srm; (cd .. && mvn -version); rustc --version --verbose
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
