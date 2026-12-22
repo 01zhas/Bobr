@@ -171,8 +171,8 @@ Rules for both lanes:
 Olzhas split the plan on 2026-12-22: the first demo of the new client must support PostgreSQL (stage 1), and the other databases wait for stage 2.
 
 - Stage 1 is every Linear issue with the label `Этап 1`. Read the label live; do not keep a copy of the list.
-- Take stage 1 issues first. The order is: a free stage 1 issue of your lane; a free stage 1 issue of the other lane that blocks a stage 1 issue of your lane; only then an issue without the label. Work that is already claimed continues.
-- A new issue gets the label only if a stage 1 issue cannot be finished without it.
+- Take only stage 1 issues until stage 1 is closed. The order is: a free stage 1 issue of your lane; a free stage 1 issue of the other lane that blocks a stage 1 issue of your lane. If neither exists, stop: do not take an issue without the label, neither stage 2 work nor an old defect. This saves the usage limit for stage 1; the coordinator decided it on 2026-12-22, and Olzhas may change it. Work that is already claimed continues, and an issue that Olzhas names is still taken.
+- A new or old issue, a defect included, gets the label only if a stage 1 issue cannot be finished without it.
 - Olzhas decided on 2026-12-22 that the native client runs JDBC in a separate local JVM process (BOBR-68, decision 15 in `docs/bobr/migration.md`), so BOBR-82 and 98 no longer wait for that decision.
 - A progress report to Olzhas gives stage 1 first: issues done (`Done` or `In Review`) of the labelled issues, and modules ported of the stage 1 modules. A stage 1 module is a `bundle` row of `tools/bobr/coverage/map.tsv` that names a labelled issue. Give their total and how many are ported. A module is needed whole when all its issues, apart from BOBR-142 and 143, are labelled; otherwise stage 1 needs only part of it. Give both counts too.
 
