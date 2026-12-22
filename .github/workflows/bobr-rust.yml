@@ -92,9 +92,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      RUST_TESTS: -Dtest=BinaryFormatterHexTest,DataExporterCSVTest -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false
+      RUST_TESTS: -Dtest=BinaryFormatterHexTest,DataExporterCSVTest,CSVExportFailureTest -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false
       HEX_REPORT: test/org.jkiss.dbeaver.model.test/target/surefire-reports/TEST-org.jkiss.dbeaver.model.impl.data.formatters.BinaryFormatterHexTest.xml
       CSV_REPORT: test/org.jkiss.dbeaver.test.platform/target/surefire-reports/TEST-org.jkiss.dbeaver.tools.transfer.DataExporterCSVTest.xml
+      CSV_FAILURE_REPORT: test/org.jkiss.dbeaver.test.platform/target/surefire-reports/TEST-org.jkiss.dbeaver.tools.transfer.CSVExportFailureTest.xml
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -137,20 +138,22 @@ jobs:
           mkdir "$RUNNER_TEMP/empty"
           JAVA_TOOL_OPTIONS="-Dbobr.hex.mode=rust -Dbobr.csv.mode=rust -Dbobr.native.dir=$RUNNER_TEMP/empty" \
             ../dbeaver-common/mvnw verify $RUST_TESTS -Dmaven.test.failure.ignore=true
-          grep -h -m1 '<testsuite ' "$HEX_REPORT" "$CSV_REPORT"
+          grep -h -m1 '<testsuite ' "$HEX_REPORT" "$CSV_REPORT" "$CSV_FAILURE_REPORT"
           if ! grep -q 'Rust hex encoder is not available' "$HEX_REPORT" ||
-              ! grep -q 'Rust CSV encoder is not available' "$CSV_REPORT"; then
+              ! grep -q 'Rust CSV encoder is not available' "$CSV_REPORT" ||
+              ! grep -q 'Rust CSV encoder is not available' "$CSV_FAILURE_REPORT"; then
             echo '::error::Strict mode did not report the missing library'; exit 1
           fi
-          rm "$HEX_REPORT" "$CSV_REPORT"
+          rm "$HEX_REPORT" "$CSV_REPORT" "$CSV_FAILURE_REPORT"
 
       - name: Strict mode with the library
         run: |
           JAVA_TOOL_OPTIONS="-Dbobr.hex.mode=rust -Dbobr.csv.mode=rust -Dbobr.native.dir=$PWD/rust/target/release" \
             ../dbeaver-common/mvnw verify $RUST_TESTS
-          grep -h -m1 '<testsuite ' "$HEX_REPORT" "$CSV_REPORT" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -h -m1 '<testsuite ' "$HEX_REPORT" "$CSV_REPORT" "$CSV_FAILURE_REPORT" | tee -a "$GITHUB_STEP_SUMMARY"
           grep -q '<testcase ' "$HEX_REPORT"
           grep -q '<testcase ' "$CSV_REPORT"
+          grep -q '<testcase ' "$CSV_FAILURE_REPORT"
 
       - name: Loading, broken libraries and fallback to Java
         run: experiments/hex-rust/scripts/check-modes.sh "$PRODUCT/plugins" | tee -a "$GITHUB_STEP_SUMMARY"

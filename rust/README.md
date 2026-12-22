@@ -33,7 +33,7 @@ echo 'No suitable driver for jdbc:postgresql://db.example.com/app?password=s3cre
 [bobr-rust.yml](../.github/workflows/bobr-rust.yml) запускает два независимых задания при push в `devel` и в pull request:
 
 - **Java without Rust.** Rust удалён с машины. Обычная сборка Maven и все тесты Java, затем проверка, что в продукте нет `libbobr_ffi`.
-- **Java with Rust.** Команды `cargo` из раздела выше, кроме `cargo deny`. Затем `BinaryFormatterHexTest` и `DataExporterCSVTest` через Java-адаптеры в режиме `rust`: без библиотеки они обязаны упасть с ошибкой о ней, с библиотекой обязаны пройти. Потом `check-modes.sh`: повреждённые библиотеки и переход на Java в режиме `auto`.
+- **Java with Rust.** Команды `cargo` из раздела выше, кроме `cargo deny`. Затем `BinaryFormatterHexTest`, `DataExporterCSVTest` и `CSVExportFailureTest` через Java-адаптеры в режиме `rust`: без библиотеки они обязаны упасть с ошибкой о ней, с библиотекой обязаны пройти. Потом `check-modes.sh`: повреждённые библиотеки и переход на Java в режиме `auto`.
 
 | Платформа | Java without Rust | Java with Rust |
 | --- | --- | --- |

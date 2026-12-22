@@ -21,7 +21,7 @@ docs/bobr/fixtures/smoke-sqlite.sh $product /tmp/bobr-smoke-1 /tmp/bobr-smoke-dr
 
 ## Шаги и ожидаемый результат
 
-Данные: [smoke-sqlite.sql](fixtures/smoke-sqlite.sql), 8 строк. Ожидаемые байты записаны в [smoke-sqlite.sh](fixtures/smoke-sqlite.sh) и не вычисляются кодом Bobr.
+Данные: [smoke-sqlite.sql](fixtures/smoke-sqlite.sql), 8 строк. Запуск Bobr и нажатия клавиш вынесены в [bobr-gui.sh](fixtures/bobr-gui.sh), общий с [csv-parity.sh](fixtures/csv-parity.sh). Ожидаемые байты записаны в [smoke-sqlite.sh](fixtures/smoke-sqlite.sh) и не вычисляются кодом Bobr.
 
 | Шаг | Файл | Ожидание |
 |---|---|---|
