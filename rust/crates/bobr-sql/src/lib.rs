@@ -5,9 +5,13 @@
 //! [`Dialect`]. Other dialects, and the "smart" delimiter mode, are not ported: [`Dialect::from_id`]
 //! returns `None` for them, and the caller must not guess boundaries of its own.
 
+pub mod analysis;
 mod profile;
 mod scanner;
 mod splitter;
+
+/// The tree types of [`analysis::Analysis::tree`].
+pub use sqlparser::ast;
 
 use profile::{Profile, profiles};
 use scanner::{Rules, Scanner, units};
