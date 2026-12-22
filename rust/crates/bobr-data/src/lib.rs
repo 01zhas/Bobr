@@ -9,12 +9,14 @@ mod format;
 mod pages;
 mod temporal;
 mod value;
+mod view;
 
 pub use decimal::Decimal;
 pub use format::{BinaryFormat, NumberStyle, NumericColumn, Rounding, array_text, list_text};
 pub use pages::{Cell, Change, LobSource, LobStream, Refused, RowId, Table};
 pub use temporal::{Date, DateTime, Pattern, Time, TimeZone, UtcOffset};
 pub use value::{Lob, LobPreview, NumberKind, Opaque, Value};
+pub use view::{Filter, SortKey, SortRule};
 
 use bobr_core::{Error, ErrorCode};
 

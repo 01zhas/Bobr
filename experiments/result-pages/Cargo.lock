@@ -118,6 +118,7 @@ dependencies = [
  "const-hex",
  "jiff",
  "num-bigint",
+ "regex",
 ]
 
 [[package]]

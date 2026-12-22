@@ -1,7 +1,7 @@
 //! The rows of one result set: bounded pages with stable row ids, and the edits beside them.
 //!
 //! A [`Table`] has three separate things. Pages hold the received rows as they arrived and can be
-//! unloaded. The order lists the rows which are shown. The journal holds the edits, so no edit
+//! unloaded. The order lists all rows, and a filter picks the shown ones from it. The journal holds the edits, so no edit
 //! changes a received row, and none moves to another row when pages come and go. Nothing here
 //! executes SQL.
 
@@ -15,7 +15,8 @@ use bobr_core::Error;
 pub use journal::{Cell, Change};
 pub use lob::{LobSource, LobStream};
 
-use crate::{Value, invalid};
+use crate::encoding::Cells;
+use crate::{Filter, Value, invalid};
 
 /// The number of a row in its table. It is never reused and does not depend on the shown order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -73,16 +74,20 @@ impl Data {
         self.bytes.len() + self.ends.len() * size_of::<u32>() + self.lobs.len() * size_of::<u64>()
     }
 
-    fn row(&self, columns: usize, index: usize) -> Vec<Value> {
+    fn encoded(&self, index: usize) -> &[u8] {
         let start = index.checked_sub(1).map_or(0, |i| self.ends[i] as usize);
-        let bytes = &self.bytes[start..self.ends[index] as usize];
-        Value::decode_row(bytes, columns).expect("the page holds only rows which it encoded")
+        &self.bytes[start..self.ends[index] as usize]
+    }
+
+    fn row(&self, columns: usize, index: usize) -> Vec<Value> {
+        Value::decode_row(self.encoded(index), columns)
+            .expect("the page holds only rows which it encoded")
     }
 }
 
 #[derive(Debug)]
 pub struct Table {
-    columns: usize,
+    pub(crate) columns: usize,
     limit: usize,
     used: usize,
     /// Ordered by `first`.
@@ -90,7 +95,11 @@ pub struct Table {
     next: u32,
     received: u64,
     total: Option<u64>,
-    order: Vec<RowId>,
+    /// All rows, sorted or as received.
+    pub(crate) all: Vec<RowId>,
+    /// The rows which passed the filter, in the order they had when it was set.
+    pub(crate) shown: Option<Vec<RowId>>,
+    pub(crate) filter: Option<Filter>,
     edits: BTreeMap<(RowId, usize), journal::Edit>,
     removed: BTreeSet<RowId>,
     added: BTreeMap<RowId, Vec<Value>>,
@@ -108,7 +117,9 @@ impl Table {
             next: 0,
             received: 0,
             total: None,
-            order: Vec::new(),
+            all: Vec::new(),
+            shown: None,
+            filter: None,
             edits: BTreeMap::new(),
             removed: BTreeSet::new(),
             added: BTreeMap::new(),
@@ -131,7 +142,13 @@ impl Table {
         self.next += count;
         self.received += u64::from(count);
         self.used += data.size();
-        self.order.extend((first..self.next).map(RowId));
+        self.all.extend((first..self.next).map(RowId));
+        if let (Some(shown), Some(filter)) = (&mut self.shown, &self.filter) {
+            let matching = (first..)
+                .zip(&rows)
+                .filter(|(_, row)| filter.matches_row(row));
+            shown.extend(matching.map(|(id, _)| RowId(id)));
+        }
         self.pages.push(Page {
             first,
             rows: count,
@@ -253,6 +270,17 @@ impl Table {
         Some(data.row(self.columns, (row.0 - page.first) as usize))
     }
 
+    /// The cells of a loaded row which is shown as it arrived, without decoding all of it.
+    pub(crate) fn untouched(&self, row: RowId) -> Option<Cells<'_>> {
+        let mut edited = self.edits.range((row, 0)..=(row, usize::MAX));
+        if edited.next().is_some() {
+            return None;
+        }
+        let page = &self.pages[self.page_of(row)?];
+        let data = page.data.as_ref()?;
+        Some(Cells::new(data.encoded((row.0 - page.first) as usize)))
+    }
+
     /// The row as it is shown, with its edits. `None` when its page is not loaded.
     pub fn row(&self, row: RowId) -> Option<Vec<Value>> {
         if let Some(values) = self.added.get(&row) {
@@ -267,21 +295,7 @@ impl Table {
 
     /// The shown rows, in their order.
     pub fn order(&self) -> &[RowId] {
-        &self.order
-    }
-
-    /// Sorts or filters: `order` holds rows of this table, each at most once. Rows which arrive
-    /// later go to the end.
-    pub fn set_order(&mut self, order: Vec<RowId>) -> Result<(), Error> {
-        let mut seen = BTreeSet::new();
-        let known = order.iter().all(|row| {
-            (self.added.contains_key(row) || self.page_of(*row).is_some()) && seen.insert(*row)
-        });
-        if !known {
-            return Err(invalid("The order repeats a row or names an unknown one"));
-        }
-        self.order = order;
-        Ok(())
+        self.shown.as_deref().unwrap_or(&self.all)
     }
 
     /// The handles of large objects which the table no longer needs. The caller releases them.

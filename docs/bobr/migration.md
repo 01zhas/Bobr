@@ -233,6 +233,11 @@ BOBR-84. `bobr-workspace` читает проекты, профили, скри�
 
 Формат готовый, MessagePack: в Rust `rmpv` (MIT), на Java свой кодек только для нужных типов, чтобы Worker не брал библиотек. Ячейки страницы идут внутри кадра в двоичном виде `bobr_data::Value` (решение 19). Правило для Java и Rust одно: общий корпус [corpus.tsv](../../jdbc-worker/protocol/corpus.tsv). Worker шлёт только то, что просили, по одной порции. После обрыва клиент ничего не повторяет. Описание: [jdbc-worker/protocol/README.md](../../jdbc-worker/protocol/README.md). JDBC, запуск процесса, таймауты и замер скорости и ОЗУ передачи идут в BOBR-98; скорость и ОЗУ всего приложения не меняются.
 
+### 22. Локальная сортировка и фильтр: по эталонам Java, с известными дефектами (2026-12-22)
+
+`Table::sort` и `Table::set_filter` в `bobr-data` (BOBR-93) повторяют `ResultSetModel` и `SearchQuickFilterInfo`, включая BOBR-156, BOBR-157 и границы слов только по латинице. Выражение, которое `regex` прочитал бы иначе, чем Java, отклоняется. Сравнение и замеры: [README bobr-data](../../rust/crates/bobr-data/README.md) и [experiments/result-pages](../../experiments/result-pages/README.md): сортировка 100 000 строк не медленнее модели Java, фильтр на 5 столбцах медленнее в 2–3 раза. К продукту не подключено.
+
+
 ## Найдено попутно, исправлять отдельно
 
 - `BinaryFormatterHex` можно ускорить заменой цикла на `HexFormat`: кодирование в 1,9–4,5 раза, экспорт BLOB на 19–28 %. Исключения для неверных диапазонов нужно сохранить, их фиксирует `BinaryFormatterHexTest`.

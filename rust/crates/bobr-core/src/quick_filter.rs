@@ -88,6 +88,57 @@ pub fn matching_rows_ignoring_case(
     matching_rows(&fold(needle), &block, out)
 }
 
+/// The form under which Java compares a code point when case is ignored:
+/// `Character.toLowerCase(Character.toUpperCase(c))`.
+pub fn fold_char(c: char) -> char {
+    let code = u32::from(c);
+    let folded = if code < 0x10000 {
+        u32::from(BMP[code as usize])
+    } else {
+        FOLD.binary_search_by_key(&code, |pair| pair.0)
+            .map_or(code, |found| FOLD[found].1)
+    };
+    char::from_u32(folded).unwrap_or(c)
+}
+
+/// The other characters which are equal to `c` when case is ignored.
+pub fn case_variants(c: char) -> Vec<char> {
+    let folded = fold_char(c);
+    let sources = FOLD
+        .iter()
+        .filter(|pair| pair.1 == u32::from(folded))
+        .filter_map(|pair| char::from_u32(pair.0));
+    std::iter::once(folded)
+        .chain(sources)
+        .filter(|other| *other != c)
+        .collect()
+}
+
+/// The characters outside of `range` which Java takes for it when case is ignored: those whose
+/// upper case, or the lower case of that, lies inside. It is not [`case_variants`] of every
+/// member: `[A-Z]` does not match `İ`, although `i` does.
+pub fn range_case_variants(range: std::ops::RangeInclusive<char>) -> Vec<char> {
+    // Character.toUpperCase maps one character to one
+    let upper = |c: char| {
+        let mut mapped = c.to_uppercase();
+        match (mapped.next(), mapped.next()) {
+            (Some(one), None) => one,
+            _ => c,
+        }
+    };
+    let mut variants: Vec<char> = FOLD
+        .iter()
+        .flat_map(|pair| [pair.0, pair.1])
+        .filter_map(char::from_u32)
+        .filter(|c| {
+            !range.contains(c) && (range.contains(&upper(*c)) || range.contains(&fold_char(*c)))
+        })
+        .collect();
+    variants.sort_unstable();
+    variants.dedup();
+    variants
+}
+
 /// Replaces every code point by its folded form. Unpaired surrogates pass unchanged.
 fn fold(text: &[u16]) -> Vec<u16> {
     let mut folded: Vec<u16> = text.iter().map(|unit| BMP[*unit as usize]).collect();

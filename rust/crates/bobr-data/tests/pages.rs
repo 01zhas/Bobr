@@ -96,21 +96,6 @@ fn a_reload_needs_an_unloaded_page_of_the_same_size() {
 }
 
 #[test]
-fn a_sorted_order_does_not_move_edits() {
-    let mut table = table();
-    let ids = table.order().to_vec();
-    table.set(ids[0], 1, text("mine")).unwrap();
-    let reversed: Vec<_> = ids.iter().rev().copied().collect();
-    table.set_order(reversed.clone()).unwrap();
-    assert_eq!(table.order(), reversed);
-    assert_eq!(table.row(ids[0]).unwrap()[1], text("mine"));
-    assert!(table.set_order(vec![ids[0], ids[0]]).is_err());
-    assert_eq!(table.order(), reversed);
-    table.append(rows(6..7)).unwrap();
-    assert_eq!(table.order().len(), 7);
-}
-
-#[test]
 fn the_original_value_removes_the_edit() {
     let mut table = table();
     let row = table.order()[1];

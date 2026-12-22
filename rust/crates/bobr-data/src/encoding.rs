@@ -40,6 +40,38 @@ impl Value {
     }
 }
 
+/// A cell as it lies in a page: text is not copied out.
+pub(crate) enum Stored<'a> {
+    Text(&'a str),
+    Other(Value),
+}
+
+/// The cells of an encoded row, one at a time. The bytes must be ones which [`Value::encode`]
+/// wrote.
+pub(crate) struct Cells<'a>(Reader<'a>);
+
+impl<'a> Cells<'a> {
+    pub(crate) fn new(row: &'a [u8]) -> Self {
+        Self(Reader(row))
+    }
+}
+
+impl<'a> Iterator for Cells<'a> {
+    type Item = Stored<'a>;
+
+    fn next(&mut self) -> Option<Stored<'a>> {
+        const OWN: &str = "the page holds only rows which it encoded";
+        Some(match self.0.0.first()? {
+            6 => {
+                self.0.take(1).expect(OWN);
+                let bytes = self.0.bytes().expect(OWN);
+                Stored::Text(std::str::from_utf8(bytes).expect(OWN))
+            }
+            _ => Stored::Other(self.0.value(0).expect(OWN)),
+        })
+    }
+}
+
 fn write(value: &Value, out: &mut Vec<u8>, depth: usize) -> Result<(), Error> {
     if depth > MAX_DEPTH {
         return Err(too_deep());

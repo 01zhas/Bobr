@@ -1,4 +1,4 @@
-//! One variant per process: `pages`, `limited`, `values` or `arrow`. See README.md.
+//! One variant per process: `pages`, `limited`, `values`, `arrow` or `view COLUMNS`. See README.md.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -8,7 +8,9 @@ use arrow_array::builder::{
     TimestampMicrosecondBuilder,
 };
 use arrow_array::{Array, ArrayRef};
-use bobr_data::{Date, DateTime, NumberKind, Refused, Table, Time, Value};
+use bobr_data::{
+    Date, DateTime, Filter, NumberKind, Refused, SortKey, SortRule, Table, Time, Value,
+};
 
 const ROWS: i64 = 1_000_000;
 const PAGE: i64 = 200;
@@ -108,8 +110,62 @@ fn main() {
                 }
             });
         }
-        _ => panic!("pages, limited, values or arrow"),
+        "view" => view(std::env::args().nth(2).and_then(|n| n.parse().ok()).unwrap_or(5)),
+        _ => panic!("pages, limited, values, arrow or view"),
     }
+}
+
+/// Sort and quick filter of 100 000 rows, the sizes of BOBR-53: median of 7 runs.
+fn view(columns: usize) {
+    const LOADED: i64 = 100_000;
+    let mut table = Table::new(columns, usize::MAX);
+    for first in (0..LOADED).step_by(PAGE as usize) {
+        let rows = (first..first + PAGE)
+            .map(|i| {
+                // Names with repeats and mixed case, then numbers, then text
+                let mut cells = row(i);
+                cells[1] = Value::Text(format!(
+                    "{} {}",
+                    ["Customer", "customer", "Клиент"][(i % 3) as usize],
+                    (i * 7919) % 50_000
+                ));
+                cells.truncate(columns);
+                cells.extend((cells.len()..columns).map(|c| Value::Text(format!("value {i}.{c}"))));
+                cells
+            })
+            .collect();
+        table.append(rows).unwrap();
+    }
+    let loaded = memory().0;
+    let median = |run: &mut dyn FnMut()| {
+        let mut times: Vec<_> = (0..7)
+            .map(|_| {
+                let start = Instant::now();
+                run();
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        times[3]
+    };
+    for (name, column) in [("strings", 1), ("decimals", 4)] {
+        let key = SortKey {
+            column,
+            descending: false,
+        };
+        let time = median(&mut || {
+            table.sort(&[key], SortRule::Default, || false).unwrap();
+        });
+        println!("sort {name:9} {time:7.1} ms");
+    }
+    for (name, needle) in [("no rows", "absent"), ("all rows", "u")] {
+        let time = median(&mut || {
+            let filter = Filter::new(needle, false, false, false).unwrap();
+            table.set_filter(Some(filter), || false).unwrap();
+        });
+        println!("filter {name:8} {time:6.1} ms, {} shown", table.order().len());
+    }
+    println!("view     {columns} columns  table {loaded} MiB  peak {} MiB", memory().1);
 }
 
 /// The same page as six Arrow columns. The decimal becomes a `Decimal128`, which holds 38 digits

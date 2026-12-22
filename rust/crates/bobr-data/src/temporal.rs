@@ -140,7 +140,7 @@ impl Time {
 }
 
 impl DateTime {
-    fn epoch_second(self) -> i64 {
+    pub(crate) fn epoch_second(self) -> i64 {
         self.date.epoch_day() * SECONDS_PER_DAY + i64::from(self.time.second_of_day)
     }
 

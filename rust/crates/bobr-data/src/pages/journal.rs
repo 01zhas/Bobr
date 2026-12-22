@@ -80,7 +80,10 @@ impl Table {
     /// Takes back everything about a row: a new row goes away, a removed one comes back.
     pub fn reset_row(&mut self, row: RowId) {
         if self.added.remove(&row).is_some() {
-            self.order.retain(|shown| *shown != row);
+            self.all.retain(|other| *other != row);
+            if let Some(shown) = &mut self.shown {
+                shown.retain(|other| *other != row);
+            }
         }
         self.removed.remove(&row);
         self.edits.retain(|(edited, _), _| *edited != row);
@@ -88,14 +91,17 @@ impl Table {
 
     pub fn reset_all(&mut self) {
         let added = std::mem::take(&mut self.added);
-        self.order.retain(|row| !added.contains_key(row));
+        self.all.retain(|row| !added.contains_key(row));
+        if let Some(shown) = &mut self.shown {
+            shown.retain(|row| !added.contains_key(row));
+        }
         self.removed.clear();
         self.edits.clear();
     }
 
     /// Adds a new row at this place of the shown order.
     pub fn add(&mut self, position: usize, values: Vec<Value>) -> Result<RowId, Error> {
-        if values.len() != self.columns || position > self.order.len() {
+        if values.len() != self.columns || position > self.order().len() {
             return Err(invalid(
                 "A new row needs every column and a place in the order",
             ));
@@ -106,7 +112,11 @@ impl Table {
             .checked_add(1)
             .ok_or_else(|| invalid("Too many rows"))?;
         self.added.insert(row, values);
-        self.order.insert(position, row);
+        // As ResultSetModel.addNewRow, which uses the place in the shown rows for both lists
+        self.all.insert(position, row);
+        if let Some(shown) = &mut self.shown {
+            shown.insert(position, row);
+        }
         Ok(row)
     }
 
