@@ -1,0 +1,51 @@
+# Ядро Bobr на Rust
+
+Библиотеки нового клиента. Собираются без JVM. Сборка Maven их не вызывает, Cargo ей не нужен.
+
+- `crates/bobr-core`: доменное ядро. Без FFI, JNI, SWT и `unsafe` (запрещён в `Cargo.toml`).
+- Адаптеры (FFI, UI, связь с JDBC) добавляются отдельными crate в `crates/` и зависят от ядра, а не наоборот.
+
+## Проверка
+
+Версию Rust закрепляет [rust-toolchain.toml](../rust-toolchain.toml), зависимости закрепляет `Cargo.lock`. Команды запускаются из `rust/`:
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked --all-targets
+cargo deny --locked check licenses bans sources    # cargo install cargo-deny --version 0.22.3 --locked
+```
+
+Сквозной вызов: пример читает текст ошибки драйвера и печатает отчёт для лога.
+
+```sh
+echo 'No suitable driver for jdbc:postgresql://db.example.com/app?password=s3cret' |
+    cargo run --release --locked --example failure_report
+# database: Cannot connect
+# caused by: No suitable driver for [REDACTED]
+```
+
+## Правила
+
+- **Лицензии.** Зависимости только под лицензиями из [deny.toml](deny.toml) и только с crates.io.
+- **Ошибки.** Публичные функции возвращают `bobr_core::Error`: стабильный код, сообщение и причины. В лог идёт `report()`.
+- **Секреты.** `Error` пропускает сообщение и все причины через `redact`. Исходный объект причины не хранится, поэтому его текст не попадёт в лог через `Debug` или `source()`. Любой другой текст, который пришёл от драйвера или пользователя, перед записью в лог тоже пропускайте через `redact`.
+- **Чего `redact` не находит:** имя сервера без `host=`, пароль без ключа (`password=`, `token=` и других) и остаток значения после пробела без кавычек. Такие значения в текст ошибки не помещайте.
+
+## Сверка с Java
+
+`redact` повторяет шесть правил `DiagnosticInfoSanitizer.java`: адреса подключений, URI с логином, заголовок авторизации, `IDENTIFIED BY`, пары «ключ и секрет», `host=`. Правила для путей, доменов и IP-адресов не перенесены: они нужны архиву диагностики.
+
+Эталон `tests/fixtures/redact.tsv` записан Java-кодом. Записать заново после изменения Java-класса, из корня Bobr, `NotNull.java` лежит в `dbeaver-common`:
+
+```sh
+fixtures=rust/crates/bobr-core/tests/fixtures
+javac -d /tmp/redact ../dbeaver-common/modules/org.jkiss.utils/src/main/java/org/jkiss/code/NotNull.java \
+    plugins/org.jkiss.dbeaver.ui.app.standalone/src/org/jkiss/dbeaver/ui/app/standalone/actions/DiagnosticInfoSanitizer.java \
+    $fixtures/RecordRedact.java
+record="java -cp /tmp/redact org.jkiss.dbeaver.ui.app.standalone.actions.RecordRedact"
+$record 200 1 > $fixtures/redact.tsv
+$record 300000 2 > /tmp/redact-long.tsv    # длинная сверка, в Git не хранится
+(cd rust && BOBR_REDACT_CASES=/tmp/redact-long.tsv cargo test --release --locked --test redact)
+```

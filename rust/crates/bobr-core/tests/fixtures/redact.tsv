@@ -1,0 +1,240 @@
+	
+plain text	plain text
+No suitable driver found for jdbc:postgresql://db.example.com:5432/app?user=app&password=s3cret	No suitable driver found for [REDACTED]
+JDBC:oracle:thin:scott/tiger@db.example.com:1521:orcl	[REDACTED]
+jdbc:sqlserver://h;databaseName=my db;password=x y;encrypt=true	[REDACTED] db;password=[REDACTED] y;encrypt=true
+xjdbc:h2:mem	xjdbc:h2:mem
+(H2 Embedded; jdbc:h2:/private/database)	(H2 Embedded; [REDACTED])
+Open [https://[2001:db8::1]/path]	Open [[REDACTED]]
+Open (https://db.example.com/path(a))	Open ([REDACTED])
+[jdbc:a:b])}, next	[[REDACTED]])}, next
+custom://app:s3cret@db.example.com/x	[REDACTED]
+ssh://bastion.example.com	[REDACTED]
+mongodb://db.example.com/x	mongodb://db.example.com/x
+password=s3cret	password=[REDACTED]
+PASSWORD : 's3 cret' tail	PASSWORD : '[REDACTED]' tail
+{"password": "s3\\"cret", "n": 1}	{"password": "[REDACTED]", "n": 1}
+'token'='a\\'b'	'token'='[REDACTED]'
+"pwd=1	"pwd=[REDACTED]
+api_key=k1&api-key=k2	api_key=[REDACTED]&api-key=[REDACTED]
+username=app;user=app	username=[REDACTED];user=[REDACTED]
+password="unclosed	password="[REDACTED]"
+password=	password=
+password=\n next	password=\n [REDACTED]
+password=é x y	password=[REDACTED] y
+passwords=1	passwords=1
+mypassword=1	mypassword=[REDACTED]
+Authorization: Bearer abc\r\nnext	Authorization: [REDACTED]\r\nnext
+proxy-authorization:Basic abc	proxy-authorization:[REDACTED]
+CREATE USER a IDENTIFIED BY "1234" x	CREATE USER a IDENTIFIED BY "[REDACTED]" x
+identified  by 'a\\'b', c	identified  by '[REDACTED]', c
+identified by secret;	identified by [REDACTED];
+host=db.example.com port=5432	host=[REDACTED] port=5432
+hostname: db-1.example.com	hostname: [REDACTED]
+ghost=boo	ghost=boo
+localhost:5432	localhost:5432
+host=база	host=база
+Пароль password=секрет, 😀	Пароль password=[REDACTED], 😀
+toKen=1	toKen=1
+éjdbc:h2:mem	é[REDACTED]
+password="a\\ b" c	password="[REDACTED]" c
+> identified by a@ba@b]username;"	> identified by [REDACTED];"
+:identified by 	:identified by 
+]éAuthorization:😀abc\r\n)	]éAuthorization:[REDACTED]\r\n)
+\ttokenx://<ssh://usera@bjdbc:username	\ttokenx://<[REDACTED]
+userabc'\n]hostnameapi_key,<,é'	userabc'\n]hostnameapi_key,<,é'
+jdbc:	jdbc:
+ssh://[\r\nuser}ſ	[REDACTED]\r\nuser}ſ
+&a@b]	&a@b]
+https://	https://
+[😀pwdhosthostname;token=hostnamepwd	[😀pwdhosthostname;token=[REDACTED]
+<é(https:// >Authorization:	<é([REDACTED]>Authorization:
+pwd{"&ſtoken	pwd{"&ſtoken
+:\r\n\t'x://\nhttps://	:\r\n\t'x://\nhttps://
+}jdbc:	}jdbc:
+)K\nK\tpwd 	)K\nK\tpwd 
+ :/https://	 :/https://
+password=,ſjdbc:"	password=,ſjdbc:"
+x://X1\r\n=😀	x://X1\r\n=😀
+]";\\jdbc:userſusernamehost	]";\\[REDACTED]
+=}>;	=}>;
+Authorization:identified by X1&	Authorization:[REDACTED]
+éidentified by Ké  https://\n	éidentified by [REDACTED]  https://\n
+hostpassword	hostpassword
+username	username
+[😀db.example.com😀>{,pwdé	[😀db.example.com😀>{,pwdé
+😀''&ſpwdX1X1	😀''&ſpwdX1X1
+username<;tokenssh://db.example.comapi_key>[user	username<;tokenssh://db.example.comapi_key>[user
+(	(
+token=😀password[>ssh://:): = ſ	token=[REDACTED] = ſ
+db.example.com}& = [identified by \tjdbc:a@babc	db.example.com}& = [identified by \t[REDACTED]
+\\"X1pwdjdbc:\r\n( = =\njdbc:	\\"X1pwdjdbc:\r\n( = =\njdbc:
+😀"abcpwd\t}db.example.comabc;	😀"abcpwd\t}db.example.comabc;
+ pwdAuthorization:\r\n abcauthorizationtoken	 pwdAuthorization:\r\n[REDACTED]
+]authorizationssh://\nhostname]='	]authorizationssh://\nhostname]='
+hostname:}	hostname:}
+x://é'https://	x://é'https://
+api_keyuser	api_keyuser
+é&usernamex:// = \\pwdx://{&}pwd	é&usernamex:// = \\pwdx://{&}pwd
+pwdhost;}\\\r\n	pwdhost;}\\\r\n
+identified by (	identified by [REDACTED]
+api_keyſa@b	api_keyſa@b
+user\\'K	user\\'K
+ſ\t&[identified by pwdusername= username	ſ\t&[identified by [REDACTED] username
+;(identified by x://"abctoken	;(identified by [REDACTED]
+,identified by "tokenabc=ssh://	,identified by "[REDACTED]"
+K	K
+, api_key}	, api_key}
+ = Authorization:x://	 = Authorization:[REDACTED]
+identified by 'user token]hostname passwordauthorization	identified by '[REDACTED]'user token]hostname passwordauthorization
+) = \nuser""jdbc:username\n)\\"	) = \nuser""[REDACTED]\n)\\"
+,<(\\usernamex://K&	,<(\\usernamex://K&
+ =  	 =  
+ identified by ]password\t"api_keyabca@b	 identified by [REDACTED]\t"api_keyabca@b
+a@b}[ &X1authorization 	a@b}[ &X1authorization 
+a@b	a@b
+\t,jdbc:\nX1	\t,jdbc:\nX1
+abcauthorization[https://tokena@b authorizationX1	abcauthorization[[REDACTED]
+usernameKAuthorization: ;hostKſuser\n	usernameKAuthorization: [REDACTED]\n
+ ]pwd	 ]pwd
+ < = ;token x://😀}\n'jdbc:	 < = ;token x://😀}\n'jdbc:
+ :K(Authorization:	 :K(Authorization:
+host:jdbc:\\"user\t}tokenX1ſ	host:[REDACTED]"user\t}tokenX1ſ
+/:\r\nauthorization	/:\r\nauthorization
+X1[ =  \\\nKKhostnamejdbc:	X1[ =  \\\nKKhostnamejdbc:
+;;\\]	;;\\]
+a@b[\\" userabc<K>\né	a@b[\\" userabc<K>\né
+\\"passworddb.example.com	\\"passworddb.example.com
+/< = hostname\t]	/< = hostname\t]
+:=/	:=/
+token>,(token'\r\nX1	token>,(token'\r\nX1
+] \r\nabctokenhostnameabc	] \r\nabctokenhostnameabc
+\njdbc:identified by [ſtoken)[	\n[REDACTED] by [ſtoken)[
+(token"/\\;usernamex://	(token"/\\;usernamex://
+\n;Authorization:<"=,token	\n;Authorization:[REDACTED]
+ſ	ſ
+\r\n😀X1pwdhttps://	\r\n😀X1pwdhttps://
+x://< = 😀ſ[token	x://< = 😀ſ[token
+]\t:db.example.com/}jdbc:=password[	]\t:db.example.com/}[REDACTED]
+ username db.example.comdb.example.com>password\n{]\t	 username db.example.comdb.example.com>password\n{]\t
+\n<identified by a@bapi_keyssh://db.example.com ſ\t; 	\n<identified by [REDACTED]\t; 
+user/\\"	user/\\"
+\r\nssh://=pwd \n\\'token	\r\n[REDACTED]\n\\'token
+"	"
+identified by :\\"abcAuthorization: 	identified by [REDACTED]
+tokenssh://(hostname'api_key	tokenssh://(hostname'api_key
+ = :jdbc:\r\n :(}host\t	 = :jdbc:\r\n :(}host\t
+[abc<hostname/'\r\nhosthttps://	[abc<hostname/'\r\nhosthttps://
+abcpwdx://\t ſpassword>	abcpwdx://\t ſpassword>
+abc 	abc 
+ \r\napi_key 'x://&	 \r\napi_key 'x://&
+\\usernameabc>\r\n😀hostnamehost,ſ	\\usernameabc>\r\n😀hostnamehost,ſ
+}😀\ttoken/ 	}😀\ttoken/ 
+jdbc:  	jdbc:  
+\r\n/K{username	\r\n/K{username
+'\n	'\n
+Authorization:&api_keyauthorization  = ';&]	Authorization:[REDACTED]
+jdbc:	jdbc:
+identified by Authorization:\n	identified by [REDACTED]\n
+é😀\r\nx://,{é\r\nuser,)/	é😀\r\nx://,{é\r\nuser,)/
+identified by K&Authorization:a@bé=pwd	identified by [REDACTED]
+ " ]authorizationusername=db.example.comjdbc:>	 " ]authorizationusername=[REDACTED]
+\r\n> 	\r\n> 
+user	user
+a@b>[pwd>,authorization"user	a@b>[pwd>,authorization"user
+"identified by (tokenssh://password&K passwordx://	"identified by [REDACTED] passwordx://
+'host"	'host"
+ = ſtoken'	 = ſtoken'
+[jdbc:'a@b	[jdbc:'a@b
+tokenhostdb.example.compwdusernameabcé[(ssh://https://	tokenhostdb.example.compwdusernameabcé[(ssh://https://
+\\"\\)abc)(authorization/jdbc:ssh://	\\"\\)abc)(authorization/[REDACTED]
+=X1'ssh://db.example.comſ😀 )	=X1'[REDACTED] )
+\\"	\\"
+}x://	}x://
+:\r\n😀user\\"identified by \\{	:\r\n😀user\\"identified by [REDACTED]
+😀	😀
+<😀(<)a@bX1authorization	<😀(<)a@bX1authorization
+[( Authorization:,db.example.com =  )identified by 	[( Authorization:[REDACTED]
+&=abc&Authorization:x://,\\"identified by <=(	&=abc&Authorization:[REDACTED]
+token(token\\"db.example.com&	token(token\\"db.example.com&
+,[ >	,[ >
+\\"	\\"
+){authorization😀\r\nhostname	){authorization😀\r\nhostname
+;	;
+\\"\\"x://https://ssh://]\r\n&\\">	\\"\\"x://[REDACTED]]\r\n&\\">
+\\"\t'\t<hostname[authorizationpwdhttps://	\\"\t'\t<hostname[authorizationpwdhttps://
+\ntoken[identified by a@b:<Authorization:\n	\ntoken[identified by [REDACTED]\n
+ \\"ſ]a@b(	 \\"ſ]a@b(
+"😀]/ſ]X1ſdb.example.com	"😀]/ſ]X1ſdb.example.com
+;pwdusername}}&&)a@b	;pwdusername}}&&)a@b
+useridentified by é\\ api_keyſ	useridentified by é\\ api_keyſ
+tokenauthorization</a@b\n	tokenauthorization</a@b\n
+(é}a@b]pwdpwdtokenssh://	(é}a@b]pwdpwdtokenssh://
+/tokenX1\n{identified by }\n	/tokenX1\n{identified by [REDACTED]\n
+<\r\nhost"éuser😀)😀	<\r\nhost"éuser😀)😀
+authorization{username]username/éuser(<jdbc:	authorization{username]username/éuser(<jdbc:
+ [X1	 [X1
+\t	\t
+<😀K=pwd jdbc:&	<😀K=pwd [REDACTED]
+&[é\thostnameX1=	&[é\thostnameX1=
+<authorization = ssh://pwd = 	<authorization = [REDACTED] = 
+jdbc:https://\tdb.example.comauthorization	[REDACTED]\tdb.example.comauthorization
+>[éx://,:/	>[éx://,:/
+"\t<{] pwd:  = \t	"\t<{] pwd:[REDACTED] = \t
+Authorization:\nK&a@béhostapi_key	Authorization:\n[REDACTED]
+\\"	\\"
+jdbc:ssh://X1{jdbc:\r\n<	[REDACTED]\r\n<
+ssh://jdbc:\\\n]api_keyidentified by 	[REDACTED]\n]api_keyidentified by 
+😀,pwdabcpassword	😀,pwdabcpassword
+x://	x://
+abcſapi_keyhost;K	abcſapi_keyhost;K
+usernameX1a@b\na@b&usernamepwd	usernameX1a@b\na@b&usernamepwd
+}\r\n\t=userpasswordauthorizationauthorizationX1	}\r\n\t=userpasswordauthorizationauthorizationX1
+ authorizationpassword	 authorizationpassword
+\\">Authorization:)username(hostname['passwordidentified by 	\\">Authorization:[REDACTED]
+ \\"ſ)Authorization:(	 \\"ſ)Authorization:[REDACTED]
+' jdbc:jdbc: identified by (jdbc:	' [REDACTED] by (jdbc:
+ssh://[]éAuthorization:ſ]	[REDACTED]]
+)	)
+x://K\r\nssh://	x://K\r\nssh://
+ 	 
+x://=\r\né( tokenhost\\"	x://=\r\né( tokenhost\\"
+hostnameſ,,><{\\"	hostnameſ,,><{\\"
+pwd😀,/\\identified by usernameabc<tokenuser	pwd😀,/\\identified by [REDACTED]user
+db.example.com&\\"(password😀	db.example.com&\\"(password😀
+=)	=)
+éAuthorization:	éAuthorization:
+hostname ;username\t 	hostname ;username\t 
+}Authorization:  	}Authorization:[REDACTED]
+<a@b 😀;api_keypwdssh:// identified by {	<a@b 😀;api_keypwdssh:// identified by [REDACTED]
+[<ssh://	[<ssh://
+[( 	[( 
+user&identified by :token	user&identified by [REDACTED]
+]]X1Authorization:pwd;	]]X1Authorization:[REDACTED];
+https://\ndb.example.comtokenAuthorization:pwd 	https://\ndb.example.comtokenAuthorization:[REDACTED] 
+\\"passwordjdbc:'	\\"passwordjdbc:'
+hostname"ssh://user&ssh://db.example.comauthorization=	hostname"[REDACTED]
+usernameuserhostpwdX1jdbc:identified by Authorization:	usernameuserhostpwdX1jdbc:identified by [REDACTED]
+=){\n\r\njdbc:identified by 	=){\n\r\n[REDACTED] by 
+)	)
+\\"db.example.comtoken,},user	\\"db.example.comtoken,},user
+Authorization:>\t}=	Authorization:[REDACTED]
+passworddb.example.comdb.example.comidentified by \\\n = authorizationdb.example.comdb.example.comssh://	passworddb.example.comdb.example.comidentified by \\\n = authorizationdb.example.comdb.example.comssh://
+}<	}<
+api_keyéjdbc:a@btoken>>=X1 = 	api_keyé[REDACTED]>>=X1 = 
+  https://,https://x://=token	  https://,[REDACTED]
+ hostname😀,X1	 hostname😀,X1
+hostnamejdbc:&hostname = hostname(	hostnamejdbc:&hostname = [REDACTED](
+/"a@b\n> = 	/"a@b\n> = 
+}host/ {	}host/ {
+[identified by 😀a@b	[identified by [REDACTED]
+/token	/token
+Khostname<\\&=ssh://	Khostname<\\&=ssh://
+😀="abc{host: ,	😀="abc{host: ,
+\té)usernameusernameauthorization;[	\té)usernameusernameauthorization;[
+\t( = "pwdX1usera@b\t	\t( = "pwdX1usera@b\t
+hostname}"	hostname}"
+identified by token \\ https:// = \\host	identified by [REDACTED]\\ https:// = \\host
+db.example.com	db.example.com
+\\"Kapi_keyx:// ;ssh://"{,	\\"Kapi_keyx:// ;[REDACTED]"{,
+/identified by K  	/identified by [REDACTED]  

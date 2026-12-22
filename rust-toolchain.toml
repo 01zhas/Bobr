@@ -1,0 +1,5 @@
+# The one Rust toolchain of the repository. Only Cargo reads it: the Maven build does not need Rust.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
