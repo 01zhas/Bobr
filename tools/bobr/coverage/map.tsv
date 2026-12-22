@@ -106,7 +106,7 @@ bundle	org.jkiss.dbeaver.model.datadam	core	BOBR-136		java
 bundle	org.jkiss.dbeaver.model.erd	core	BOBR-129		java
 bundle	org.jkiss.dbeaver.model.event	core	BOBR-79,BOBR-86		java
 bundle	org.jkiss.dbeaver.model.jdbc	jdbc	BOBR-82,BOBR-98,BOBR-99,BOBR-138		java
-bundle	org.jkiss.dbeaver.model.lsm	core	BOBR-78,BOBR-85,BOBR-92		java
+bundle	org.jkiss.dbeaver.model.lsm	core	BOBR-78,BOBR-85,BOBR-92	rust/crates/bobr-sql/tests/analysis.rs	partial
 bundle	org.jkiss.dbeaver.model.lsp	core	BOBR-85,BOBR-92,BOBR-122		java
 bundle	org.jkiss.dbeaver.model.nio	core	BOBR-84		java
 bundle	org.jkiss.dbeaver.model.rcp	infra	BOBR-76,BOBR-105,BOBR-143		java
