@@ -39,7 +39,7 @@ echo 'No suitable driver for jdbc:postgresql://db.example.com/app?password=s3cre
 | Linux x86_64 (Ubuntu 24.04, JDK 25) | да | да |
 | Linux aarch64, Windows, macOS | не проверяется | не проверяется |
 
-Maven берётся из образа Ubuntu, его версия видна в журнале. Прежняя проверка `PR Check` ищет каталог `./dbeaver`, а форк скачивается в каталог `Bobr`, поэтому её сборка в форке падает.
+Версию Maven задаёт `mvnw` из `dbeaver-common`: с Maven 3.10 из образа Ubuntu сборка падает на `net.ssh.sshj`. Прежняя проверка `PR Check` ищет каталог `./dbeaver`, а форк скачивается в каталог `Bobr`, поэтому её сборка в форке падает.
 
 ## Правила
 
