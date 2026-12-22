@@ -23,7 +23,7 @@
 
 ## Следующая задача
 
-[BOBR-58](https://linear.app/barysapp/issue/BOBR-58): эталонные тесты сортировки, фильтра и дозагрузки строк. Порядок остальных задач задают этапы и связи в Linear.
+[BOBR-77](https://linear.app/barysapp/issue/BOBR-77): типы значений, преобразования и форматирование в Rust. Порядок остальных задач задают этапы и связи в Linear.
 
 Экспорт CSV уже измерен. Граница Java и Rust для него выбрана в [BOBR-51](https://linear.app/barysapp/issue/BOBR-51), перенос выполняет BOBR-52.
 
@@ -73,7 +73,7 @@
 | 2 | `DataExporterCSV.exportRow` и `writeCellValue`, пакетом строк | `StreamTransferConsumer.fetchRow` | каждая строка экспорта | `DataExporterCSVTest` | меньше выделений памяти. Риск: формулы, кавычки, NULL, кодировки, потоковая запись LOB |
 | 3 | `SQLScriptParser.extractScriptQueries` | `SQLEditor`, LSP, AI, экспорт SQL | весь скрипт, один переход на запуск | `SQLScriptParserTest` (47) | заметно на больших скриптах. Риск: диалекты, позиции UTF-16, разделители |
 | 4 | `SQLFormatterTokenized.format` | форматирование в редакторе, LSP | весь текст, по команде | `SQLFormatterTokenizedTest` (28) | чистая функция от текста и настроек. Риск: ключевые слова диалектов |
-| 5 | `ResultSetModel.resetOrderingImpl` | клик по заголовку столбца | от 200 строк, по клику | прямых нет | заметно от сотен тысяч строк. Риск: компараторы Java, NULL, локаль |
+| 5 | `ResultSetModel.resetOrderingImpl` | клик по заголовку столбца | от 200 строк, по клику | `ResultSetLocalOperationsTest` | заметно от сотен тысяч строк. Риск: компараторы Java, NULL, локаль |
 | 6 | `StreamTransferUtils.writeBinaryData`, ветка `HEX` | экспорт LOB | весь BLOB блоками по 5000 байт | `StreamTransferConsumerTest` | сейчас запись по одному символу, скорее всего достаточно Java |
 | 7 | `JSONUtils.escapeJsonString` | экспорт JSON, LOB в режиме `BINARY` | каждая строка | `JSONUtilsTest` | мелкие вызовы, переносить только вместе со строкой JSON |
 | 8 | `TextUtils.fuzzyScore` | автодополнение SQL | короткая строка на каждое предложение | прямых нет | мелкие вызовы, переносить только весь список сразу |
@@ -117,7 +117,8 @@ Rust кодирует на 29–35 % быстрее `HexFormat` начиная �
 ## Найдено попутно, исправлять отдельно
 
 - `BinaryFormatterHex` можно ускорить заменой цикла на `HexFormat`: кодирование в 1,9–4,5 раза, экспорт BLOB на 19–28 %. Исключения для неверных диапазонов нужно сохранить, их фиксирует `BinaryFormatterHexTest`.
-- `ResultSetModel.resetOrderingImpl` при сортировке по нескольким столбцам берёт компаратор столбца, по которому кликнули, для всех столбцов. Похоже на ошибку DBeaver, не воспроизводилась.
+- `ResultSetModel.resetOrderingImpl` при сортировке по нескольким столбцам берёт компаратор столбца, по которому кликнули, для всех столбцов (BOBR-156).
+- Сортировка не меняет порядок видимых строк, пока включён быстрый фильтр (BOBR-157). Оба дефекта DBeaver воспроизводит `ResultSetLocalOperationsTest`, эталон сортировки и фильтра для Rust. Rust повторяет их, пока они не исправлены.
 
 ## Блокеры
 

@@ -217,3 +217,4 @@ test	org.jkiss.dbeaver.model.test	test	BOBR-77,BOBR-80		java
 test	org.jkiss.dbeaver.net.ssh.jsch.test	test	BOBR-100		java
 test	org.jkiss.dbeaver.net.ssh.sshj.test	test	BOBR-100		java
 test	org.jkiss.dbeaver.test.platform	test	BOBR-73,BOBR-142		java
+test	org.jkiss.dbeaver.ui.editors.data.test	test	BOBR-81,BOBR-93		java
