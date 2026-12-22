@@ -167,8 +167,11 @@ impl Data {
         found
     }
 
-    fn state(&self) -> Value {
-        self.store.state().unwrap_or_default()
+    /// The imported workspace with the connections which the wizard saved, in the same shape.
+    pub(crate) fn state(&self) -> Value {
+        let mut state = self.store.state().unwrap_or_default();
+        crate::connection::model::merge(&self.root, &mut state);
+        state
     }
 
     /// The folder of everything the client keeps.

@@ -35,6 +35,7 @@ use super::{
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
 use crate::i18n::tr;
+use crate::layout::commands::NewConnection;
 use crate::layout::panels::{self, Request, Shared, Source};
 use crate::objects::ObjectRef;
 
@@ -816,6 +817,7 @@ fn commands(menu: PopupMenu) -> PopupMenu {
         .menu(tr("navigator.move"), Box::new(MoveRow))
         .menu(tr("menu.delete"), Box::new(DeleteRows))
         .separator()
+        .menu(tr("command.new_connection"), Box::new(NewConnection))
         .menu(tr("navigator.disconnect"), Box::new(DisconnectRow))
 }
 
