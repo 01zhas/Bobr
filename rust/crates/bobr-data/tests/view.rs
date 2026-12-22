@@ -219,7 +219,7 @@ fn filter_looks_for_text_in_any_column() {
     filter(&mut table, Some("2026-01-02"), false);
     assert_eq!(shown(&table), [1, 4, 5]);
     filter(&mut table, Some("nothing"), false);
-    assert_eq!(shown(&table), []);
+    assert!(shown(&table).is_empty());
     filter(&mut table, None, false);
     assert_eq!(shown(&table), [1, 2, 3, 4, 5, 6, 7, 8]);
 }
