@@ -4,6 +4,7 @@
 
 mod cache;
 pub mod compare;
+pub mod search;
 mod snapshot;
 
 pub use cache::{Catalog, Load, Ticket};
