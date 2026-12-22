@@ -145,13 +145,34 @@ Work only on a Linear issue that you have claimed. One issue has one agent, one 
 
 1. Pick an issue in `Todo` with no open "blocked by" issue. Take the highest priority, then the lowest number. If Olzhas named an issue, take that one.
 2. Compare its "Затрагивает" (files touched) list with every issue in `In Progress`. If any file overlaps, pick another issue.
-3. Comment on the issue: `CLAIM: <agent> <session link or branch name>`, for example `CLAIM: codex agent/BOB-12-csv-tests`. All agents may share one Linear account, so the assignee field does not identify you.
+3. Comment on the issue: `CLAIM: <agent> <session link or branch name>`, for example `CLAIM: codex agent/BOBR-12-csv-tests`. All agents may share one Linear account, so the assignee field does not identify you.
 4. Read the comments again. If an earlier claim by another agent is still active, comment `RELEASE: <agent> <same reference>` and pick another issue.
 5. Move the issue to `In Progress`, then start editing.
 
 A claim ends with `RELEASE`, `HANDOFF`, `TAKEOVER` or `Done`. You may comment `TAKEOVER: <agent> <reference>` only if the claim had no comments for 24 hours and its session is not running, or if Olzhas asks you to.
 
 If you cannot reach Linear, do not choose a task yourself. Work only on the issue that Olzhas named in your prompt, and give Olzhas the comment text to post. If no issue was named, ask for one and change nothing.
+
+### Working skills
+
+Olzhas wants every agent in this fork to work with three skills. Read them after you claim a task and before you edit:
+
+| Skill | Use it for |
+| --- | --- |
+| `.agents/skills/caveman/SKILL.md` | Chat replies and progress notes: answer first, no filler |
+| `.agents/skills/ponytail/SKILL.md` | Every code change: the smallest complete change, level `full` |
+| `.agents/skills/rust-anything/SKILL.md` and its `languages/java.md` | Rust ports: record the original's behavior first, one unit at a time, the Java traps, never loosen a check to make it pass |
+
+If your tool cannot load skills, open these files and follow them as plain instructions. If a file is missing, continue by this document and say so in `HANDOFF`. Do not fetch another version: the copies are pinned in `.agents/skills/THIRD_PARTY.md`. Do not install the skills' hooks, plugins or MCP servers.
+
+Olzhas's instructions come first, then this document, then the skills. Known conflicts are settled like this:
+
+- Caveman: write to Olzhas in Russian, in sentences that are clear on the first read. Linear comments, `HANDOFF`, commits, code comments and documents stay in normal prose. Never shorten away failed or skipped checks.
+- Ponytail: "one small test" does not replace the tests, measurements and checks that the issue or the migration brief requires. License headers, `@NotNull`/`@Nullable` and NLS rules above still apply.
+- `rust-anything` asks for the user's approval of each plan and unit. Here a claimed Linear issue is that approval. Its `--accept-*`, `--force` and tolerance options, accepted differences and dropped cases still need Olzhas's decision.
+- `rust-anything` keeps plans and claims in `rust/MAP.md`. Here they stay in Linear and `docs/bobr/migration.md`.
+- The `rust-anything` CLI is optional. It bridges Java through JNI, while this fork uses the Java FFM API first, so do not commit its generated bridge or run `enable`, `app` or `app lift` on this repository. You may use it outside the repository, for example `analyze`, or `record` on a copy of one class. Install only the pinned version: `cargo install rust-anything --version 6.3.0 --locked`. Its verdict does not replace the tests of this repository.
+- Delegated reviews and extra agents that a skill suggests are not required.
 
 ### Isolation
 
@@ -166,7 +187,7 @@ If you cannot reach Linear, do not choose a task yourself. Work only on the issu
 - One issue is one independently revertible change. Put extra findings in a new `Backlog` issue. Fix existing DBeaver bugs separately from Rust ports.
 - Java stays the default, and the standard build must work without Cargo and without the native library, unless the issue records Olzhas's decision to change that.
 - Do not push, open pull requests, merge or change remotes unless Olzhas asks for it. Never open pull requests to `dbeaver/dbeaver`.
-- Branches and commits use the Linear issue ID (`BOB-12 Add CSV export tests`), not the `dbeaver/repo#issueNumber` format.
+- Branches and commits use the Linear issue ID (`BOBR-12 Add CSV export tests`), not the `dbeaver/repo#issueNumber` format.
 - Do not put passwords, connection strings or data from real databases in Linear, commits or logs.
 
 ### Finishing or handing off
