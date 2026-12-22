@@ -3,6 +3,7 @@
 //! The crate does not talk to a database. The caller runs the loads, on any thread it likes.
 
 mod cache;
+pub mod compare;
 mod snapshot;
 
 pub use cache::{Catalog, Load, Ticket};
