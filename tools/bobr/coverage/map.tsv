@@ -151,8 +151,8 @@ bundle	org.jkiss.dbeaver.ui.editors.image	ui	BOBR-107	rust/crates/bobr-ui/tests/
 bundle	org.jkiss.dbeaver.ui.editors.json	ui	BOBR-107	rust/crates/bobr-ui/tests/viewers.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.locks	ui	BOBR-133		java
 bundle	org.jkiss.dbeaver.ui.editors.session	ui	BOBR-133		java
-bundle	org.jkiss.dbeaver.ui.editors.sql	ui	BOBR-75,BOBR-91,BOBR-92,BOBR-99,BOBR-104,BOBR-108,BOBR-122,BOBR-131,BOBR-141		java
-bundle	org.jkiss.dbeaver.ui.editors.sql.terminal	ui	BOBR-108,BOBR-131		java
+bundle	org.jkiss.dbeaver.ui.editors.sql	ui	BOBR-75,BOBR-91,BOBR-92,BOBR-99,BOBR-104,BOBR-108,BOBR-122,BOBR-131,BOBR-141	rust/crates/bobr-ui/tests/console.rs	partial
+bundle	org.jkiss.dbeaver.ui.editors.sql.terminal	ui	BOBR-108,BOBR-131	rust/crates/bobr-ui/tests/console.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.xml	ui	BOBR-107	rust/crates/bobr-ui/tests/viewers.rs	partial
 bundle	org.jkiss.dbeaver.ui.forms	ui	BOBR-87,BOBR-102		java
 bundle	org.jkiss.dbeaver.ui.navigator	ui	BOBR-88,BOBR-103,BOBR-141	rust/crates/bobr-ui/tests/navigator.rs	partial
