@@ -1,0 +1,14 @@
+[package]
+name = "bobr-catalog"
+description = "Bobr metadata catalog: bounded cache of database objects with shared loads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bobr-core = { path = "../bobr-core" }
+
+[lints.rust]
+unsafe_code = "forbid"
