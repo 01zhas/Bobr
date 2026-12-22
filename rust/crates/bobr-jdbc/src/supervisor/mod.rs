@@ -287,7 +287,9 @@ fn route(mut receiver: Receiver<ChildStdout, Input>, routes: &Routes, child: &Mu
             | Message::Done { request, .. }
             | Message::Cancelled { request, .. } => (*request, true),
             Message::Failed(failure) => (failure.request, true),
-            Message::Columns { request, .. } => (*request, false),
+            Message::Columns { request, .. } | Message::Warnings { request, .. } => {
+                (*request, false)
+            }
             Message::Page { request, more, .. } => (*request, !more),
             // the channel refuses what only the client sends
             _ => continue,
@@ -395,7 +397,9 @@ impl Request {
     }
 
     /// Releases a result which has rows left.
-    pub fn close(&self) -> Result<(), Error> {
+    pub fn close(&mut self) -> Result<(), Error> {
+        // nothing is left to cancel when the request is dropped
+        self.finished = true;
         self.sender.send(&Message::Close { request: self.id })
     }
 
@@ -406,7 +410,9 @@ impl Request {
     fn note(&mut self, reply: Reply) -> Reply {
         self.finished = !matches!(
             reply,
-            Ok(Message::Columns { .. } | Message::Page { more: true, .. })
+            Ok(Message::Columns { .. }
+                | Message::Warnings { .. }
+                | Message::Page { more: true, .. })
         );
         reply
     }

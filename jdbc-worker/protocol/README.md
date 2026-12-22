@@ -17,12 +17,14 @@
 | 6, 7, 8 | commit, rollback, disconnect | request, session |
 | 9 | metadata | request, session, что (0 схемы, 1 таблицы и представления, 2 колонки), каталог, схема, таблица (каждое имя или nil), max_rows, max_bytes |
 | 10 | driver-info | request, класс драйвера, [путь к JAR], url |
+| 11 | autocommit | request, session, включить ли; включение фиксирует открытую транзакцию |
 | 20 | connected | request, session |
 | 21 | columns | request, [[имя, java.sql.Types, тип СУБД, precision, scale]] |
 | 22 | page | request, номер с 1, есть ли ещё, [[ячейка]] |
 | 23 | done | request, число изменённых строк или nil |
 | 24 | cancelled | request, выполнился ли запрос до конца |
 | 25 | failed | request, kind, outcome, SQLState или nil, код драйвера, текст, позиция или nil |
+| 26 | warnings | request, [текст]; до следующего ответа того же запроса |
 
 `request` выбирает клиент, `session` выдаёт Worker. kind: 0 connect_failed, 1 query_failed, 2 connection_lost, 3 limit_exceeded, 4 protocol_error. outcome: 0 not_sent, 1 not_applied, 2 unknown, 3 applied.
 
@@ -36,7 +38,7 @@ LOB несёт номер и начало. Сообщения для чтени�
 
 ## Обрыв
 
-Клиент после обрыва ничего не пишет и ничего не повторяет. Для запросов без конечного ответа он сообщает: `execute` и `commit` — `unknown`, `connect`, `rollback` и `disconnect` — `not_applied`. Зависший, но живой Worker канал не замечает: таймаут (`Request::next_timeout`) и остановка процесса (`Supervisor::kill`) на вызывающем.
+Клиент после обрыва ничего не пишет и ничего не повторяет. Для запросов без конечного ответа он сообщает: `execute`, `commit` и `autocommit` — `unknown`, `connect`, `rollback` и `disconnect` — `not_applied`. Зависший, но живой Worker канал не замечает: таймаут (`Request::next_timeout`) и остановка процесса (`Supervisor::kill`) на вызывающем.
 
 ## Процесс
 

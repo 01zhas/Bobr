@@ -127,6 +127,11 @@ impl Query {
         self.phase
     }
 
+    /// The id of the page which runs or ran last.
+    pub fn id(&self) -> Id {
+        self.id
+    }
+
     /// Applies one input. Inputs of another connection, query or page change nothing.
     pub fn apply(&mut self, input: Input) -> Vec<Intent> {
         let mut out = Vec::new();

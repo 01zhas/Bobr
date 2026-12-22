@@ -12,6 +12,7 @@ use sqlparser::dialect::{
     Dialect as SqlDialect, GenericDialect, MsSqlDialect, MySqlDialect, OracleDialect,
     PostgreSqlDialect, SQLiteDialect,
 };
+use sqlparser::keywords::Keyword;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Location, Token, TokenWithSpan, Tokenizer};
 
@@ -215,6 +216,62 @@ fn strict(
                 message,
             }
         })
+}
+
+/// What makes a statement worth a confirmation before it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Danger {
+    /// `DELETE` or `UPDATE` without `WHERE` changes every row.
+    AllRows,
+    /// `DROP` or `TRUNCATE`.
+    Destroys,
+}
+
+/// Reads tokens only, so it also warns about a statement which the parser does not know. A false
+/// warning costs one question, so a doubtful statement is warned about.
+pub fn danger(grammar: Grammar, sql: &str) -> Option<Danger> {
+    let (lexemes, _) = tokenize(grammar, sql);
+    let keywords: Vec<(Keyword, &Token)> = lexemes
+        .iter()
+        .map(|l| match &l.token {
+            Token::Word(word) => (word.keyword, &l.token),
+            token => (Keyword::NoKeyword, token),
+        })
+        .collect();
+    if let Some((Keyword::DROP | Keyword::TRUNCATE, _)) = keywords.first() {
+        return Some(Danger::Destroys);
+    }
+    // One entry for each open parenthesis: whether a change there still waits for its `WHERE`.
+    let mut unfiltered = vec![false];
+    let mut previous = Keyword::NoKeyword;
+    for (keyword, token) in keywords {
+        match (keyword, token) {
+            (_, Token::LParen) => unfiltered.push(false),
+            (_, Token::RParen) if unfiltered.len() > 1 => {
+                if unfiltered.pop() == Some(true) {
+                    return Some(Danger::AllRows);
+                }
+            }
+            (Keyword::DELETE | Keyword::UPDATE, _)
+                if !matches!(
+                    previous,
+                    Keyword::FOR | Keyword::KEY | Keyword::DO | Keyword::ON | Keyword::THEN
+                ) =>
+            {
+                if let Some(open) = unfiltered.last_mut() {
+                    *open = true;
+                }
+            }
+            (Keyword::WHERE, _) => {
+                if let Some(open) = unfiltered.last_mut() {
+                    *open = false;
+                }
+            }
+            _ => {}
+        }
+        previous = keyword;
+    }
+    unfiltered.contains(&true).then_some(Danger::AllRows)
 }
 
 pub fn analyze(grammar: Grammar, sql: &str) -> Analysis {

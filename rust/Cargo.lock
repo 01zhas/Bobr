@@ -365,6 +365,7 @@ version = "0.1.0"
 dependencies = [
  "bobr-core",
  "bobr-data",
+ "bobr-sql",
  "rmpv",
 ]
 

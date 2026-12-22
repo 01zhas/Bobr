@@ -140,9 +140,9 @@ impl<W: Write> Sender<W> {
             }
             let started = match message {
                 // the server may run it although the reply never comes
-                Message::Execute { request, .. } | Message::Commit { request, .. } => {
-                    Some((*request, Outcome::Unknown))
-                }
+                Message::Execute { request, .. }
+                | Message::Commit { request, .. }
+                | Message::AutoCommit { request, .. } => Some((*request, Outcome::Unknown)),
                 Message::Connect { request, .. }
                 | Message::Rollback { request, .. }
                 | Message::Disconnect { request, .. }
@@ -188,7 +188,9 @@ impl<R: Read, W> Receiver<R, W> {
             | Message::Done { request, .. }
             | Message::Cancelled { request, .. } => (*request, true),
             Message::Failed(failure) => (failure.request, true),
-            Message::Columns { request, .. } => (*request, false),
+            Message::Columns { request, .. } | Message::Warnings { request, .. } => {
+                (*request, false)
+            }
             Message::Page { request, more, .. } => (*request, !more),
             _ => return Err(bad("The worker sent a message of the client")),
         };

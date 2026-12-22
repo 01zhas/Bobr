@@ -310,3 +310,197 @@ fn postgresql_pages_types_and_cancel() {
     // the canceled statement aborted the transaction: nothing was committed behind the user's back
     assert!(matches!(reply, Message::Failed(_)), "{reply:?}");
 }
+
+mod statements {
+    use bobr_jdbc::execution::{End, Event, Execution, Statement, Transaction, transaction};
+    use bobr_sql::analysis::{Danger, Grammar};
+
+    use super::*;
+
+    const WAIT: Duration = Duration::from_secs(30);
+
+    fn statement(sql: &str, grammar: Grammar, page_rows: u64, confirmed: bool) -> Statement {
+        Statement {
+            sql: Hidden(sql.to_owned()),
+            grammar,
+            page_rows,
+            confirmed,
+        }
+    }
+
+    fn start(worker: &Supervisor, session: Session, sql: &str, grammar: Grammar) -> Execution {
+        let (execution, events) =
+            Execution::start(worker, session, 1, 1, statement(sql, grammar, 2, true))
+                .expect("confirmed");
+        assert!(events.is_empty(), "{events:?}");
+        execution
+    }
+
+    /// Events until the page or the statement ends.
+    fn finish(execution: &mut Execution) -> (Vec<Vec<Value>>, Vec<Event>) {
+        let (mut rows, mut rest) = (Vec::new(), Vec::new());
+        let start = Instant::now();
+        while !rest
+            .iter()
+            .any(|e| matches!(e, Event::More | Event::Ended { .. }))
+        {
+            assert!(start.elapsed() < WAIT, "no end: {rest:?}");
+            for event in execution.poll(Duration::from_secs(1)) {
+                match event {
+                    Event::Rows(page) => rows.extend(page),
+                    event => rest.push(event),
+                }
+            }
+        }
+        (rows, rest)
+    }
+
+    fn completed(events: &[Event]) -> bool {
+        matches!(
+            events.last(),
+            Some(Event::Ended {
+                end: End::Completed,
+                ..
+            })
+        )
+    }
+
+    fn count(worker: &Supervisor, session: Session, grammar: Grammar) -> Value {
+        let mut execution = start(worker, session, "select count(*) from bobr_t", grammar);
+        finish(&mut execution).0[0][0].clone()
+    }
+
+    /// Two results, a change rolled back and one committed.
+    fn transactions(worker: &Supervisor, session: Session, grammar: Grammar) {
+        let run = |sql: &str| {
+            let mut execution = start(worker, session, sql, grammar);
+            let found = finish(&mut execution);
+            assert!(completed(&found.1), "{sql}: {:?}", found.1);
+            found
+        };
+        run("create table bobr_t(id integer)");
+        transaction(worker, session, Transaction::Commit, WAIT).expect("commit");
+        let (_, events) = run("insert into bobr_t values (1), (2), (3)");
+        assert!(matches!(events[0], Event::Updated(3)), "{events:?}");
+        transaction(worker, session, Transaction::Rollback, WAIT).expect("rollback");
+        assert!(matches!(count(worker, session, grammar), Value::Int(0)));
+        run("insert into bobr_t values (1), (2), (3)");
+        transaction(worker, session, Transaction::Commit, WAIT).expect("commit");
+        run("savepoint s");
+        run("delete from bobr_t where id > 0");
+        run("rollback to savepoint s");
+
+        // two results open at once, the first read page by page
+        let mut first = start(
+            worker,
+            session,
+            "select id from bobr_t order by id",
+            grammar,
+        );
+        let (rows, events) = finish(&mut first);
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(events.last(), Some(Event::More)));
+        let (second, _) = run("select id from bobr_t where id = 3");
+        assert_eq!(second.len(), 1);
+        assert!(first.next_page().is_empty());
+        let (rows, events) = finish(&mut first);
+        assert_eq!(rows.len(), 1);
+        assert!(completed(&events));
+
+        // switching auto commit on commits, and a later rollback finds nothing
+        run("insert into bobr_t values (4)");
+        transaction(worker, session, Transaction::AutoCommit(true), WAIT).expect("auto commit");
+        transaction(worker, session, Transaction::AutoCommit(false), WAIT).expect("manual");
+        transaction(worker, session, Transaction::Rollback, WAIT).expect("rollback");
+        assert!(matches!(count(worker, session, grammar), Value::Int(4)));
+
+        let unconfirmed = statement("delete from bobr_t", grammar, 2, false);
+        let refused = Execution::start(worker, session, 1, 2, unconfirmed);
+        assert_eq!(refused.err(), Some(Danger::AllRows));
+        assert!(matches!(count(worker, session, grammar), Value::Int(4)));
+    }
+
+    fn canceled(worker: &Supervisor, session: Session, sql: &str, grammar: Grammar) {
+        let mut execution = start(worker, session, sql, grammar);
+        assert!(execution.poll(Duration::from_millis(500)).is_empty());
+        assert!(execution.cancel().is_empty());
+        let (rows, events) = finish(&mut execution);
+        assert!(rows.is_empty());
+        assert!(
+            matches!(
+                events.last(),
+                Some(Event::Ended {
+                    end: End::Canceled { .. },
+                    ..
+                })
+            ),
+            "{events:?}"
+        );
+        assert!(execution.close().is_empty());
+    }
+
+    #[test]
+    #[ignore = "needs Java"]
+    fn sqlite_runs_statements_and_transactions() {
+        let (database, file) = sqlite("execution");
+        let worker = supervisor();
+        let session = database.connect(&worker, false);
+        transactions(&worker, session, Grammar::Sqlite);
+        canceled(&worker, session, ENDLESS, Grammar::Sqlite);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    #[ignore = "needs Java and PostgreSQL"]
+    fn postgresql_runs_statements_and_transactions() {
+        let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+            return;
+        };
+        let database = Database {
+            driver: "org.postgresql.Driver",
+            jar: env("BOBR_JDBC_PG_JAR"),
+            url,
+            properties: vec![("user".to_owned(), env("BOBR_JDBC_PG_USER"))],
+        };
+        let worker = supervisor();
+        let session = database.connect(&worker, false);
+        let grammar = Grammar::PostgreSql;
+        let mut execution = start(&worker, session, "drop table if exists bobr_t", grammar);
+        assert!(completed(&finish(&mut execution).1));
+        transactions(&worker, session, grammar);
+
+        let notice = "do $$ begin raise notice 'bobr'; end $$";
+        let (_, events) = finish(&mut start(&worker, session, notice, grammar));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Warnings(w) if w.0[0] == "bobr")),
+            "{events:?}"
+        );
+
+        canceled(&worker, session, "select pg_sleep(60)", grammar);
+        // the canceled statement aborted the transaction
+        transaction(&worker, session, Transaction::Rollback, WAIT).expect("rollback");
+
+        // the connection is cut in the middle of a change: the outcome is unknown
+        let mut lost = start(
+            &worker,
+            session,
+            "select pg_terminate_backend(pg_backend_pid())",
+            grammar,
+        );
+        let (_, events) = finish(&mut lost);
+        assert!(
+            matches!(
+                events.last(),
+                Some(Event::Ended {
+                    end: End::Unknown,
+                    ..
+                })
+            ),
+            "{events:?}"
+        );
+        let failed = transaction(&worker, session, Transaction::Commit, WAIT);
+        assert!(failed.is_err(), "nothing is committed on a lost connection");
+    }
+}

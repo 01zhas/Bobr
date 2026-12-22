@@ -26,6 +26,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -51,6 +52,8 @@ final class Session {
     private static final int PREVIEW = 64 * 1024;
     /** A page ends at this size whatever the client asks, so that its frame is not refused. */
     private static final long MAX_PAGE = Pack.MAX_FRAME / 2;
+    private static final int MAX_WARNINGS = 100;
+    private static final int MAX_WARNING = 4000;
 
     final long id;
     private final Worker worker;
@@ -102,6 +105,7 @@ final class Session {
             request.running = statement;
             statement.setFetchSize((int) Math.min(Math.max(maxRows, 1), 10_000));
             boolean rows = statement.execute(sql);
+            warnings(request, statement);
             if (request.canceled) {
                 close(statement);
                 worker.reply(request.id, message(CANCELLED, request.id, true));
@@ -114,6 +118,35 @@ final class Session {
             }
         } catch (SQLException e) {
             fail(request, e);
+        }
+    }
+
+    /** Notices of the database, which would be lost with the statement. */
+    private void warnings(@NotNull Request request, @NotNull Statement statement) {
+        List<Object> texts = new ArrayList<>();
+        try {
+            for (SQLWarning w = statement.getWarnings(); w != null && texts.size() < MAX_WARNINGS; w = w.getNextWarning()) {
+                String text = string(w.getMessage());
+                texts.add(text.substring(0, Math.min(text.length(), MAX_WARNING)));
+            }
+        } catch (SQLException e) {
+            // the statement ran all the same
+            System.err.println("The warnings could not be read");
+        }
+        if (!texts.isEmpty()) {
+            worker.send(message(WARNINGS, request.id, texts));
+        }
+    }
+
+    void autoCommit(@NotNull Request request, boolean on) {
+        try {
+            connection.setAutoCommit(on);
+            worker.reply(request.id, message(DONE, request.id, (Object) null));
+        } catch (SQLException e) {
+            // switching it on commits, which a lost connection leaves open
+            boolean lost = lost(e);
+            worker.reply(request.id, Worker.failed(request.id, lost ? Worker.CONNECTION_LOST : Worker.QUERY_FAILED,
+                lost && on ? Worker.UNKNOWN : Worker.NOT_APPLIED, e.getSQLState(), e.getErrorCode(), Worker.text(e)));
         }
     }
 

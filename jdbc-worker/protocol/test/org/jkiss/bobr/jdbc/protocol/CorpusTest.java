@@ -60,6 +60,8 @@ public class CorpusTest {
         corpus.put("commit", message(COMMIT, 3, 7));
         corpus.put("rollback", message(ROLLBACK, 4, 7));
         corpus.put("disconnect", message(DISCONNECT, 5, 7));
+        corpus.put("auto-commit", message(AUTO_COMMIT, 8, 7, true));
+        corpus.put("warnings", message(WARNINGS, 2, List.of("notice", "предупреждение")));
         corpus.put("connected", message(CONNECTED, 1, 7));
         corpus.put("columns", message(COLUMNS, 2, List.of(
             List.of("id", 4, "int4", 10, 0),

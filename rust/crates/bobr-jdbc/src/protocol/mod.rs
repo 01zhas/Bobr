@@ -139,6 +139,13 @@ pub enum Message {
         url: Hidden<String>,
     },
 
+    /// Switching it on commits the open transaction, as JDBC defines.
+    AutoCommit {
+        request: u64,
+        session: u64,
+        on: bool,
+    },
+
     // From the worker
     Connected {
         request: u64,
@@ -167,6 +174,11 @@ pub enum Message {
         applied: bool,
     },
     Failed(Failure),
+    /// Warnings and notices of a statement, before its next reply.
+    Warnings {
+        request: u64,
+        texts: Hidden<Vec<String>>,
+    },
 }
 
 const KINDS: [(ErrorKind, u64); 5] = [
@@ -390,6 +402,21 @@ impl Message {
             Self::Disconnect { request, session } => {
                 vec![8.into(), (*request).into(), (*session).into()]
             }
+            Self::AutoCommit {
+                request,
+                session,
+                on,
+            } => vec![
+                11.into(),
+                (*request).into(),
+                (*session).into(),
+                (*on).into(),
+            ],
+            Self::Warnings { request, texts } => vec![
+                26.into(),
+                (*request).into(),
+                list(&texts.0, |t| t.as_str().into()),
+            ],
             Self::Connected { request, session } => {
                 vec![20.into(), (*request).into(), (*session).into()]
             }
@@ -514,6 +541,15 @@ impl Message {
                 driver: f.text()?,
                 jars: f.list(text)?,
                 url: Hidden(f.text()?),
+            },
+            11 => Self::AutoCommit {
+                request: f.uint()?,
+                session: f.uint()?,
+                on: f.bool()?,
+            },
+            26 => Self::Warnings {
+                request: f.uint()?,
+                texts: Hidden(f.list(text)?),
             },
             20 => Self::Connected {
                 request: f.uint()?,
