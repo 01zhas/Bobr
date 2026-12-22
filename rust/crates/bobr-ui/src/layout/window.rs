@@ -358,6 +358,7 @@ impl MainWindow {
             self.area
                 .update(cx, |area, cx| area.select_panel(id, window, cx));
             editor.focus_handle(cx).focus(window, cx);
+            editor.update(cx, |editor, cx| editor.follow(cx));
             return;
         }
         let editor = cx.new(|cx| EditorPanel::new(source, window, cx));
@@ -807,6 +808,14 @@ impl MainWindow {
 
     /// The state which the toolbar shows.
     pub fn set_session(&mut self, session: Session, cx: &mut Context<Self>) {
+        if let Some(name) = &session.connection
+            && self.session_shown(cx).connection.as_ref() != Some(name)
+        {
+            Self::keep(name, cx);
+            if let Some(editor) = Self::active_editor(cx) {
+                editor.update(cx, |editor, cx| editor.follow(cx));
+            }
+        }
         self.session = session;
         cx.notify();
     }

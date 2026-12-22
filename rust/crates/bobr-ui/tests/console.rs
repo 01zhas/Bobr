@@ -73,11 +73,15 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     let state = serde_json::json!({"version": 1, "projects": {"General": {"profiles": {
         "p1": {"name": "local", "driver": "postgres-jdbc", "configuration": {
             "host": "localhost", "port": port, "database": "postgres", "user": user}},
+        "p2": {"name": "other", "driver": "postgres-jdbc", "configuration": {
+            "host": "localhost", "port": port, "database": "postgres", "user": user}},
     }}}});
     fs::write(root.join("workspace/state.json"), state.to_string()).unwrap();
 
     let data = Data::open(&root).unwrap();
-    let profile = data.profiles().remove(0);
+    let profiles = data.profiles();
+    let profile = profiles.iter().find(|p| p.name == "local").unwrap().clone();
+    let other = profiles.iter().find(|p| p.name == "other").unwrap().clone();
     let java = Java::from_environment(data.root());
     let mut main = None;
     let window = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
@@ -228,6 +232,46 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     press(cx, window, "enter");
     let opened = cx.update(|cx| MainWindow::active_editor(cx).unwrap().read(cx).text(cx));
     assert_eq!(opened, "select count(*) from t");
+
+    // Tabs on different connections have their own sessions and transactions
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| main.open(Source::New(1), window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    dispatch(cx, window, commands::ManualCommit);
+    script(cx, window, "insert into t values (5, 'e')");
+    assert_eq!(pending(cx, &main), (true, 1));
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| main.open(Source::New(100), window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let second = connection::open(&java, &other, None, 100).expect("a second connection");
+    cx.update(|cx| {
+        connection::global(cx).update(cx, |all, cx| all.set(Some(second), cx));
+        main.update(cx, |main, cx| {
+            let mut session = main.session().clone();
+            session.connection = Some("other".into());
+            main.set_session(session, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(pending(cx, &main), (true, 0));
+    // The temporary table belongs to the first session
+    script(cx, window, "select to_regclass('pg_temp.t') is null");
+    assert_eq!(rows(cx, &main), [["Bool(true)"]]);
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| main.open(Source::New(1), window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(pending(cx, &main), (true, 1));
+    let name = cx.update(|cx| connection::active(cx).map(|a| a.name.clone()));
+    assert_eq!(name.as_deref(), Some("local"));
+    script(cx, window, "select count(*) from t");
+    assert_eq!(rows(cx, &main), [["Int(3)"]]);
+    dispatch(cx, window, commands::Rollback);
 
     dispatch(cx, window, commands::Disconnect);
     assert_eq!(pending(cx, &main), (false, 0));

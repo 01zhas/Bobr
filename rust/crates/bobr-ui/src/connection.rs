@@ -173,21 +173,60 @@ pub fn open(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectionEvent;
 
+/// The open connections, one of a profile. The active one is that of the current editor tab.
 #[derive(Default)]
 pub struct Connections {
-    active: Option<Arc<Active>>,
+    open: Vec<Arc<Active>>,
+    /// The generation of the active one.
+    current: Option<u64>,
 }
 
 impl EventEmitter<ConnectionEvent> for Connections {}
 
 impl Connections {
     pub fn active(&self) -> Option<Arc<Active>> {
-        self.active.clone()
+        self.of(self.current?)
     }
 
-    /// Makes another connection the active one, or none. The one before is closed.
+    /// The open connection with the generation.
+    pub fn of(&self, generation: u64) -> Option<Arc<Active>> {
+        self.open
+            .iter()
+            .find(|open| open.generation == generation)
+            .cloned()
+    }
+
+    /// The open connection of the profile with the name, in the project if one is given.
+    pub fn named(&self, project: Option<&str>, name: &str) -> Option<Arc<Active>> {
+        self.open
+            .iter()
+            .find(|open| open.name == name && project.is_none_or(|p| p == open.project))
+            .cloned()
+    }
+
+    /// Makes an open connection the active one.
+    pub fn select(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.current != Some(generation) && self.of(generation).is_some() {
+            self.current = Some(generation);
+            cx.emit(ConnectionEvent);
+            cx.notify();
+        }
+    }
+
+    /// Adds a connection and makes it the active one, or closes the active one with `None`. An
+    /// earlier connection of the same profile is closed.
     pub fn set(&mut self, active: Option<Active>, cx: &mut Context<Self>) {
-        if let Some(before) = std::mem::replace(&mut self.active, active.map(Arc::new)) {
+        let current = self.current;
+        let closed: Vec<_> = self
+            .open
+            .extract_if(.., |open| match &active {
+                Some(new) => open.project == new.project && open.id == new.id,
+                None => current == Some(open.generation),
+            })
+            .collect();
+        self.current = active.as_ref().map(|active| active.generation);
+        self.open.extend(active.map(Arc::new));
+        for before in closed {
             cx.background_spawn(async move { before.worker.stop(Duration::from_secs(5)) })
                 .detach();
         }
@@ -203,6 +242,11 @@ impl Global for Shared {}
 /// The active connection, if there is one.
 pub fn active(cx: &App) -> Option<Arc<Active>> {
     cx.try_global::<Shared>()?.0.read(cx).active()
+}
+
+/// The [`Connections`], if anything has asked for them yet.
+pub fn existing(cx: &App) -> Option<Entity<Connections>> {
+    Some(cx.try_global::<Shared>()?.0.clone())
 }
 
 /// The one [`Connections`] of the application.

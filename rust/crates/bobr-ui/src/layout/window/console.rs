@@ -3,6 +3,7 @@
 //!
 //! Calls of the worker block, so each one runs on a background task. One runs at a time.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -46,9 +47,8 @@ pub(super) struct Console {
     /// Counts the connections, so that late answers of an earlier one are dropped.
     generation: u64,
     operation: u64,
-    auto_commit: bool,
-    /// Statements sent in the open transaction of a user who commits by hand.
-    pending: usize,
+    /// Of each connection, by its generation.
+    transactions: HashMap<u64, TxState>,
     /// Raised to cancel the running work; `None` when nothing runs.
     running: Option<Arc<AtomicBool>>,
     /// The tabs of results, the first one is always there.
@@ -64,8 +64,7 @@ impl Console {
             java,
             generation: 0,
             operation: 0,
-            auto_commit: true,
-            pending: 0,
+            transactions: HashMap::new(),
             running: None,
             tabs: Vec::new(),
             open: None,
@@ -73,8 +72,20 @@ impl Console {
         }
     }
 
+    /// Statements of the open transactions of all connections.
     pub(super) fn pending(&self) -> usize {
-        self.pending
+        self.transactions.values().map(|tx| tx.pending).sum()
+    }
+
+    fn tx(&self, generation: u64) -> TxState {
+        self.transactions
+            .get(&generation)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn tx_mut(&mut self, generation: u64) -> &mut TxState {
+        self.transactions.entry(generation).or_default()
     }
 
     /// Whether a result has changes which were not written.
@@ -92,6 +103,23 @@ impl Console {
     }
 }
 
+/// How one connection commits.
+#[derive(Clone, Copy)]
+struct TxState {
+    auto_commit: bool,
+    /// Statements sent in the open transaction of a user who commits by hand.
+    pending: usize,
+}
+
+impl Default for TxState {
+    fn default() -> Self {
+        Self {
+            auto_commit: true,
+            pending: 0,
+        }
+    }
+}
+
 /// What one tab of results shows.
 struct Tab {
     number: usize,
@@ -101,6 +129,8 @@ struct Tab {
     sql: Option<String>,
     /// Name and type of each column.
     columns: Vec<(String, String)>,
+    /// The connection the rows came from.
+    generation: u64,
 }
 
 /// Where the results of a run go.
@@ -168,6 +198,7 @@ struct Shown {
     columns: Vec<(String, String)>,
     rows: Vec<Vec<Value>>,
     sql: String,
+    generation: u64,
 }
 
 /// What one run brought back.
@@ -183,6 +214,8 @@ struct Ran {
     /// Statements which reached the database.
     sent: usize,
     operation: u64,
+    /// The connection it ran on.
+    generation: u64,
 }
 
 /// A run which the user asked for.
@@ -193,6 +226,8 @@ struct Request {
     into: Into,
     /// The editor of the text, to put the cursor where it is wrong.
     source: Option<WeakEntity<EditorPanel>>,
+    /// The connection to run on, else that of the current tab.
+    on: Option<u64>,
 }
 
 /// What a run is asked to do.
@@ -263,6 +298,7 @@ impl Host for Sender<'_> {
                 columns: names,
                 rows,
                 sql: sql.to_owned(),
+                generation: self.statements.generation,
             });
         }
         outcome
@@ -307,6 +343,7 @@ fn run(active: &Active, job: &Job, variables: &mut Variables, cancel: &AtomicBoo
     }
     host.ran.operation = host.statements.operation;
     let mut ran = host.ran;
+    ran.generation = active.generation;
     for entry in &mut ran.history {
         entry.connection.clone_from(&active.name);
     }
@@ -337,21 +374,48 @@ fn run(active: &Active, job: &Job, variables: &mut Variables, cancel: &AtomicBoo
 }
 
 impl MainWindow {
-    /// What the toolbar shows: the choice of the user, or else the connection of the script, and
-    /// the state of the connection which is open.
+    /// What the toolbar shows: the connection of the current tab, chosen in the toolbar or else
+    /// that of its script, and whether it is open.
     pub fn session_shown(&self, cx: &App) -> Session {
         let mut session = self.session.clone();
-        session.connection = session.connection.or_else(|| Self::linked(cx));
-        if let Some(active) = connection::active(cx) {
-            session.connected = session.connection.as_ref() == Some(&active.name);
-            session.auto_commit = self.console.auto_commit || !session.connected;
-            session.pending = if session.connected {
-                self.console.pending
-            } else {
-                0
-            };
+        let chosen = Self::active_editor(cx).and_then(|e| e.read(cx).chosen.clone());
+        session.connection = chosen.or_else(|| Self::linked(cx)).or(session.connection);
+        session.connected = false;
+        session.auto_commit = true;
+        session.pending = 0;
+        if let Some(active) = Self::open_of(session.connection.as_deref(), cx) {
+            let tx = self.console.tx(active.generation);
+            session.connected = true;
+            session.auto_commit = tx.auto_commit;
+            session.pending = tx.pending;
         }
         session
+    }
+
+    /// The open connection with the name, of the project of the current script.
+    fn open_of(name: Option<&str>, cx: &App) -> Option<Arc<Active>> {
+        let project = match Self::active_editor(cx).map(|e| e.read(cx).source.clone()) {
+            Some(Source::Script { project, .. }) => Some(project),
+            _ => None,
+        };
+        connection::existing(cx)?
+            .read(cx)
+            .named(project.as_deref(), name?)
+    }
+
+    /// The open connection of the current tab, which becomes the active one.
+    fn current_connection(&self, cx: &mut Context<Self>) -> Option<Arc<Active>> {
+        let active = Self::open_of(self.session_shown(cx).connection.as_deref(), cx)?;
+        let generation = active.generation;
+        connection::global(cx).update(cx, |all, cx| all.select(generation, cx));
+        Some(active)
+    }
+
+    /// The current tab stays on the connection, whatever other tabs choose.
+    pub(super) fn keep(name: &str, cx: &mut Context<Self>) {
+        if let Some(editor) = Self::active_editor(cx) {
+            editor.update(cx, |editor, _| editor.chosen = Some(name.to_owned()));
+        }
     }
 
     /// The tabs of results which are open, the first one first.
@@ -397,8 +461,13 @@ impl MainWindow {
     }
 
     /// An open transaction is not dropped by itself.
-    fn held(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let held = self.console.pending > 0;
+    fn held(
+        &mut self,
+        active: Option<Arc<Active>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let held = active.is_some_and(|a| self.console.tx(a.generation).pending > 0);
         if held {
             self.report(tr("console.commit_first"), window, cx);
         }
@@ -406,13 +475,17 @@ impl MainWindow {
     }
 
     pub(super) fn connect(&mut self, _: &Connect, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy(window, cx) || self.held(window, cx) {
+        if self.busy(window, cx) {
             return;
         }
         let Some(profile) = self.chosen_profile(cx) else {
             self.report(tr("console.no_profile"), window, cx);
             return;
         };
+        // Connecting again closes the connection which is open
+        if self.held(Self::open_of(Some(&profile.name), cx), window, cx) {
+            return;
+        }
         self.ask_password(profile, window, cx);
     }
 
@@ -424,12 +497,16 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy(window, cx) || self.held(window, cx) || window.has_active_dialog(cx) {
+        if self.busy(window, cx) || window.has_active_dialog(cx) {
             return;
         }
         let mut profiles = Self::data(cx).profiles().into_iter();
         if let Some(profile) = profiles.find(|p| p.project == project && p.id == id) {
+            if self.held(Self::open_of(Some(&profile.name), cx), window, cx) {
+                return;
+            }
             self.session.connection = Some(profile.name.clone());
+            Self::keep(&profile.name, cx);
             self.ask_password(profile, window, cx);
         }
     }
@@ -483,9 +560,8 @@ impl MainWindow {
                 this.console.running = None;
                 match opened {
                     Ok(active) => {
-                        this.console.auto_commit = true;
-                        this.console.pending = 0;
                         this.session.connection = Some(active.name.clone());
+                        Self::keep(&active.name, cx);
                         this.log(format!("{} {}", tr("console.connected"), active.name), cx);
                         connection::global(cx).update(cx, |all, cx| all.set(Some(active), cx));
                     }
@@ -503,13 +579,19 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy(window, cx) || self.held(window, cx) {
+        if self.busy(window, cx) {
+            return;
+        }
+        let Some(active) = self.current_connection(cx) else {
+            return;
+        };
+        if self.held(Some(active.clone()), window, cx) {
             return;
         }
         self.drop_result(cx);
         self.console.generation += 1;
+        self.console.transactions.remove(&active.generation);
         connection::global(cx).update(cx, |all, cx| all.set(None, cx));
-        self.session.connected = false;
         cx.notify();
     }
 
@@ -577,6 +659,7 @@ impl MainWindow {
                 target,
                 into: Into::Replace,
                 source,
+                on: None,
             },
             false,
             window,
@@ -598,11 +681,20 @@ impl MainWindow {
         if !matches!(request.into, Into::NewTab) && self.unsaved_rows(window, cx) {
             return;
         }
-        let shown = self.session_shown(cx);
-        let Some(active) = connection::active(cx).filter(|_| shown.connected) else {
-            self.connect(&Connect, window, cx);
+        let active = match request.on {
+            Some(on) => connection::global(cx).read(cx).of(on),
+            None => self.current_connection(cx),
+        };
+        let Some(active) = active else {
+            match request.on {
+                Some(_) => self.report(tr("console.no_profile"), window, cx),
+                None => self.connect(&Connect, window, cx),
+            }
             return;
         };
+        if request.on.is_none() {
+            Self::keep(&active.name, cx);
+        }
         self.drop_result(cx);
         let results = self.main_results(window, cx);
         let page_rows = results.read(cx).fetch_size(cx) as u64;
@@ -667,8 +759,9 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self.console.operation = ran.operation;
-        if !self.console.auto_commit {
-            self.console.pending += ran.sent;
+        let tx = self.console.tx_mut(ran.generation);
+        if !tx.auto_commit {
+            tx.pending += ran.sent;
         }
         self.remember(std::mem::take(&mut ran.history), cx);
         if let Some(at) = ran.error_at {
@@ -718,7 +811,12 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Shown { columns, rows, sql } = result;
+        let Shown {
+            columns,
+            rows,
+            sql,
+            generation,
+        } = result;
         let Some(view) = self.console.tab(number).and_then(|tab| tab.view.upgrade()) else {
             return;
         };
@@ -748,6 +846,7 @@ impl MainWindow {
             tab.grid = grid.downgrade();
             tab.sql = Some(sql);
             tab.columns = columns;
+            tab.generation = generation;
         }
     }
 
@@ -786,6 +885,7 @@ impl MainWindow {
             grid: WeakEntity::new_invalid(),
             sql: None,
             columns: Vec::new(),
+            generation: 0,
         });
     }
 
@@ -937,6 +1037,7 @@ impl MainWindow {
             target: Target::Selection(0..end),
             into: Into::Replace,
             source: None,
+            on: None,
         };
         // Nothing is run, so nothing is asked about. A semicolon could start a second
         // statement, which the usual question then covers.
@@ -960,6 +1061,7 @@ impl MainWindow {
             target: Target::Selection(0..end),
             into: Into::NewTab,
             source: None,
+            on: None,
         };
         self.send(request, false, window, cx);
     }
@@ -1001,12 +1103,12 @@ impl MainWindow {
         if self.busy(window, cx) {
             return;
         }
-        let shown = self.session_shown(cx);
-        let Some(active) = connection::active(cx).filter(|_| shown.connected) else {
-            self.report(tr("console.no_profile"), window, cx);
+        let Some(tab) = self.console.tab(number) else {
             return;
         };
-        let Some(tab) = self.console.tab(number) else {
+        // The rows are written where they came from, whatever tab is current
+        let Some(active) = connection::global(cx).read(cx).of(tab.generation) else {
+            self.report(tr("console.no_profile"), window, cx);
             return;
         };
         let table = tab.sql.as_deref().and_then(save::source_table);
@@ -1098,10 +1200,12 @@ impl MainWindow {
         if self.busy(window, cx) {
             return;
         }
-        let Some(active) = connection::active(cx) else {
+        let generation = self.console.tab(number).map(|tab| tab.generation);
+        let Some(active) = generation.and_then(|g| connection::global(cx).read(cx).of(g)) else {
             return;
         };
-        let manual = !self.console.auto_commit;
+        let generation = active.generation;
+        let manual = !self.console.tx(generation).auto_commit;
         let operation = self.console.operation;
         // savepoint, statements and release
         self.console.operation += planned.len() as u64 + 3;
@@ -1121,7 +1225,7 @@ impl MainWindow {
             _ = this.update_in(cx, |this, window, cx| {
                 this.console.running = None;
                 if manual {
-                    this.console.pending += 1;
+                    this.console.tx_mut(generation).pending += 1;
                 }
                 match written {
                     Ok(()) => {
@@ -1150,7 +1254,10 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(sql) = self.console.tab(number).and_then(|tab| tab.sql.clone()) else {
+        let Some(tab) = self.console.tab(number) else {
+            return;
+        };
+        let (Some(sql), on) = (tab.sql.clone(), tab.generation) else {
             return;
         };
         let text = if condition.trim().is_empty() {
@@ -1167,6 +1274,7 @@ impl MainWindow {
             target: Target::Selection(0..end),
             into: Into::Again(number, sql),
             source: None,
+            on: Some(on),
         };
         self.send(request, false, window, cx);
     }
@@ -1273,9 +1381,10 @@ impl MainWindow {
         if self.busy(window, cx) {
             return;
         }
-        let Some(active) = connection::active(cx) else {
+        let Some(active) = self.current_connection(cx) else {
             return;
         };
+        let generation = active.generation;
         // The database closes its cursors with the transaction
         self.drop_result(cx);
         self.console.running = Some(Arc::default());
@@ -1288,9 +1397,10 @@ impl MainWindow {
                 this.console.running = None;
                 match done {
                     Ok(()) => {
-                        this.console.pending = 0;
+                        let tx = this.console.tx_mut(generation);
+                        tx.pending = 0;
                         if let Transaction::AutoCommit(on) = action {
-                            this.console.auto_commit = on;
+                            tx.auto_commit = on;
                         }
                         this.log(format!("{action:?}"), cx);
                     }

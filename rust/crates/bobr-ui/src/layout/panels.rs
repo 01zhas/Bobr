@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bobr_workspace::{Buffer, Stamp, write_atomic};
@@ -24,7 +25,7 @@ use serde_json::{Value, json};
 
 use super::data::Data;
 use crate::components::icon;
-use crate::connection::{self, ConnectionEvent, metadata};
+use crate::connection::{self, Active, ConnectionEvent, metadata};
 use crate::editor::view::{SqlEditor, SqlEditorEvent};
 use crate::i18n::tr;
 use crate::objects::ObjectRef;
@@ -217,6 +218,8 @@ pub(crate) enum SaveError {
 /// A script editor: a [`SqlEditor`] with the file and the recovery buffer of its tab.
 pub struct EditorPanel {
     pub(crate) source: Source,
+    /// The connection the user chose for this tab, over that of the script.
+    pub(super) chosen: Option<String>,
     /// The name of the recovery buffer.
     pub(crate) buffer: String,
     /// The text of the file when it was read or saved last.
@@ -336,6 +339,8 @@ impl EditorPanel {
                 cx.update_global::<Shared, _>(|shared, _| shared.active = Some(this));
                 cx.notify();
             }),
+            // The connection of the tab with the focus is the active one
+            cx.on_focus_in(&focus, window, |this, _, cx| this.follow(cx)),
         ];
         let this = cx.weak_entity();
         cx.global_mut::<Shared>().editors.push(this);
@@ -348,6 +353,7 @@ impl EditorPanel {
             base,
             editor,
             generation: None,
+            chosen: None,
             state,
             dirty,
             pinned: false,
@@ -356,11 +362,38 @@ impl EditorPanel {
         }
     }
 
-    /// Takes the proposals of the active connection, or drops them without one.
+    /// The open connection of this tab; the active one for a tab without its own.
+    fn own(&self, cx: &App) -> Option<Arc<Active>> {
+        let linked = || match &self.source {
+            Source::Script { project, path } => {
+                cx.global::<Shared>().data.connection_of(project, path)
+            }
+            _ => None,
+        };
+        let project = match &self.source {
+            Source::Script { project, .. } => Some(project.as_str()),
+            _ => None,
+        };
+        let connections = connection::existing(cx)?;
+        let connections = connections.read(cx);
+        match self.chosen.clone().or_else(linked) {
+            Some(name) => connections.named(project, &name),
+            None => connections.active(),
+        }
+    }
+
+    /// Makes the connection of this tab the active one, if it is open.
+    pub(super) fn follow(&mut self, cx: &mut Context<Self>) {
+        if let Some(own) = self.own(cx) {
+            connection::global(cx).update(cx, |all, cx| all.select(own.generation, cx));
+        }
+        self.connected(cx);
+    }
+
+    /// Takes the proposals of the connection of the tab, or drops them without one.
     fn connected(&mut self, cx: &mut Context<Self>) {
         let editor = self.editor.clone();
-        let connections = connection::global(cx);
-        let active = connections.read(cx).active();
+        let active = self.own(cx);
         let generation = active.as_ref().map(|active| active.generation);
         if std::mem::replace(&mut self.generation, generation) == generation {
             return;
@@ -373,12 +406,12 @@ impl EditorPanel {
         };
         let asked = active.clone();
         let schema = cx.background_spawn(async move { metadata::current_schema(&asked) });
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let schema = schema.await;
             cx.update(|cx| {
                 // another connection may have taken its place meanwhile
-                let current = connections.read(cx).active();
-                if current.is_some_and(|current| current.generation == active.generation) {
+                let current = this.upgrade().and_then(|this| this.read(cx).generation);
+                if current == Some(active.generation) {
                     let language = metadata::language(active, schema, cx);
                     editor.update(cx, |editor, cx| editor.set_language(language, cx));
                 }
@@ -524,6 +557,7 @@ impl BasePanel for EditorPanel {
             let this = cx.weak_entity();
             cx.update_global::<Shared, _>(|shared, _| shared.active = Some(this));
             self.state.focus_handle(cx).focus(window, cx);
+            self.follow(cx);
         }
     }
 
