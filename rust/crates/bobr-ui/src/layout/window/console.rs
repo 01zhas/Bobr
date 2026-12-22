@@ -435,6 +435,12 @@ impl MainWindow {
     }
 
     fn ask_password(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
+        // The wizard may have stored it
+        let root = Self::data(cx).root().to_path_buf();
+        if let Some(saved) = connection::view::password(&root, &profile.id, cx) {
+            self.open_connection(profile, Some(saved), window, cx);
+            return;
+        }
         let password = cx.new(|cx| InputState::new(window, cx));
         password.update(cx, |input, cx| input.set_masked(true, window, cx));
         let this = cx.weak_entity();
