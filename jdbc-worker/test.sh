@@ -16,7 +16,9 @@ mkdir -p "$cache"
 driver() {
     local jar=$cache/${1##*/}
     if [ ! -f "$jar" ]; then
-        curl -fsSL --retry 3 -o "$jar.part" "${BOBR_MAVEN_URL:-https://repo1.maven.org/maven2}/$1"
+        # Central answers 429 to busy CI runners; the hash below holds for the mirror too
+        curl -fsSL --retry 3 -o "$jar.part" "${BOBR_MAVEN_URL:-https://repo1.maven.org/maven2}/$1" ||
+            curl -fsSL --retry 3 -o "$jar.part" "https://maven-central.storage-download.googleapis.com/maven2/$1"
         mv "$jar.part" "$jar"
     fi
     echo "$2  $jar" | sha256sum -c --quiet - >&2
