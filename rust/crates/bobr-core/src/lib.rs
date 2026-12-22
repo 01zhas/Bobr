@@ -4,7 +4,9 @@
 
 pub mod csv;
 mod error;
+pub mod events;
 pub mod hex;
+pub mod jobs;
 pub mod local_order;
 pub mod quick_filter;
 mod redact;
