@@ -173,7 +173,7 @@ Olzhas split the plan on 2026-12-22: the first demo of the new client must suppo
 - Stage 1 is every Linear issue with the label `Этап 1`. Read the label live; do not keep a copy of the list.
 - Take stage 1 issues first. The order is: a free stage 1 issue of your lane; a free stage 1 issue of the other lane that blocks a stage 1 issue of your lane; only then an issue without the label. Work that is already claimed continues.
 - A new issue gets the label only if a stage 1 issue cannot be finished without it.
-- BOBR-68 is in stage 1 and BOBR-82 and 98 wait for Olzhas's decision on it, so take it early.
+- Olzhas decided on 2026-12-22 that the native client runs JDBC in a separate local JVM process (BOBR-68, decision 15 in `docs/bobr/migration.md`), so BOBR-82 and 98 no longer wait for that decision.
 - A progress report to Olzhas gives stage 1 first: issues done (`Done` or `In Review`) of the labelled issues, and modules ported of the stage 1 modules. A stage 1 module is a `bundle` row of `tools/bobr/coverage/map.tsv` that names a labelled issue. Give their total and how many are ported. A module is needed whole when all its issues, apart from BOBR-142 and 143, are labelled; otherwise stage 1 needs only part of it. Give both counts too.
 
 ### Parallel agents
@@ -229,7 +229,7 @@ Olzhas's instructions come first, then this document, then the skills. Known con
 - Until the switch to the native client is accepted, Java stays the default, and the standard build must work without Cargo and without the native library, unless the issue records Olzhas's decision to change that.
 - Do not push, open pull requests, merge or change remotes unless Olzhas asks for it. Never open pull requests to `dbeaver/dbeaver`.
 - Branches and commits use the Linear issue ID (`BOBR-12 Add CSV export tests`), not the `dbeaver/repo#issueNumber` format.
-- Rust never receives a JDBC `Connection` or a `ResultSet`, and JDBC does not move to a separate process, unless the issue records Olzhas's decision to change that.
+- Rust never receives a JDBC `Connection` or a `ResultSet`, unless the issue records Olzhas's decision to change that. JDBC of the native client runs in a separate local JVM process (decision 15); the existing Java client keeps JDBC in its own process.
 - Only the new native client may handle connection passwords in Rust: it takes them from the login form or the OS credential store and passes them to the driver. They never go into files or logs. Rust code called from the existing Java client gets no passwords.
 - Do not put passwords, connection strings or data from real databases in Linear, commits or logs.
 
