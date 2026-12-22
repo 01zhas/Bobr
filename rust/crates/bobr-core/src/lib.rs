@@ -10,6 +10,7 @@ pub mod hex;
 pub mod jobs;
 pub mod local_order;
 pub mod profiles;
+pub mod query_log;
 pub mod query_state;
 pub mod quick_filter;
 mod redact;
