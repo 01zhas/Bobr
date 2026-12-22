@@ -18,3 +18,44 @@ menu.copy: Копировать имя
 menu.refresh: Обновить
 menu.rename: Переименовать
 menu.delete: Удалить
+menu.file: Файл
+menu.edit: Правка
+menu.window: Окно
+menu.help: Справка
+command.new_script: Новый SQL-скрипт
+command.open_file: Открыть файл
+command.save: Сохранить
+command.quit: Выход
+command.close_tab: Закрыть
+command.close_others: Закрыть остальные
+command.close_all: Закрыть все
+command.pin_tab: Закрепить или открепить вкладку
+command.navigator: Показать или скрыть навигатор
+command.log: Показать или скрыть журнал
+command.reset_layout: Сбросить раскладку
+command.preferences: Настройки
+command.palette: Поиск действий
+panel.navigator: Навигатор БД
+panel.projects: Проекты
+panel.scripts: Обозреватель проектов
+panel.log: Журнал
+editor.new: Скрипт
+status.not_connected: нет соединения
+close.title: Несохранённые изменения
+close.text: Сохранить изменения перед закрытием вкладки?
+close.discard: Не сохранять
+close.kept: Вкладки с несохранёнными изменениями оставлены открытыми
+quit.title: Выход из Bobr
+quit.text: Есть несохранённые изменения. Они сохранятся и вернутся при следующем запуске.
+changed.title: Файл изменён
+changed.text: Файл изменён или удалён вне этого редактора. Заменить его текстом редактора?
+changed.overwrite: Заменить
+layout.broken: Сохранённую раскладку прочитать не удалось, взята стандартная
+error.not_utf8: Файл не является текстом UTF-8 и не открыт
+error.recovery: Несохранённый текст прочитать не удалось
+settings.appearance: Оформление
+settings.system: Как в системе
+settings.light: Светлое
+settings.dark: Тёмное
+settings.language: Язык
+settings.scale: Масштаб

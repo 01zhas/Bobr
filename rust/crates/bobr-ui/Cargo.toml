@@ -23,6 +23,8 @@ serde = "1"
 serde_json = "1"
 # Encodings of script files, already part of the tree
 encoding_rs = "0.8"
+# The client's own workspace copy: scripts, tabs and unsaved buffers
+bobr-workspace = { path = "../bobr-workspace" }
 
 [dev-dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["test-support"] }

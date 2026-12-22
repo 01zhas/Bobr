@@ -8,7 +8,7 @@ mod files;
 pub mod legacy;
 mod store;
 
-pub use files::{Buffer, Stamp};
+pub use files::{Buffer, Stamp, write_atomic};
 pub use store::{Imported, Store};
 
 use std::fmt;

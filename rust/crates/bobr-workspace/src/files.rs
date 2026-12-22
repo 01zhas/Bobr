@@ -66,8 +66,8 @@ pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
 }
 
 /// Replaces a file as a whole: after a failure or a crash it holds either the old content or the
-/// new one.
-pub(crate) fn write_atomic(path: &Path, content: &[u8]) -> Result<()> {
+/// new one. The client uses it for its own files too.
+pub fn write_atomic(path: &Path, content: &[u8]) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = path.parent().ok_or_else(|| Error::Unsafe(String::new()))?;
     fs::create_dir_all(parent).map_err(|error| io(parent, error))?;

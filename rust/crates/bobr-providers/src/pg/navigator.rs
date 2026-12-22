@@ -1,5 +1,5 @@
-//! The navigator: `[schema, table or view, detail]`. Databases are not listed, a connection
-//! browses the one it was opened to.
+//! The navigator: `[schema, object, detail]`, and at the top also databases and roles. A
+//! connection browses the database it was opened to; the others are only named.
 
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use bobr_jdbc::supervisor::{Session, Supervisor};
 use super::{literal, rows};
 
 /// What the navigator may ask this provider for. Anything else is an error, not an empty list.
-pub const KINDS: [ObjectKind; 11] = [
+pub const KINDS: [ObjectKind; 14] = [
     ObjectKind::Schema,
     ObjectKind::Table,
     ObjectKind::View,
@@ -24,17 +24,80 @@ pub const KINDS: [ObjectKind; 11] = [
     ObjectKind::Procedure,
     ObjectKind::Sequence,
     ObjectKind::DataType,
+    ObjectKind::Database,
+    ObjectKind::Role,
+    ObjectKind::Privilege,
 ];
 
 pub fn children(path: &[Segment]) -> &'static [ObjectKind] {
     use ObjectKind::*;
     match path {
-        [] => &[Schema],
-        [schema] if schema.kind == Schema => &[Table, View, Procedure, Sequence, DataType],
-        [_, relation] if relation.kind == Table => &[Column, Key, Index, Partition, Trigger],
-        [_, relation] if relation.kind == View => &[Column, Trigger],
+        [] => &[Schema, Database, Role],
+        [role] if role.kind == Role => &[Privilege],
+        [schema] if schema.kind == Schema => {
+            &[Table, View, Procedure, Sequence, DataType, Privilege]
+        }
+        [_, relation] if relation.kind == Table => {
+            &[Column, Key, Index, Partition, Trigger, Privilege]
+        }
+        [_, relation] if relation.kind == View => &[Column, Trigger, Privilege],
+        [_, object] if matches!(object.kind, Sequence | Procedure) => &[Privilege],
         _ => &[],
     }
+}
+
+/// The rights listed in `acl` as rows of the alias `a`, the grantee first. `more` are further
+/// columns, `from` is where `acl` comes from.
+fn privileges(acl: &str, more: &str, from: &str) -> String {
+    format!(
+        "select coalesce((select r.rolname::text from pg_catalog.pg_roles r \
+         where r.oid = a.grantee), 'PUBLIC') as grantee, a.privilege_type as privilege, \
+         a.is_grantable as grantable, pg_catalog.pg_get_userbyid(a.grantor) as grantor{more} \
+         from {from} cross join lateral pg_catalog.aclexplode({acl}) a"
+    )
+}
+
+/// The rights which were granted to a role itself, on schemas, relations, columns and functions.
+/// What it has as the owner of an object or through another role is not repeated here.
+fn role_privileges(role: &str) -> String {
+    let row = |name: &str, object: &str, more: &str, acl: &str, from: &str| {
+        format!(
+            "select {name} as name, a.privilege_type as privilege, a.is_grantable as grantable, \
+             {object} as object, {more} as \"column\" from {from} \
+             cross join lateral pg_catalog.aclexplode({acl}) a where a.grantee = \
+             (select r.oid from pg_catalog.pg_roles r where r.rolname = {role})"
+        )
+    };
+    let relations = "pg_catalog.pg_class c \
+                     join pg_catalog.pg_namespace n on n.oid = c.relnamespace";
+    let name = "pg_catalog.format('%I.%I', n.nspname, c.relname)";
+    let kind = "case when c.relkind = 'S' then 'SEQUENCE' else 'TABLE' end";
+    [
+        row(
+            "pg_catalog.quote_ident(n.nspname)",
+            "'SCHEMA'",
+            "null::text",
+            "n.nspacl",
+            "pg_catalog.pg_namespace n",
+        ),
+        row(name, kind, "null", "c.relacl", relations),
+        row(
+            name,
+            "'COLUMN'",
+            "t.attname::text",
+            "t.attacl",
+            &format!("{relations} join pg_catalog.pg_attribute t on t.attrelid = c.oid"),
+        ),
+        row(
+            "pg_catalog.format('%I.%I(%s)', n.nspname, p.proname, \
+             pg_catalog.pg_get_function_identity_arguments(p.oid))",
+            "'FUNCTION'",
+            "null",
+            "p.proacl",
+            "pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace",
+        ),
+    ]
+    .join(" union all ")
 }
 
 /// The statement of one request. Its first column is the name of the object, the others are its
@@ -78,7 +141,80 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
              where {in_schema} and c.relkind in ({kinds})"
         )
     };
+    let parent = key.path.last().map(|segment| segment.kind);
     let (mut sql, name_column, order) = match kind {
+        ObjectKind::Database => (
+            "select d.datname, pg_catalog.pg_get_userbyid(d.datdba) as owner, \
+             pg_catalog.pg_encoding_to_char(d.encoding) as encoding, \
+             d.datcollate as collation, d.datname = pg_catalog.current_database() as current, \
+             d.datallowconn as connectable, \
+             pg_catalog.shobj_description(d.oid, 'pg_database') as comment \
+             from pg_catalog.pg_database d where not d.datistemplate"
+                .to_owned(),
+            "d.datname",
+            "1",
+        ),
+        ObjectKind::Role => (
+            "select r.rolname, r.rolsuper as superuser, r.rolcreatedb as createdb, \
+             r.rolcreaterole as createrole, r.rolcanlogin as login, r.rolinherit as inherit, \
+             r.rolreplication as replication, r.rolbypassrls as bypass_rls, \
+             r.rolconnlimit as connection_limit, r.rolvaliduntil::text as valid_until, \
+             (select pg_catalog.array_to_json(pg_catalog.array_agg(g.rolname order by g.rolname))\
+             ::text from pg_catalog.pg_auth_members m join pg_catalog.pg_roles g \
+             on g.oid = m.roleid where m.member = r.oid) as member_of, \
+             pg_catalog.shobj_description(r.oid, 'pg_authid') as comment, \
+             r.rolname like E'pg\\\\_%' as system from pg_catalog.pg_roles r where true"
+                .to_owned(),
+            "r.rolname",
+            "1",
+        ),
+        ObjectKind::Privilege => {
+            let of = key.path.last().map(|segment| literal(&segment.name));
+            let of = of.unwrap_or_default();
+            let rows = match parent {
+                Some(ObjectKind::Role) => role_privileges(&of),
+                Some(ObjectKind::Schema) => privileges(
+                    "coalesce(n.nspacl, pg_catalog.acldefault('n', n.nspowner))",
+                    "",
+                    &format!("(select * from pg_catalog.pg_namespace where nspname = {of}) n"),
+                ),
+                Some(ObjectKind::Procedure) => privileges(
+                    "coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))",
+                    ", pg_catalog.pg_get_function_identity_arguments(p.oid) as signature",
+                    &format!(
+                        "(select p.* from pg_catalog.pg_proc p join pg_catalog.pg_namespace n \
+                         on n.oid = p.pronamespace where {in_schema} and p.proname = {of}) p"
+                    ),
+                ),
+                _ => {
+                    // The relation itself, then the rights on single columns.
+                    let whole = privileges(
+                        "coalesce(c.relacl, pg_catalog.acldefault(case when c.relkind = 'S' \
+                         then 's'::\"char\" else 'r'::\"char\" end, c.relowner))",
+                        ", null::text as \"column\"",
+                        &format!("(select * from pg_catalog.pg_class where oid = {owner}) c"),
+                    );
+                    let columns = privileges(
+                        "t.attacl",
+                        ", t.attname::text",
+                        &format!(
+                            "(select * from pg_catalog.pg_attribute where attrelid = {owner} \
+                             and attacl is not null) t"
+                        ),
+                    );
+                    format!("{whole} union all {columns}")
+                }
+            };
+            (
+                format!("select * from ({rows}) x where true"),
+                if parent == Some(ObjectKind::Role) {
+                    "x.name"
+                } else {
+                    "x.grantee"
+                },
+                "1, 2",
+            )
+        }
         ObjectKind::Schema => (
             "select n.nspname, pg_catalog.pg_get_userbyid(n.nspowner) as owner, \
              pg_catalog.obj_description(n.oid, 'pg_namespace') as comment, \
@@ -326,8 +462,11 @@ mod tests {
 
     #[test]
     fn every_listed_kind_has_a_statement() {
-        let paths: [&[(ObjectKind, &str)]; 4] = [
+        let paths: [&[(ObjectKind, &str)]; 7] = [
             &[],
+            &[(ObjectKind::Role, "r")],
+            &[(ObjectKind::Schema, "s"), (ObjectKind::Sequence, "q")],
+            &[(ObjectKind::Schema, "s"), (ObjectKind::Procedure, "f")],
             &[(ObjectKind::Schema, "s")],
             &[(ObjectKind::Schema, "s"), (ObjectKind::Table, "t")],
             &[(ObjectKind::Schema, "s"), (ObjectKind::View, "v")],

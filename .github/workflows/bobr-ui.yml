@@ -1,4 +1,4 @@
-# Checks the look and input crate of the new client. Linux only: Windows and macOS wait for the last stage (BOBR-187).
+# Checks the interface crate of the new client. Linux only: Windows and macOS wait for the last stage (BOBR-187).
 # It has its own workspace, so bobr-rust.yml does not cover it. Details: rust/crates/bobr-ui/README.md
 name: Bobr UI Check
 
@@ -9,6 +9,7 @@ on:
       - rust/crates/bobr-ui/**
       - rust/crates/bobr-core/**
       - rust/crates/bobr-data/**
+      - rust/crates/bobr-workspace/**
       - rust-toolchain.toml
       - plugins/org.jkiss.dbeaver.model/icons/**
       - plugins/org.jkiss.dbeaver.ui/icons/**
@@ -38,7 +39,7 @@ jobs:
           persist-credentials: false
       - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev
-      - name: Check, test and build the gallery
+      - name: Check, test and build the client and the gallery
         run: |
           rustup toolchain install
           rustc --version --verbose
