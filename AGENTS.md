@@ -181,7 +181,7 @@ Olzhas split the plan on 2026-12-22: the first demo of the new client must suppo
 - At most six agents work on migration issues at the same time: one in the UI lane and five in components. An agent that only plans or edits these rules is not counted. A waiting agent (usage limit, question to Olzhas) still counts. Agents that Olzhas starts himself, such as Codex, count too.
 - There are two schedules, one per lane. A scheduled run first counts the working threads and other agents that do issues of its lane. If the lane is full, it changes nothing and ends. This is how a finished or stopped agent gets replaced; do not add schedules.
 - A thread may reserve a chain of dependent issues. It names the chain in every claim: `lane: components, chain: BOBR-60 → 79 → 66`. While that thread is working, other agents do not take any issue of the chain. When the thread has finished or stopped, the rest of the chain is free.
-- Chains reserved on 2026-12-22: BOBR-60 → 79 → 66; BOBR-78 → 59 → 85; BOBR-80 → 88; BOBR-76.
+- Chains reserved on 2026-12-22: BOBR-66 → 81 → 93; BOBR-83 → 88; BOBR-84 → 91 → 92; BOBR-82 → 98; in the UI lane BOBR-87 → 101.
 - While the next issue of a chain is blocked, and after the chain is done, the thread takes another free issue of its lane that is not in another chain.
 
 ### Shared files
