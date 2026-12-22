@@ -162,7 +162,7 @@ fn object(query: &Query, columns: &[Column], row: &[Value]) -> Option<Object> {
 }
 
 /// A refusal of the database for lack of rights stays apart from other failures: it is cached.
-fn refused(failure: &Failure) -> Answer {
+pub(crate) fn refused(failure: &Failure) -> Answer {
     let state = failure.sql_state.as_deref().unwrap_or("-----");
     // The text of the database may quote data; the state says enough.
     let error = Error::new(
@@ -177,7 +177,7 @@ fn refused(failure: &Failure) -> Answer {
     }
 }
 
-fn failed(message: &str) -> Answer {
+pub(crate) fn failed(message: &str) -> Answer {
     Answer::Failed(Error::new(ErrorCode::Database, message))
 }
 

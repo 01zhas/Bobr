@@ -12,3 +12,4 @@ bobr-core = { path = "../bobr-core" }
 bobr-data = { path = "../bobr-data" }
 bobr-jdbc = { path = "../bobr-jdbc" }
 bobr-sql = { path = "../bobr-sql" }
+serde_json = "1"

@@ -392,6 +392,7 @@ dependencies = [
  "bobr-data",
  "bobr-jdbc",
  "bobr-sql",
+ "serde_json",
 ]
 
 [[package]]

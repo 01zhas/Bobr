@@ -1,0 +1,15 @@
+//! PostgreSQL: what the navigator lists from the system catalogs, the search path, query plans
+//! and the connection form. Needs PostgreSQL 12 or later.
+
+mod form;
+mod navigator;
+mod plan;
+mod rows;
+mod sql;
+
+pub use form::{Field, FieldKind, form, settings};
+pub use navigator::{KINDS, children, load};
+pub use plan::{Node, Plan, explain};
+pub use sql::{literal, quote_identifier, search_path, set_search_path};
+
+pub const ID: &str = "postgresql";

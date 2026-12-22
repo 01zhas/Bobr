@@ -162,7 +162,7 @@ impl DriverRegistry {
         registry
             .register(Driver {
                 id: "postgres-jdbc".to_owned(),
-                provider: crate::generic::ID.to_owned(),
+                provider: crate::pg::ID.to_owned(),
                 label: "PostgreSQL".to_owned(),
                 class: "org.postgresql.Driver".to_owned(),
                 url_template: "jdbc:postgresql://{host}[:{port}]/[{database}]".to_owned(),
