@@ -153,6 +153,21 @@ A claim ends with `RELEASE`, `HANDOFF`, `TAKEOVER` or `Done`. You may comment `T
 
 If you cannot reach Linear, do not choose a task yourself. Work only on the issue that Olzhas named in your prompt, and give Olzhas the comment text to post. If no issue was named, ask for one and change nothing.
 
+### Two lanes
+
+Olzhas decided on 2026-12-22 that two threads always work in parallel: one on the UI, one on components and libraries. Every issue belongs to exactly one lane:
+
+- **UI**: milestones 8 and 9, and BOBR-105, 107, 125, 126, 129, 132, 134, 137, 169 and 170.
+- **Components**: every other issue.
+
+Rules for both lanes:
+
+- Take issues only from your lane and add it to the claim: `CLAIM: claude <reference>, lane: UI` or `lane: components`. The order of issues inside the lane does not change.
+- If your lane has no free issue, take a free issue of the other lane that blocks an issue of your lane. If there is none, stop and tell Olzhas what blocks the lane.
+- A lane has one scheduled thread at a time. A new scheduled run that finds its lane's thread still working changes nothing and ends. An agent that Olzhas starts himself, such as Codex, may work in either lane under the claiming rules.
+- A new issue gets the milestone of its lane. If a UI issue does not fit milestone 8 or 9, start its description with `Направление: UI`; that puts it in the UI lane too.
+- These shared files do not count as an overlap between the lanes: `docs/bobr/migration.md`, `rust/README.md`, `rust/Cargo.toml`, `rust/Cargo.lock`, `rust/deny.toml` and `tools/bobr/coverage/map.tsv`. Change only the lines your issue needs, just before you push, on top of a fresh `origin/devel`. On a conflict keep the other lane's lines, regenerate `Cargo.lock` with Cargo, and repeat the affected checks. Any other shared file is still an overlap.
+
 ### Working skills
 
 Olzhas wants every agent in this fork to work with three skills. Read them after you claim a task and before you edit:
