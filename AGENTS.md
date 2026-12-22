@@ -155,7 +155,7 @@ If you cannot reach Linear, do not choose a task yourself. Work only on the issu
 
 ### Two lanes
 
-Olzhas decided on 2026-12-22 that two threads always work in parallel: one on the UI, one on components and libraries. Every issue belongs to exactly one lane:
+Olzhas decided on 2026-12-22 that work runs in parallel in two lanes, UI and components, and then asked for many agents at once to speed it up. Every issue belongs to exactly one lane:
 
 - **UI**: milestones 8 and 9, and BOBR-105, 107, 125, 126, 129, 132, 134, 137, 169 and 170.
 - **Components**: every other issue.
@@ -164,9 +164,22 @@ Rules for both lanes:
 
 - Take issues only from your lane and add it to the claim: `CLAIM: claude <reference>, lane: UI` or `lane: components`. The order of issues inside the lane does not change.
 - If your lane has no free issue, take a free issue of the other lane that blocks an issue of your lane. If there is none, stop and tell Olzhas what blocks the lane.
-- A lane has one scheduled thread at a time. A new scheduled run that finds its lane's thread still working changes nothing and ends. An agent that Olzhas starts himself, such as Codex, may work in either lane under the claiming rules.
 - A new issue gets the milestone of its lane. If a UI issue does not fit milestone 8 or 9, start its description with `Направление: UI`; that puts it in the UI lane too.
-- These shared files do not count as an overlap between the lanes: `docs/bobr/migration.md`, `rust/README.md`, `rust/Cargo.toml`, `rust/Cargo.lock`, `rust/deny.toml` and `tools/bobr/coverage/map.tsv`. Change only the lines your issue needs, just before you push, on top of a fresh `origin/devel`. On a conflict keep the other lane's lines, regenerate `Cargo.lock` with Cargo, and repeat the affected checks. Any other shared file is still an overlap.
+
+### Parallel agents
+
+- At most six agents work on migration issues at the same time: one in the UI lane and five in components. An agent that only plans or edits these rules is not counted. A waiting agent (usage limit, question to Olzhas) still counts. Agents that Olzhas starts himself, such as Codex, count too.
+- There are two schedules, one per lane. A scheduled run first counts the working threads and other agents that do issues of its lane. If the lane is full, it changes nothing and ends. This is how a finished or stopped agent gets replaced; do not add schedules.
+- A thread may reserve a chain of dependent issues. It names the chain in every claim: `lane: components, chain: BOBR-60 → 79 → 66`. While that thread is working, other agents do not take any issue of the chain. When the thread has finished or stopped, the rest of the chain is free.
+- Chains reserved on 2026-12-22: BOBR-60 → 79 → 66; BOBR-78 → 59 → 85; BOBR-80 → 88; BOBR-76.
+- While the next issue of a chain is blocked, and after the chain is done, the thread takes another free issue of its lane that is not in another chain.
+
+### Shared files
+
+- These files do not count as an overlap between any two agents: `docs/bobr/migration.md`, `rust/README.md`, `rust/Cargo.toml`, `rust/Cargo.lock`, `rust/deny.toml`, `tools/bobr/coverage/map.tsv`, `rust/crates/bobr-ffi/BRIDGE.md` and the `src/lib.rs` of each Rust crate. Any other shared file is still an overlap.
+- Put new code in its own module or crate, so that a `lib.rs` needs only the lines that declare or export it. Do not reorder or reformat the rest.
+- Change only the lines your issue needs, just before you push, on top of a fresh `origin/devel`. On a conflict or a rejected push keep the other agents' lines, regenerate `Cargo.lock` with Cargo, repeat the affected checks and push again.
+- In `docs/bobr/migration.md` add your own decision and table lines. Take the next free decision number at push time. Do not rewrite another agent's lines, including the next task that another lane or chain recorded.
 
 ### Working skills
 
