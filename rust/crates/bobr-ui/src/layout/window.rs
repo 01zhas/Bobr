@@ -782,6 +782,19 @@ impl MainWindow {
         });
     }
 
+    fn new_connection(&mut self, _: &NewConnection, window: &mut Window, cx: &mut Context<Self>) {
+        let data = Self::data(cx);
+        let project = match Self::active_editor(cx).map(|editor| editor.read(cx).source.clone()) {
+            Some(Source::Script { project, .. }) => project,
+            _ => data
+                .projects()
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| super::data::DEFAULT_PROJECT.to_owned()),
+        };
+        crate::connection::view::show(data.root(), &project, window, cx);
+    }
+
     fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
         if self.may_close(window, cx) {
             cx.quit();
@@ -888,6 +901,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::rollback))
             .on_action(cx.listener(Self::auto_commit))
             .on_action(cx.listener(Self::manual_commit))
+            .on_action(cx.listener(Self::new_connection))
             .child(div().h_7().w_full().child(self.menu_bar.clone()))
             .child(toolbar(
                 &self.session_shown(cx),

@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use bobr_sql::Dialect;
 use bobr_workspace::{Buffer, Stamp, write_atomic};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
@@ -25,7 +24,7 @@ use serde_json::{Value, json};
 
 use super::data::Data;
 use crate::components::icon;
-use crate::editor::language::Language;
+use crate::connection::{self, ConnectionEvent, metadata};
 use crate::editor::view::{SqlEditor, SqlEditorEvent};
 use crate::i18n::tr;
 use crate::objects::ObjectRef;
@@ -224,6 +223,8 @@ pub struct EditorPanel {
     saved: String,
     base: Option<Stamp>,
     editor: Entity<SqlEditor>,
+    /// Of the connection whose proposals the editor has.
+    generation: Option<u64>,
     /// The text field of `editor`.
     pub(crate) state: Entity<EditorState>,
     pub(crate) dirty: bool,
@@ -309,21 +310,20 @@ impl EditorPanel {
         let editor = cx.new(|cx| {
             let mut editor = SqlEditor::new(window, cx);
             editor.set_text(text, window, cx);
-            // The connection of the tab gives the proposals, BOBR-118
-            let language = Language {
-                dialect: Dialect::PostgreSql,
-                connection: None,
-            };
-            editor.set_language(language, cx);
+            editor.set_language(metadata::offline(), cx);
             editor
         });
         let state = editor.read(cx).state().clone();
+        let connections = connection::global(cx);
         let focus = state.focus_handle(cx);
         let subscriptions = vec![
             cx.subscribe_in(&state, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.changed(cx);
                 }
+            }),
+            cx.subscribe(&connections, |this, _, _: &ConnectionEvent, cx| {
+                this.connected(cx)
             }),
             cx.subscribe(&editor, |_, _, event, cx| {
                 if let SqlEditorEvent::FormatRefused(refused) = event {
@@ -339,18 +339,52 @@ impl EditorPanel {
         ];
         let this = cx.weak_entity();
         cx.global_mut::<Shared>().editors.push(this);
+        // a tab opened while connected
+        cx.defer_in(window, |this, _, cx| this.connected(cx));
         Self {
             source,
             buffer,
             saved,
             base,
             editor,
+            generation: None,
             state,
             dirty,
             pinned: false,
             autosave: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Takes the proposals of the active connection, or drops them without one.
+    fn connected(&mut self, cx: &mut Context<Self>) {
+        let editor = self.editor.clone();
+        let connections = connection::global(cx);
+        let active = connections.read(cx).active();
+        let generation = active.as_ref().map(|active| active.generation);
+        if std::mem::replace(&mut self.generation, generation) == generation {
+            return;
+        }
+        let Some(active) = active else {
+            editor.update(cx, |editor, cx| {
+                editor.set_language(metadata::offline(), cx)
+            });
+            return;
+        };
+        let asked = active.clone();
+        let schema = cx.background_spawn(async move { metadata::current_schema(&asked) });
+        cx.spawn(async move |_, cx| {
+            let schema = schema.await;
+            cx.update(|cx| {
+                // another connection may have taken its place meanwhile
+                let current = connections.read(cx).active();
+                if current.is_some_and(|current| current.generation == active.generation) {
+                    let language = metadata::language(active, schema, cx);
+                    editor.update(cx, |editor, cx| editor.set_language(language, cx));
+                }
+            });
+        })
+        .detach();
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {

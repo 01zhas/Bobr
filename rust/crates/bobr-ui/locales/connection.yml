@@ -1,0 +1,79 @@
+_version: 2
+connection.driver:
+  en: "Driver"
+  ru: "Драйвер"
+connection.name:
+  en: "Connection name"
+  ru: "Имя подключения"
+connection.field.host:
+  en: "Host"
+  ru: "Хост"
+connection.field.port:
+  en: "Port"
+  ru: "Порт"
+connection.field.database:
+  en: "Database"
+  ru: "База данных"
+connection.field.user:
+  en: "Username"
+  ru: "Пользователь"
+connection.field.password:
+  en: "Password"
+  ru: "Пароль"
+connection.field.sslmode:
+  en: "SSL mode"
+  ru: "Режим SSL"
+connection.field.sslrootcert:
+  en: "CA certificate"
+  ru: "Сертификат CA"
+connection.field.sslcert:
+  en: "Client certificate"
+  ru: "Сертификат клиента"
+connection.field.sslkey:
+  en: "Client private key"
+  ru: "Ключ клиента"
+connection.save_password:
+  en: "Save password"
+  ru: "Сохранить пароль"
+connection.password_saved:
+  en: "Saved; type to replace"
+  ru: "Сохранён; введите, чтобы заменить"
+connection.password_session:
+  en: "The system keychain does not work: the password is kept until Bobr closes"
+  ru: "Хранилище паролей системы не работает: пароль запомнен до закрытия Bobr"
+connection.files:
+  en: "Driver files"
+  ru: "Файлы драйвера"
+connection.jar_path:
+  en: "Path to a JAR file"
+  ru: "Путь к JAR-файлу"
+connection.add_file:
+  en: "Add"
+  ru: "Добавить"
+connection.browse:
+  en: "Browse…"
+  ru: "Обзор…"
+connection.no_file:
+  en: "No such file"
+  ru: "Нет такого файла"
+connection.default:
+  en: "Default"
+  ru: "По умолчанию"
+connection.test:
+  en: "Test connection"
+  ru: "Проверить"
+connection.testing:
+  en: "Connecting…"
+  ru: "Подключение…"
+connection.connected:
+  en: "Connected"
+  ru: "Подключено"
+connection.remove:
+  en: "Delete connection"
+  ru: "Удалить подключение"
+connection.cancel:
+  en: "Cancel"
+  ru: "Отмена"
+connection.save:
+  en: "Save"
+  ru: "Сохранить"

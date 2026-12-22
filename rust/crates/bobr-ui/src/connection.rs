@@ -12,6 +12,10 @@
 //! Calls of the worker block, so they belong to `cx.background_spawn`. A password comes from the
 //! form, is handed to the driver and is kept nowhere else.
 
+pub mod metadata;
+pub mod model;
+pub mod view;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,7 +51,8 @@ impl Java {
         }
     }
 
-    fn jars(&self) -> Vec<String> {
+    /// The jars in the folder of the drivers.
+    pub fn jars(&self) -> Vec<String> {
         let entries = std::fs::read_dir(&self.drivers).into_iter().flatten();
         let mut jars: Vec<String> = entries
             .flatten()

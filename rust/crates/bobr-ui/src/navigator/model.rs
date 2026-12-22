@@ -197,7 +197,7 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn read(data: &Data) -> Self {
-        let state = data.store.state().unwrap_or_default();
+        let state = data.state();
         let projects = data.projects();
         let mut this = Self::default();
         for project in &projects {
