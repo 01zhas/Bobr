@@ -2003,8 +2003,9 @@ public abstract class LightGrid extends Canvas {
 
         // Row header width
         int newRowHeaderWidth = DEFAULT_ROW_HEADER_WIDTH;
+        RowLabelWidths labelWidths = new RowLabelWidths(label -> gc.stringExtent(label).x);
         for (IGridRow row : gridRows) {
-            int width = rowHeaderRenderer.computeHeaderWidth(gc, row, row.getLevel());
+            int width = rowHeaderRenderer.computeHeaderWidth(labelWidths, row, row.getLevel(), newRowHeaderWidth);
             newRowHeaderWidth = Math.max(newRowHeaderWidth, width);
         }
         if (newRowHeaderWidth < MIN_ROW_HEADER_WIDTH) {

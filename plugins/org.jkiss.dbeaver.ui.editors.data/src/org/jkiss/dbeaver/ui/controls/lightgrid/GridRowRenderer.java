@@ -109,7 +109,10 @@ class GridRowRenderer extends AbstractRenderer {
         }
     }
 
-    public int computeHeaderWidth(GC gc, IGridRow element, int level) {
+    /**
+     * @return width of the row header, or any width not greater than {@code found} if the header is not wider than that
+     */
+    public int computeHeaderWidth(@NotNull RowLabelWidths labelWidths, @NotNull IGridRow element, int level, int found) {
         int width = GridRowRenderer.LEFT_MARGIN + GridRowRenderer.RIGHT_MARGIN;
         if (grid.getContentProvider().isElementExpandable(element)) {
             width += GridRowRenderer.EXPANDED_BOUNDS.width + EXPANDER_SPACING;
@@ -121,8 +124,8 @@ class GridRowRenderer extends AbstractRenderer {
         }
         final String rowText = grid.getLabelProvider().getText(element);
         final String rowDesc = grid.getLabelProvider().getDescription(element);
-        width += gc.stringExtent(CommonUtils.isNotEmpty(rowDesc) ? rowText + " - " + rowDesc : rowText).x;
         width += level * GridRowRenderer.LEVEL_SPACING;
+        width += labelWidths.width(CommonUtils.isNotEmpty(rowDesc) ? rowText + " - " + rowDesc : rowText, found - width);
         return width;
     }
 
