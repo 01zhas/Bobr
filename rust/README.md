@@ -3,7 +3,7 @@
 Библиотеки нового клиента. Собираются без JVM. Сборка Maven их не вызывает, Cargo ей не нужен.
 
 - `crates/bobr-core`: доменное ядро. Без FFI, JNI, SWT и `unsafe` (запрещён в `Cargo.toml`).
-- `crates/bobr-ffi`: библиотека `libbobr_ffi.so` для прежнего Java-клиента. Одна на все переходные функции, правила C ABI описаны в начале `src/lib.rs`. Сейчас в ней HEX, [режимы и проверка](../experiments/hex-rust/README.md).
+- `crates/bobr-ffi`: библиотека `libbobr_ffi.so` для прежнего Java-клиента. Одна на все переходные функции, правила C ABI описаны в начале `src/lib.rs`. Сейчас в ней HEX, [режимы и проверка](../experiments/hex-rust/README.md). Мост временный: точки вызова, отключение и удаление описаны в [BRIDGE.md](crates/bobr-ffi/BRIDGE.md).
 - Другие адаптеры (UI, связь с JDBC) добавляются отдельными crate в `crates/` и зависят от ядра, а не наоборот.
 
 ## Проверка

@@ -9,8 +9,14 @@
 //! * A panic never crosses the boundary, it is reported as [`ERR_PANIC`].
 //!
 //! Any change to a signature, a code or a rule above needs a new [`ABI_VERSION`].
+//!
+//! The bridge is temporary. Callers, switches and removal: `BRIDGE.md`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+// With any other strategy catch_unwind does nothing and a panic stops the JVM
+#[cfg(not(panic = "unwind"))]
+compile_error!("bobr-ffi must be built with panic = \"unwind\"");
 
 pub const ABI_VERSION: u32 = 1;
 
