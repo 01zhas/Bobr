@@ -166,6 +166,16 @@ Rules for both lanes:
 - If your lane has no free issue, take a free issue of the other lane that blocks an issue of your lane. If there is none, stop and tell Olzhas what blocks the lane.
 - A new issue gets the milestone of its lane. If a UI issue does not fit milestone 8 or 9, start its description with `Направление: UI`; that puts it in the UI lane too.
 
+### Stage 1
+
+Olzhas split the plan on 2026-12-22: the first demo of the new client must support PostgreSQL (stage 1), and the other databases wait for stage 2.
+
+- Stage 1 is every Linear issue with the label `Этап 1`. Read the label live; do not keep a copy of the list.
+- Take stage 1 issues first. The order is: a free stage 1 issue of your lane; a free stage 1 issue of the other lane that blocks a stage 1 issue of your lane; only then an issue without the label. Work that is already claimed continues.
+- A new issue gets the label only if a stage 1 issue cannot be finished without it.
+- BOBR-68 is in stage 1 and BOBR-82 and 98 wait for Olzhas's decision on it, so take it early.
+- A progress report to Olzhas gives stage 1 first: issues done (`Done` or `In Review`) of the labelled issues, and modules ported of the stage 1 modules. A stage 1 module is a `bundle` row of `tools/bobr/coverage/map.tsv` that names a labelled issue. Give their total and how many are ported. A module is needed whole when all its issues, apart from BOBR-142 and 143, are labelled; otherwise stage 1 needs only part of it. Give both counts too.
+
 ### Parallel agents
 
 - At most six agents work on migration issues at the same time: one in the UI lane and five in components. An agent that only plans or edits these rules is not counted. A waiting agent (usage limit, question to Olzhas) still counts. Agents that Olzhas starts himself, such as Codex, count too.
