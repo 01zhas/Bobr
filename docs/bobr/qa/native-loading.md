@@ -36,6 +36,26 @@
 - Экспорт CSV останавливается окном `Error while exporting table row` с причиной: `Library … does not exist` или `ABI version 2 instead of 1`. Файл не создаётся.
 - Скрытой замены на Java нет. **В лог эта ошибка не попадает**, причину видно только в окне экспорта.
 
+## Поставка и CSV (BOBR-70)
+
+Штатная поставка Bobr библиотеку не содержит: сборка без Cargo работает как раньше, режим `java`. Чтобы получить Rust в собранном продукте Linux x86_64, выполните из корня Bobr после сборки:
+
+```sh
+(cd rust && cargo build --release --locked -p bobr-ffi)
+jar=$(experiments/hex-rust/scripts/fragment.sh /tmp/bobr-fragment)
+product=product/community/target/products/org.jkiss.dbeaver.core.product/linux/gtk/x86_64/dbeaver
+cp "$jar" "$product/plugins/"
+echo "org.jkiss.dbeaver.model.bobr.hex.linux.x86_64,0.1.0,plugins/$(basename "$jar"),4,false" \
+    >> "$product/configuration/org.eclipse.equinox.simpleconfigurator/bundles.info"
+echo -Dbobr.csv.mode=rust >> "$product/dbeaver.ini"
+```
+
+Во фрагменте одна библиотека для HEX и CSV, `bobr.native.dir` не нужен. Каждый экспорт CSV в режимах `rust` и `auto` пишет в журнал задачи, кто собирает строки: `CSV rows are encoded by Rust` или `CSV rows are encoded by Java: …`. Данных строк там нет. В режиме `java` записи нет.
+
+Проверено на devel после `e4bfcb8f` с этой правкой: сценарий SQLite с фрагментом и режимом `rust` прошёл, все 6 экспортов записали `encoded by Rust`; `csv-parity.sh` прошёл, файлы java, rust и auto совпали побайтно.
+
+Сделать `rust` или `auto` значением по умолчанию и положить библиотеку в штатную поставку можно только с решением Olzhas о приёмке перехода.
+
 ## Отключить Rust
 
 1. Закройте Bobr.

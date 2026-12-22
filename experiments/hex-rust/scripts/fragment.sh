@@ -10,7 +10,7 @@ cp target/release/libbobr_ffi.so "$stage/native/linux-x86_64/"
 cat > "$stage.mf" <<'MF'
 Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
-Bundle-Name: Bobr hex encoder for Linux x86_64
+Bundle-Name: Bobr native library for Linux x86_64
 Bundle-SymbolicName: org.jkiss.dbeaver.model.bobr.hex.linux.x86_64
 Bundle-Version: 0.1.0
 Bundle-Vendor: Bobr

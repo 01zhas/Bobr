@@ -58,11 +58,17 @@ enum CsvEncoderMode {
         @NotNull String rowDelimiter,
         @NotNull String lineBreak
     ) throws DBException {
-        if (MODE == JAVA || !CsvBlock.accepts(quote, delimiter, rowDelimiter, lineBreak)) {
+        if (MODE == JAVA) {
+            return null;
+        }
+        // One line per export shows which side really writes the rows
+        if (!CsvBlock.accepts(quote, delimiter, rowDelimiter, lineBreak)) {
+            log.info("CSV rows are encoded by Java: Rust does not take these separators");
             return null;
         }
         Throwable error = RustCsvEncoder.getLoadError();
         if (error == null) {
+            log.info("CSV rows are encoded by Rust");
             return new CsvBlock(quote, delimiter, rowDelimiter, lineBreak);
         }
         if (MODE == RUST) {
