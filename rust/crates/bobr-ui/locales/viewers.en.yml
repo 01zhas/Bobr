@@ -18,3 +18,4 @@ viewer.offset: Offset
 viewer.selected: Selected
 viewer.bytes: Bytes
 viewer.nothing: No cell is selected
+viewer.apply: Apply to the cell

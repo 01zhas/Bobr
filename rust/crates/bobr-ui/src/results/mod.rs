@@ -4,12 +4,15 @@
 //! The view changes only the loaded rows. Whatever needs the database is asked of the owner with
 //! a [`ResultsEvent`].
 
+mod settings;
+
 use std::time::Duration;
 
-use bobr_data::Filter;
+use bobr_data::{Filter, SortKey, SortRule};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -21,8 +24,13 @@ use gpui_kit::{
     Subscription, WeakEntity, Window, div, px,
 };
 
+use crate::components::icon;
 use crate::grid::{Grid, GridEvent, GridView, Place};
 use crate::i18n::tr;
+use crate::layout::value::CellTarget;
+
+use settings::Settings;
+pub use settings::{condition, hints};
 
 /// The name of the panel in the layout file.
 pub const PANEL: &str = "results";
@@ -64,6 +72,7 @@ pub struct ResultsView {
     elapsed: Option<Duration>,
     /// Rows cannot be changed, for example without a key.
     read_only: bool,
+    settings: Option<Settings>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -83,6 +92,10 @@ impl ResultsView {
             cx.new(|cx| InputState::new(window, cx).default_value(FETCH_SIZE.to_string()));
         let subscriptions = vec![
             cx.subscribe(&condition, |this, input, event: &InputEvent, cx| {
+                // the hints follow what is typed
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     let text = input.read(cx).value().to_string();
                     this.apply(text, cx);
@@ -106,6 +119,7 @@ impl ResultsView {
             at: 0,
             elapsed: None,
             read_only: false,
+            settings: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -120,6 +134,10 @@ impl ResultsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<GridView> {
+        let names = grid.columns.names.clone();
+        if !self.settings.as_ref().is_some_and(|s| s.is_for(&names)) {
+            self.settings = Some(Settings::new(&names, window, cx));
+        }
         let grid = cx.new(|cx| GridView::new(grid, window, cx));
         cx.subscribe(&grid, |_, _, event: &GridEvent, cx| {
             cx.emit(ResultsEvent::Grid(event.clone()));
@@ -127,25 +145,222 @@ impl ResultsView {
         .detach();
         // The Value panel follows the cursor; scrolling notifies too, so only a new value is sent
         let mut cell = None;
-        cx.observe(&grid, move |_, grid, cx| {
-            let grid = &grid.read(cx).state.read(cx).delegate().grid;
-            let value = grid.selection.as_ref().and_then(|selection| {
+        cx.observe(&grid, move |this, view, cx| {
+            let grid = &view.read(cx).state.read(cx).delegate().grid;
+            let at = grid.selection.as_ref().and_then(|selection| {
                 let (row, column) = grid.cell(selection.cursor)?;
-                Some(grid.table.row(row)?.swap_remove(column))
+                Some((row, column, grid.table.row(row)?.swap_remove(column)))
             });
-            if value != cell {
-                cell = value;
-                crate::layout::value::select_cell(cell.as_ref(), cx);
+            if at != cell {
+                cell = at;
+                let writable = !this.read_only;
+                let value = cell.as_ref().map(|(_, _, value)| value);
+                let target = cell
+                    .as_ref()
+                    .filter(|(row, ..)| writable && !grid.table.is_removed(*row))
+                    .map(|&(row, column, _)| CellTarget {
+                        grid: view.downgrade(),
+                        row,
+                        column,
+                    });
+                crate::layout::value::select_cell(value, target, cx);
             }
             cx.notify();
         })
         .detach();
-        crate::layout::value::select_cell(None, cx);
+        crate::layout::value::select_cell(None, None, cx);
         self.grid = Some(grid.clone());
         self.elapsed = Some(elapsed);
         self.read_only = read_only;
+        self.arrange(cx);
         cx.notify();
         grid
+    }
+
+    /// Opens or closes the filter settings.
+    pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+        if let Some(settings) = &mut self.settings {
+            settings.open = !settings.open;
+            cx.notify();
+        }
+    }
+
+    /// Changes the settings of one column; they take effect with [`Self::apply_settings`].
+    pub fn set_column(
+        &mut self,
+        column: usize,
+        shown: bool,
+        order: Option<bool>,
+        condition: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(column) = self
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.columns.get_mut(column))
+        else {
+            return;
+        };
+        column.shown = shown;
+        column.order = order;
+        column.condition.update(cx, |input, cx| {
+            input.set_value(condition.to_owned(), window, cx)
+        });
+        cx.notify();
+    }
+
+    /// Hides and orders the loaded rows, and asks for the result under the conditions of the
+    /// columns when they differ from those in use.
+    pub fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.arrange(cx);
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        let texts: Vec<String> = settings
+            .columns
+            .iter()
+            .map(|column| column.condition.read(cx).value().to_string())
+            .collect();
+        let columns: Vec<(&str, &str)> = settings
+            .columns
+            .iter()
+            .zip(&texts)
+            .map(|(column, text)| (column.name.as_str(), text.as_str()))
+            .collect();
+        let built = condition(&columns);
+        // without a condition of a column the one typed by hand stays
+        if !built.is_empty() && built != self.history[self.at] {
+            self.condition
+                .update(cx, |input, cx| input.set_value(built.clone(), window, cx));
+            self.apply(built, cx);
+        }
+    }
+
+    /// The columns shown and the order of the loaded rows, as set.
+    fn arrange(&mut self, cx: &mut Context<Self>) {
+        let (Some(settings), Some(grid)) = (&self.settings, &self.grid) else {
+            return;
+        };
+        let columns = &settings.columns;
+        // a result without a column to show is of no use
+        let any = columns.iter().any(|column| column.shown);
+        let hidden: Vec<usize> = (0..columns.len())
+            .filter(|&at| any && !columns[at].shown)
+            .collect();
+        let keys: Vec<SortKey> = columns
+            .iter()
+            .enumerate()
+            .filter_map(|(column, settings)| {
+                settings
+                    .order
+                    .map(|descending| SortKey { column, descending })
+            })
+            .collect();
+        grid.update(cx, |view, cx| {
+            view.change(cx, |grid| {
+                grid.columns.show_all();
+                for column in hidden {
+                    grid.columns.hide(column);
+                }
+                grid.selection = None;
+                // the columns exist, which is all that can be refused
+                _ = grid.sort(&keys, SortRule::Default);
+            });
+        });
+    }
+
+    fn settings_view(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let settings = self.settings.as_ref().filter(|settings| settings.open)?;
+        let rows = settings.columns.iter().enumerate().map(|(at, column)| {
+            let order = match column.order {
+                None => "results.settings.unordered",
+                Some(false) => "results.settings.ascending",
+                Some(true) => "results.settings.descending",
+            };
+            h_flex()
+                .gap_2()
+                .child(
+                    Checkbox::new(("shown", at))
+                        .checked(column.shown)
+                        .label(column.name.clone())
+                        .w(px(200.))
+                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                            if let Some(settings) = &mut this.settings {
+                                settings.columns[at].shown = *checked;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    Button::new(("order", at))
+                        .ghost()
+                        .xsmall()
+                        .w(px(110.))
+                        .label(tr(order))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(settings) = &mut this.settings {
+                                let order = &mut settings.columns[at].order;
+                                *order = match *order {
+                                    None => Some(false),
+                                    Some(false) => Some(true),
+                                    Some(true) => None,
+                                };
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .w(px(260.))
+                        .child(Input::new(&column.condition).xsmall()),
+                )
+        });
+        let apply = Button::new("settings-apply")
+            .primary()
+            .xsmall()
+            .label(tr("results.settings.apply"))
+            .on_click(cx.listener(|this, _, window, cx| this.apply_settings(window, cx)));
+        Some(
+            v_flex()
+                .id("filter-settings")
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .p_1()
+                .gap_1()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .children(rows)
+                .child(h_flex().child(apply))
+                .into_any_element(),
+        )
+    }
+
+    fn hints_view(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let names: Vec<String> = self
+            .settings
+            .iter()
+            .flat_map(|settings| &settings.columns)
+            .map(|column| column.name.clone())
+            .collect();
+        let found = hints(&self.condition.read(cx).value(), &names);
+        if found.is_empty() {
+            return None;
+        }
+        let buttons = found.into_iter().enumerate().map(|(at, (word, whole))| {
+            Button::new(("hint", at))
+                .ghost()
+                .xsmall()
+                .label(word)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.condition.update(cx, |input, cx| {
+                        input.set_value(whole.clone(), window, cx);
+                        input.focus(window, cx);
+                    });
+                    cx.notify();
+                }))
+        });
+        Some(h_flex().px_1().gap_1().children(buttons).into_any_element())
     }
 
     pub fn grid(&self) -> Option<&Entity<GridView>> {
@@ -227,8 +442,15 @@ impl ResultsView {
         cx: &mut Context<Self>,
         click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Button {
-        Button::new(key)
-            .label(tr(key))
+        let button = match image(key) {
+            // the three which change the database keep their names, as in DBeaver
+            Some(name) if matches!(key, "results.save" | "results.cancel") => {
+                Button::new(key).child(icon(name)).child(tr(key))
+            }
+            Some(name) => Button::new(key).child(icon(name)).tooltip(tr(key)),
+            None => Button::new(key).label(tr(key)),
+        };
+        button
             .ghost()
             .xsmall()
             .disabled(!enabled)
@@ -258,6 +480,32 @@ impl ResultsView {
     }
 }
 
+/// The CE icon of a button.
+fn image(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "results.back" => "back",
+        "results.forward" => "forward",
+        "results.clear" => "filter_reset",
+        "results.apply" => "filter_apply",
+        "results.settings" => "filter_config",
+        "results.refresh" => "resultset_refresh",
+        "results.save" => "save_to_database",
+        "results.cancel" => "revert",
+        "results.edit" => "row_edit",
+        "results.add" => "row_add",
+        "results.duplicate" => "row_copy",
+        "results.delete" => "row_delete",
+        "results.first" => "resultset_first",
+        "results.previous" => "resultset_previous",
+        "results.next" => "resultset_next",
+        "results.last" => "resultset_last",
+        "results.fetch" => "resultset_fetch_page",
+        "results.fetch_all" => "resultset_fetch_all",
+        "results.export" => "table_export",
+        _ => return None,
+    })
+}
+
 impl Render for ResultsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.grid.as_ref().map(|g| g.read(cx).state.read(cx));
@@ -269,6 +517,13 @@ impl Render for ResultsView {
             .gap_1()
             .p_1()
             .child(div().flex_1().child(Input::new(&self.condition).xsmall()))
+            .child(self.button("results.apply", shown, cx, |this, _, cx| {
+                let text = this.condition.read(cx).value().to_string();
+                this.apply(text, cx);
+            }))
+            .child(self.button("results.settings", shown, cx, |this, _, cx| {
+                this.toggle_settings(cx)
+            }))
             .child(
                 self.button("results.back", self.at > 0, cx, |this, window, cx| {
                     this.travel(false, window, cx)
@@ -343,6 +598,8 @@ impl Render for ResultsView {
             .track_focus(&self.focus)
             .size_full()
             .child(filters)
+            .children(self.hints_view(cx))
+            .children(self.settings_view(cx))
             .child(match &self.grid {
                 Some(grid) => div().flex_1().min_h_0().child(grid.clone()),
                 None => div()

@@ -98,6 +98,13 @@ impl Grid {
         }))
     }
 
+    /// Puts a value of any type into a cell, as one step which can be taken back.
+    pub fn set_value(&mut self, row: RowId, column: usize, value: Value) -> Result<(), Error> {
+        let step = self.change(row, column, value)?;
+        self.undo.extend(step);
+        Ok(())
+    }
+
     /// Takes the text of the editor of a cell. Unchanged text changes nothing.
     pub fn set_text(&mut self, row: RowId, column: usize, text: String) -> Result<(), Error> {
         let Some(shown) = self.table.row(row).map(|mut r| r.swap_remove(column)) else {

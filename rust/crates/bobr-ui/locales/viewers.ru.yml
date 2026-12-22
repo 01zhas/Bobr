@@ -18,3 +18,4 @@ viewer.offset: Смещение
 viewer.selected: Выбрано
 viewer.bytes: Байт
 viewer.nothing: Ячейка не выбрана
+viewer.apply: Записать в ячейку
