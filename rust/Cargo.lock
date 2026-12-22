@@ -49,6 +49,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bobr-extensions"
+version = "0.1.0"
+dependencies = [
+ "bobr-core",
+]
+
+[[package]]
 name = "bobr-ffi"
 version = "0.1.0"
 dependencies = [

@@ -157,6 +157,10 @@ Rust кодирует на 29–35 % быстрее `HexFormat` начиная �
 
 Доказательства: [experiments/quick-filter](../../experiments/quick-filter/README.md).
 
+### 9. Расширения: статическая регистрация в `bobr-extensions` (2026-12-22)
+
+Реестр OSGi в новом клиенте заменяет crate [bobr-extensions](../../rust/crates/bobr-extensions) (BOBR-76): контракт 1.0 с командами и экспортёрами, разрешения только по выдаче, жизненный цикл с заменой версии. Библиотеки не загружаются, потому что у Rust нет стабильного ABI. Чужому коду нужен отдельный процесс или WASM, выбор делает BOBR-105. Что станет с каждым из extension points: [extension-points.tsv](../../tools/bobr/coverage/extension-points.tsv), правила: [extensions.md](extensions.md). Прежний клиент crate не вызывает, поэтому скорость и ОЗУ всего приложения не меняются.
+
 ## Найдено попутно, исправлять отдельно
 
 - `BinaryFormatterHex` можно ускорить заменой цикла на `HexFormat`: кодирование в 1,9–4,5 раза, экспорт BLOB на 19–28 %. Исключения для неверных диапазонов нужно сохранить, их фиксирует `BinaryFormatterHexTest`.

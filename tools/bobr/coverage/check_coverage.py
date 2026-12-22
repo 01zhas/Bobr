@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Compare the DBeaver source tree with the Bobr 1.0 plan (map.tsv, scenarios.tsv).
+"""Compare the DBeaver source tree with the Bobr 1.0 plan (map.tsv, extension-points.tsv, scenarios.tsv).
 
 Usage: check_coverage.py [--root TREE] [--map DIR] [--list]
 
 The tree is the source of truth for modules, profiles, extension points, tested
 bundles and delivery. The map adds what the tree cannot know: Linear issues, the
 kind of module, the independent Rust check and the state of the port.
-Exits with 1 and names every module that the map and the tree disagree on.
+Exits with 1 and names every module and extension point that the map and the tree disagree on.
 """
 import argparse
 import csv
@@ -19,6 +19,8 @@ from pathlib import Path
 GROUPS = {"plugins": "bundle", "test": "test", "features": "feature", "product": "product"}
 KINDS = {"core", "ui", "provider", "jdbc", "infra", "test", "feature", "product"}
 STATES = {"java", "partial", "rust"}
+# What replaces an extension point, see docs/bobr/extensions.md.
+FATES = {"command", "exporter", "registration", "config", "ui", "core", "drop"}
 JDBC_IMPORT = re.compile(r"^import (?:static )?javax?\.sql\.", re.M)
 
 
@@ -133,6 +135,25 @@ def read_tsv(path):
         return list(csv.DictReader(f, delimiter="\t"))
 
 
+def check_points(modules, map_dir, scenarios):
+    """Every extension point that the tree declares or contributes to needs a fate and an issue."""
+    tree = {p for m in modules.values() for p in (*m["points"], *m["uses"])}
+    errors, seen = [], set()
+    for row in read_tsv(map_dir / "extension-points.tsv"):
+        label = f"extension point {row['point']}"
+        if row["point"] in seen:
+            errors.append(f"{label}: listed twice in extension-points.tsv")
+        seen.add(row["point"])
+        if row["point"] not in tree:
+            errors.append(f"{label}: is in extension-points.tsv but not in the tree")
+        if row["fate"] not in FATES:
+            errors.append(f"{label}: unknown fate '{row['fate']}'")
+        if row["issue"] not in scenarios:
+            errors.append(f"{label}: {row['issue'] or 'no issue'} has no scenario in scenarios.tsv")
+    errors += [f"extension point {p}: is in the tree but not in extension-points.tsv" for p in sorted(tree - seen)]
+    return errors
+
+
 def check(root, map_dir):
     modules, repeated, errors = scan(root)
     scenarios = {r["issue"]: r["scenario"] for r in read_tsv(map_dir / "scenarios.tsv")}
@@ -158,6 +179,7 @@ def check(root, map_dir):
         if row["state"] in ("partial", "rust") and not row["checks"]:
             errors.append(f"{label}: state '{row['state']}' without a Rust check")
     errors += [f"{kind} {name}: is in the tree but not in map.tsv" for kind, name in modules if (kind, name) not in rows]
+    errors += check_points(modules, map_dir, scenarios)
     return modules, repeated, rows, scenarios, errors
 
 
