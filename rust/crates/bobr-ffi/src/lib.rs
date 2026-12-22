@@ -1,4 +1,6 @@
-//! C ABI, version 1.
+//! C ABI of the Bobr core for the existing Java client, version 1.
+//!
+//! All `unsafe` code of the workspace is here. The logic is in `bobr-core`.
 //!
 //! * The caller owns both buffers. They must stay valid for the whole call and must not overlap.
 //! * No pointer is kept after the call returns.
@@ -18,7 +20,7 @@ pub const ERR_LENGTH: i32 = 2;
 pub const ERR_PANIC: i32 = 3;
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bobr_hex_abi_version() -> u32 {
+pub extern "C" fn bobr_abi_version() -> u32 {
     ABI_VERSION
 }
 
@@ -48,9 +50,9 @@ pub unsafe extern "C" fn bobr_hex_encode_upper(
                 std::slice::from_raw_parts_mut(dst, dst_len),
             )
         };
-        match crate::encode_upper(src, dst) {
+        match bobr_core::hex::encode_upper(src, dst) {
             Ok(()) => OK,
-            Err(crate::BadOutputLength) => ERR_LENGTH,
+            Err(_) => ERR_LENGTH,
         }
     })
 }

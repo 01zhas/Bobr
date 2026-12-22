@@ -45,7 +45,7 @@ final class RustHexEncoder {
     private static final int ABI_VERSION = 1;
     private static final int OK = 0;
     private static final String PLATFORM = "linux-x86_64";
-    private static final String LIBRARY_NAME = "libbobr_hex.so";
+    private static final String LIBRARY_NAME = "libbobr_ffi.so";
     /**
      * A critical call holds back the garbage collector, so one call never gets more input than this.
      */
@@ -169,7 +169,7 @@ final class RustHexEncoder {
         SymbolLookup symbols = SymbolLookup.libraryLookup(library, Arena.global());
 
         MethodHandle abiVersion = linker.downcallHandle(
-            symbols.findOrThrow("bobr_hex_abi_version"),
+            symbols.findOrThrow("bobr_abi_version"),
             FunctionDescriptor.of(ValueLayout.JAVA_INT));
         int version;
         try {

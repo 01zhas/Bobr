@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs JMH on the classes of a patched product. Usage: bench.sh <plugins directory> <output directory> [rounds]
+# Runs JMH on the classes of a product. Usage: bench.sh <plugins directory> <output directory> [rounds]
 # Do not run anything else on the machine at the same time.
 set -eu
 plugins=$(cd "$1" && pwd)
@@ -20,7 +20,7 @@ rounds=${3:-8}
 run() {
     name=$1; mode=$2; bm=$3; shift 3
     java -cp "$cp" org.openjdk.jmh.Main -f 1 -wi 4 -w 300ms -i 5 -r 300ms -bm "$bm" -prof gc -rf json -rff "$out/$round-$name.json" \
-        -jvmArgs "-Xms1g -Xmx1g --enable-native-access=ALL-UNNAMED -Dbobr.hex.mode=$mode -Dbobr.native.dir=$PWD/crate/target/release" "$@" > "$out/$round-$name.log" 2>&1
+        -jvmArgs "-Xms1g -Xmx1g --enable-native-access=ALL-UNNAMED -Dbobr.hex.mode=$mode -Dbobr.native.dir=$PWD/../../rust/target/release" "$@" > "$out/$round-$name.log" 2>&1
 }
 encode='-p size=16,32,256,4096,65536,1048576'
 export='-p size=65536,1048576'

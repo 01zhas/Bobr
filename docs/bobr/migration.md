@@ -15,13 +15,13 @@
 | Этап | Статус |
 |---|---|
 | 0. База | готово |
-| 1. Один алгоритм (HEX) | эксперимент готов, подключение к продукту в очереди: BOBR-152, решение 5 |
+| 1. Один алгоритм (HEX) | готов в продукте по явному режиму, по умолчанию Java (BOBR-152) |
 | 2. Операция целиком | не начат |
 | 3–6 | не начаты |
 
 ## Следующая задача
 
-[BOBR-74](https://linear.app/barysapp/issue/BOBR-74): самостоятельное ядро Rust и единый набор проверок Cargo. Порядок остальных задач задают этапы и связи в Linear.
+[BOBR-56](https://linear.app/barysapp/issue/BOBR-56): загрузка Rust в собранном Bobr и безопасное отключение. Порядок остальных задач задают этапы и связи в Linear.
 
 Экспорт CSV уже измерен. Граница Java и Rust для него выбрана в [BOBR-51](https://linear.app/barysapp/issue/BOBR-51), перенос выполняет BOBR-52.
 
@@ -67,7 +67,7 @@
 
 | № | Операция | Кто вызывает | Объём и частота | Тесты | Гипотеза и риск |
 |---:|---|---|---|---|---|
-| 1 | `BinaryFormatterHex.toString` | `DBValueFormatting.formatBinaryString`, `StreamTransferUtils.writeBinaryData`, `JDBCContentValueHandler.writeStreamValue` | до 32 байт на ячейку, целый BLOB при экспорте | `BinaryFormatterHexTest` | замерен, перенос в BOBR-152 |
+| 1 | `BinaryFormatterHex.toString` | `DBValueFormatting.formatBinaryString`, `StreamTransferUtils.writeBinaryData`, `JDBCContentValueHandler.writeStreamValue` | до 32 байт на ячейку, целый BLOB при экспорте | `BinaryFormatterHexTest` | перенесён, режим `bobr.hex.mode` |
 | 2 | `DataExporterCSV.exportRow` и `writeCellValue`, пакетом строк | `StreamTransferConsumer.fetchRow` | каждая строка экспорта | `DataExporterCSVTest` | меньше выделений памяти. Риск: формулы, кавычки, NULL, кодировки, потоковая запись LOB |
 | 3 | `SQLScriptParser.extractScriptQueries` | `SQLEditor`, LSP, AI, экспорт SQL | весь скрипт, один переход на запуск | `SQLScriptParserTest` (47) | заметно на больших скриптах. Риск: диалекты, позиции UTF-16, разделители |
 | 4 | `SQLFormatterTokenized.format` | форматирование в редакторе, LSP | весь текст, по команде | `SQLFormatterTokenizedTest` (28) | чистая функция от текста и настроек. Риск: ключевые слова диалектов |
@@ -110,7 +110,7 @@ Rust кодирует на 29–35 % быстрее `HexFormat` начиная �
 
 - Порог скорости больше не отклоняет кандидата. Замеры остаются и записываются, в том числе когда Rust медленнее.
 - Совпадение результатов, тесты и откат по-прежнему обязательны. До перехода на новый клиент по умолчанию работает Java.
-- Замеры из решения 2 верны, но вывод «сохранить Java» больше не действует. HEX подключает BOBR-152.
+- Замеры из решения 2 верны, но вывод «сохранить Java» больше не действует. BOBR-152 подключила HEX к продукту: ядро и библиотека лежат в [rust/](../../rust/README.md), режимы описаны в [README эксперимента](../../experiments/hex-rust/README.md).
 
 ## Найдено попутно, исправлять отдельно
 

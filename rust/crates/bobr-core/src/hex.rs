@@ -1,21 +1,23 @@
-//! Upper-case hex encoding for Bobr.
-//!
-//! This file holds the safe logic. The C ABI, and all `unsafe` code, is in [`ffi`].
+//! Upper-case hex encoding.
 
-pub mod ffi;
-
-/// The output buffer is not exactly twice as long as the input.
-#[derive(Debug, PartialEq, Eq)]
-pub struct BadOutputLength;
+use crate::{Error, ErrorCode};
 
 /// Writes two upper-case ASCII hex digits to `dst` for each byte of `src`.
 ///
 /// `dst` is not changed when the lengths do not match.
-pub fn encode_upper(src: &[u8], dst: &mut [u8]) -> Result<(), BadOutputLength> {
+pub fn encode_upper(src: &[u8], dst: &mut [u8]) -> Result<(), Error> {
+    // const-hex accepts a longer buffer
     if src.len().checked_mul(2) != Some(dst.len()) {
-        return Err(BadOutputLength);
+        return Err(bad_length());
     }
-    const_hex::encode_to_slice_upper(src, dst).map_err(|_| BadOutputLength)
+    const_hex::encode_to_slice_upper(src, dst).map_err(|_| bad_length())
+}
+
+fn bad_length() -> Error {
+    Error::new(
+        ErrorCode::InvalidArgument,
+        "The hex buffer must be exactly twice as long as the input",
+    )
 }
 
 #[cfg(test)]
@@ -63,7 +65,8 @@ mod tests {
     #[test]
     fn rejects_wrong_output_length() {
         let mut dst = [b'?'; 5];
-        assert_eq!(encode_upper(&[1, 2], &mut dst), Err(BadOutputLength));
+        let error = encode_upper(&[1, 2], &mut dst).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidArgument);
         assert_eq!(dst, [b'?'; 5]);
     }
 }

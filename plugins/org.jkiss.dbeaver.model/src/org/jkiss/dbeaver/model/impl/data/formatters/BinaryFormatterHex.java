@@ -45,7 +45,8 @@ public class BinaryFormatterHex implements DBDBinaryFormatter {
     @Override
     public String toString(@NotNull byte[] bytes, int offset, int length)
     {
-        return new String(toHexChars(bytes, offset, length));
+        String hex = HexEncoderMode.encodeWithRust(bytes, offset, length);
+        return hex != null ? hex : new String(toHexChars(bytes, offset, length));
     }
 
     protected static char[] toHexChars(byte[] bytes, int offset, int length) {

@@ -6,6 +6,7 @@ allow = ["Apache-2.0", "MIT"]
 
 [bans]
 wildcards = "deny"
+allow-wildcard-paths = true # crates of this workspace
 
 [sources]
 unknown-registry = "deny"

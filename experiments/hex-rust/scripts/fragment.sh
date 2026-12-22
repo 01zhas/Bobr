@@ -2,11 +2,11 @@
 # Packs the release library into an OSGi fragment of org.jkiss.dbeaver.model. Usage: fragment.sh <output directory>
 set -eu
 out=$(mkdir -p "$1" && cd "$1" && pwd)
-cd "$(dirname "$0")/../crate"
+cd "$(dirname "$0")/../../../rust"
 stage=$(mktemp -d)
 trap 'rm -r "$stage"' EXIT
 mkdir -p "$stage/native/linux-x86_64"
-cp target/release/libbobr_hex.so "$stage/native/linux-x86_64/"
+cp target/release/libbobr_ffi.so "$stage/native/linux-x86_64/"
 cat > "$stage.mf" <<'MF'
 Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
