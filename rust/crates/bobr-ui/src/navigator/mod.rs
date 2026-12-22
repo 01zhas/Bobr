@@ -24,6 +24,7 @@ actions!(
         RefreshRow,
         ToggleFavorite,
         DisconnectRow,
+        EditConnection,
         CopyName,
         SearchObjects,
     ]

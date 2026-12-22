@@ -100,10 +100,11 @@ pub fn password(root: &Path, id: &str, cx: &mut App) -> Option<Password> {
     saved.target(&draft).ok()?.1
 }
 
-/// Opens the wizard for a new connection of `project` in a dialog of the window.
-pub fn show(root: &Path, project: &str, window: &mut Window, cx: &mut App) {
+/// Opens the wizard in a dialog of the window: for the saved connection `id`, or for a new
+/// connection of `project`.
+pub fn show(root: &Path, project: &str, id: Option<&str>, window: &mut Window, cx: &mut App) {
     let drafted = saved(root, cx).and_then(|saved| {
-        let draft = saved.read(cx).draft(None, project)?;
+        let draft = saved.read(cx).draft(id, project)?;
         Ok((saved, draft))
     });
     let (saved, draft) = match drafted {
@@ -120,11 +121,12 @@ pub fn show(root: &Path, project: &str, window: &mut Window, cx: &mut App) {
             window.refresh();
         })
         .detach();
+    let title = match id {
+        Some(_) => "navigator.edit_connection",
+        None => "command.new_connection",
+    };
     window.open_dialog(cx, move |dialog, _, _| {
-        dialog
-            .title(tr("command.new_connection"))
-            .w(px(620.))
-            .child(wizard.clone())
+        dialog.title(tr(title)).w(px(620.)).child(wizard.clone())
     });
 }
 

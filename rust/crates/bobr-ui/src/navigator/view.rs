@@ -29,8 +29,8 @@ use super::model::{
     Catalogs, FILE_FOLDERS, List, Node, Note, Row, Snapshot, Tree, View, moved_node,
 };
 use super::{
-    CONTEXT, CollapseRow, CopyName, DeleteRows, DisconnectRow, ExpandRow, MoveRow, OpenRow,
-    RefreshRow, RenameRow, SearchObjects, SelectDown, SelectUp, ToggleFavorite,
+    CONTEXT, CollapseRow, CopyName, DeleteRows, DisconnectRow, EditConnection, ExpandRow, MoveRow,
+    OpenRow, RefreshRow, RenameRow, SearchObjects, SelectDown, SelectUp, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -818,6 +818,7 @@ fn commands(menu: PopupMenu) -> PopupMenu {
         .menu(tr("menu.delete"), Box::new(DeleteRows))
         .separator()
         .menu(tr("command.new_connection"), Box::new(NewConnection))
+        .menu(tr("navigator.edit_connection"), Box::new(EditConnection))
         .menu(tr("navigator.disconnect"), Box::new(DisconnectRow))
 }
 
@@ -890,6 +891,15 @@ impl Render for TreePanel {
             )
             .on_action(cx.listener(|this, _: &MoveRow, window, cx| this.ask_path(true, window, cx)))
             .on_action(cx.listener(|this, _: &DeleteRows, window, cx| this.ask_delete(window, cx)))
+            .on_action(cx.listener(|this, _: &EditConnection, window, cx| {
+                // only the connections saved by the wizard; it says so for the others
+                let node = this.tree.cursor.as_ref().and_then(Node::connection);
+                if let Some((project, id)) = node {
+                    let (project, id) = (project.to_owned(), id.to_owned());
+                    let root = data(cx).root().to_owned();
+                    connection::view::show(&root, &project, Some(&id), window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &DisconnectRow, window, cx| {
                 let connected = this
                     .tree
