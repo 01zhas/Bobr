@@ -33,6 +33,8 @@ icons! {
     "sql_exec_new" => "org.jkiss.dbeaver.ui/icons/sql/sql_exec_new.svg",
     "sql_plan" => "org.jkiss.dbeaver.ui/icons/sql/sql_plan.svg",
     "sql_script_exec" => "org.jkiss.dbeaver.ui/icons/sql/sql_script_exec.svg",
+    "txn_auto" => "org.jkiss.dbeaver.ui/icons/sql/txn_auto.svg",
+    "txn_log" => "org.jkiss.dbeaver.ui/icons/sql/txn_log.svg",
     "table" => "org.jkiss.dbeaver.model/icons/tree/table.svg",
     "view" => "org.jkiss.dbeaver.model/icons/tree/view.svg",
 }

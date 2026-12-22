@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
 use super::panels::*;
+use super::status::status_line;
+use super::toolbar::{Session, toolbar};
 use super::value::ValuePanel;
 use crate::i18n::{self, tr};
 use crate::results::ResultsView;
@@ -33,6 +35,7 @@ pub struct MainWindow {
     menu_bar: Entity<AppMenuBar>,
     focus: FocusHandle,
     settings: Settings,
+    session: Session,
     save_layout: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -86,6 +89,7 @@ impl MainWindow {
             menu_bar,
             focus,
             settings,
+            session: Session::default(),
             save_layout: None,
             _subscriptions: subscriptions,
         };
@@ -706,7 +710,27 @@ impl MainWindow {
         }
     }
 
-    /// Project and path of the active script, its connection and the caret.
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// The state which the toolbar shows.
+    pub fn set_session(&mut self, session: Session, cx: &mut Context<Self>) {
+        self.session = session;
+        cx.notify();
+    }
+
+    /// The profiles of the project of the active script, or of the first project.
+    fn connections(cx: &App) -> Vec<String> {
+        let data = Self::data(cx);
+        let project = match Self::active_editor(cx).map(|editor| editor.read(cx).source.clone()) {
+            Some(Source::Script { project, .. }) => Some(project),
+            _ => data.projects().into_iter().next(),
+        };
+        project.map_or_else(Vec::new, |project| data.connections(&project))
+    }
+
+    /// Project and path of the active script and its connection.
     pub fn status(&self, cx: &App) -> String {
         let Some(editor) = Self::active_editor(cx) else {
             return String::new();
@@ -717,16 +741,13 @@ impl MainWindow {
             Source::Script { project, path } => data.connection_of(project, path),
             _ => None,
         };
-        let position = editor.state.read(cx).cursor_position();
         format!(
-            "{}  ·  {}  ·  {}:{}",
+            "{}  ·  {}",
             editor.source.location(),
             match connection {
                 Some(name) => format!("{name} ({})", tr("status.not_connected")),
                 None => tr("status.not_connected"),
             },
-            position.line + 1,
-            position.character + 1,
         )
     }
 }
@@ -774,14 +795,13 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::preferences))
             .on_action(cx.listener(Self::quit))
             .child(div().h_7().w_full().child(self.menu_bar.clone()))
+            .child(toolbar(
+                &self.session,
+                Self::connections(cx),
+                Self::active_editor(cx).is_some(),
+                cx,
+            ))
             .child(div().flex_1().min_h_0().child(self.area.clone()))
-            .child(
-                div()
-                    .px_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .min_h_5()
-                    .child(self.status(cx)),
-            )
+            .child(status_line(self.status(cx), Self::active_editor(cx), cx))
     }
 }

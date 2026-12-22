@@ -62,3 +62,21 @@ settings.light: Light
 settings.dark: Dark
 settings.language: Language
 settings.scale: Scale
+menu.database: "Database"
+command.new_connection: "New connection"
+command.connect: "Connect"
+command.reconnect: "Invalidate/Reconnect"
+command.disconnect: "Disconnect"
+command.commit: "Commit"
+command.rollback: "Rollback"
+command.auto_commit: "Auto-commit"
+command.manual_commit: "Manual commit"
+command.transaction_log: "Transaction log"
+toolbar.sql: "SQL"
+toolbar.transaction_mode: "Transaction mode"
+toolbar.manual: "Manual"
+toolbar.connection: "Active connection"
+toolbar.no_connection: "<none>"
+toolbar.schema: "Active schema"
+status.writable: "Writable"
+status.insert: "Insert"

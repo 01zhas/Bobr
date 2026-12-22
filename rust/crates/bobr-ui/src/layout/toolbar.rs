@@ -1,0 +1,302 @@
+//! The main toolbar, in the order of DBeaver CE: connection, SQL, transaction, the connection and
+//! schema of the editor, search. The buttons dispatch the commands of [`super::commands`].
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex,
+};
+use gpui_kit::prelude::*;
+use gpui_kit::{Action, App, Context, Div, SharedString, Window, div};
+
+use super::commands::*;
+use super::window::MainWindow;
+use crate::i18n::tr;
+
+/// What the toolbar knows of the connection of the active editor. The part of the client which
+/// opens connections sets it with [`MainWindow::set_session`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    /// The profile chosen in the toolbar.
+    pub connection: Option<String>,
+    pub connected: bool,
+    pub auto_commit: bool,
+    /// Statements of the open transaction, 0 when there is none.
+    pub pending: usize,
+    pub schema: Option<String>,
+    pub schemas: Vec<String>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            connection: None,
+            connected: false,
+            auto_commit: true,
+            pending: 0,
+            schema: None,
+            schemas: Vec::new(),
+        }
+    }
+}
+
+/// Which commands the state allows. Without it a button is shown disabled, as in CE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Enabled {
+    pub connect: bool,
+    /// Reconnect and disconnect.
+    pub connected: bool,
+    /// Commit and rollback.
+    pub transaction: bool,
+}
+
+impl Session {
+    pub fn enabled(&self) -> Enabled {
+        Enabled {
+            connect: self.connection.is_some() && !self.connected,
+            connected: self.connected,
+            transaction: self.connected && !self.auto_commit && self.pending > 0,
+        }
+    }
+}
+
+fn button(id: &'static str, icon: Icon, tooltip: &str) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(icon)
+        .tooltip(tr(tooltip))
+}
+
+fn ce(name: &str) -> Icon {
+    Icon::empty().path(SharedString::from(format!("dbeaver/{name}")))
+}
+
+/// A button which dispatches `action`.
+fn command(
+    id: &'static str,
+    icon: Icon,
+    tooltip: &str,
+    action: impl Action,
+    enabled: bool,
+) -> Button {
+    button(id, icon, tooltip).disabled(!enabled).on_click(
+        move |_, window: &mut Window, cx: &mut App| {
+            window.dispatch_action(action.boxed_clone(), cx);
+        },
+    )
+}
+
+fn separator(cx: &App) -> Div {
+    div().w_px().h_4().mx_1().bg(cx.theme().border)
+}
+
+fn entry(menu: PopupMenu, key: &str, action: impl Action) -> PopupMenu {
+    menu.menu(tr(key), Box::new(action))
+}
+
+/// A list which sets one field of the session.
+fn selector(
+    button: Button,
+    values: Vec<String>,
+    current: Option<String>,
+    main: gpui_kit::Entity<MainWindow>,
+    set: fn(&mut Session, String),
+) -> impl IntoElement {
+    button.dropdown_menu(move |mut menu, _, _| {
+        for value in values.clone() {
+            let main = main.clone();
+            let checked = current.as_ref() == Some(&value);
+            menu = menu.item(PopupMenuItem::new(value.clone()).checked(checked).on_click(
+                move |_, _, cx| {
+                    main.update(cx, |main, cx| {
+                        let mut session = main.session().clone();
+                        set(&mut session, value.clone());
+                        main.set_session(session, cx);
+                    });
+                },
+            ));
+        }
+        menu
+    })
+}
+
+/// `connections` are the profiles of the project of the active editor. Without an editor the
+/// transaction and selector parts are hidden, as in CE.
+pub(super) fn toolbar(
+    session: &Session,
+    connections: Vec<String>,
+    editor: bool,
+    cx: &mut Context<MainWindow>,
+) -> impl IntoElement {
+    let main = cx.entity();
+    let can = session.enabled();
+    let auto = session.auto_commit;
+    h_flex()
+        .id("toolbar")
+        .w_full()
+        .px_1()
+        .gap_0p5()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(
+            button("new-connection", ce("database"), "command.new_connection")
+                .dropdown_caret(true)
+                .dropdown_menu(|menu, _, _| menu.menu("PostgreSQL", Box::new(NewConnection))),
+        )
+        .child(separator(cx))
+        .child(command(
+            "connect",
+            ce("connect"),
+            "command.connect",
+            Connect,
+            can.connect,
+        ))
+        .child(command(
+            "reconnect",
+            ce("reconnect"),
+            "command.reconnect",
+            Reconnect,
+            can.connected,
+        ))
+        .child(command(
+            "disconnect",
+            ce("disconnect"),
+            "command.disconnect",
+            Disconnect,
+            can.connected,
+        ))
+        .child(separator(cx))
+        .child(
+            button("sql", ce("script"), "toolbar.sql")
+                .label("SQL")
+                .dropdown_caret(true)
+                .dropdown_menu(|menu, _, _| {
+                    let menu = entry(menu, "command.new_script", NewScript);
+                    entry(menu, "command.open_file", OpenFile)
+                }),
+        )
+        .when(editor, |bar| {
+            bar.child(separator(cx))
+                .child(
+                    command(
+                        "commit",
+                        ce("commit"),
+                        "command.commit",
+                        Commit,
+                        can.transaction,
+                    )
+                    .label(tr("command.commit")),
+                )
+                .child(
+                    command(
+                        "rollback",
+                        ce("rollback"),
+                        "command.rollback",
+                        Rollback,
+                        can.transaction,
+                    )
+                    .label(tr("command.rollback")),
+                )
+                .child(
+                    button(
+                        "transaction-mode",
+                        ce("txn_auto"),
+                        "toolbar.transaction_mode",
+                    )
+                    .label(if auto {
+                        "Auto".to_owned()
+                    } else {
+                        tr("toolbar.manual")
+                    })
+                    .dropdown_caret(true)
+                    .dropdown_menu(move |menu, _, _| {
+                        menu.menu_with_check(
+                            tr("command.auto_commit"),
+                            auto,
+                            AutoCommit.boxed_clone(),
+                        )
+                        .menu_with_check(
+                            tr("command.manual_commit"),
+                            !auto,
+                            ManualCommit.boxed_clone(),
+                        )
+                    }),
+                )
+                .child(
+                    command(
+                        "transaction-log",
+                        ce("txn_log"),
+                        "command.transaction_log",
+                        TransactionLog,
+                        session.connected,
+                    )
+                    .when(session.pending > 0, |button| {
+                        button.label(session.pending.to_string())
+                    }),
+                )
+                .child(separator(cx))
+                .child(selector(
+                    button("connection", ce("database"), "toolbar.connection")
+                        .label(
+                            session
+                                .connection
+                                .clone()
+                                .unwrap_or_else(|| tr("toolbar.no_connection")),
+                        )
+                        .dropdown_caret(true),
+                    connections,
+                    session.connection.clone(),
+                    main.clone(),
+                    // Another profile has another session
+                    |session, name| {
+                        *session = Session {
+                            connection: Some(name),
+                            ..Session::default()
+                        }
+                    },
+                ))
+                .child(selector(
+                    button("schema", ce("folder"), "toolbar.schema")
+                        .label(session.schema.clone().unwrap_or_else(|| "N/A".to_owned()))
+                        .dropdown_caret(true)
+                        .disabled(!session.connected),
+                    session.schemas.clone(),
+                    session.schema.clone(),
+                    main,
+                    |session, name| session.schema = Some(name),
+                ))
+        })
+        .child(div().flex_1())
+        .child(command(
+            "search",
+            Icon::new(IconName::Search),
+            "command.palette",
+            CommandPalette,
+            true,
+        ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_state_decides_which_commands_work() {
+        let mut session = Session::default();
+        let off = |connect, connected, transaction| Enabled {
+            connect,
+            connected,
+            transaction,
+        };
+        assert_eq!(session.enabled(), off(false, false, false));
+        session.connection = Some("local".to_owned());
+        assert_eq!(session.enabled(), off(true, false, false));
+        session.connected = true;
+        session.pending = 1;
+        // With auto-commit there is nothing to commit
+        assert_eq!(session.enabled(), off(false, true, false));
+        session.auto_commit = false;
+        assert_eq!(session.enabled(), off(false, true, true));
+    }
+}
