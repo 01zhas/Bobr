@@ -133,6 +133,9 @@ jobs:
           cargo test --locked
           cargo build --release --locked --all-targets
 
+      - name: Check the channel to the JDBC worker in both languages
+        run: jdbc-worker/protocol/test.sh
+
       # Runs first: later runs must not be able to hide a silent fallback to Java.
       - name: Strict mode without the library must fail
         run: |

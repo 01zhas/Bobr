@@ -9,7 +9,8 @@
 - `crates/bobr-extensions`: [API расширений](../docs/bobr/extensions.md) вместо реестра OSGi: статическая регистрация, разрешения и жизненный цикл. Прежний Java-клиент его не вызывает.
 - `crates/bobr-sql`: [разбиение SQL-скрипта](crates/bobr-sql/README.md) на операторы и запрос под курсором, дерево, диагностика и контекст курсора, там же сверка с Java. Прежний Java-клиент его не вызывает.
 - `crates/bobr-workspace`: [workspace нового клиента](crates/bobr-workspace/README.md): чтение прежнего workspace без записи в него, своя копия, скрипты и восстановление буферов. Прежний Java-клиент его не вызывает.
-- Другие адаптеры (UI, связь с JDBC) добавляются отдельными crate в `crates/` и зависят от ядра, а не наоборот.
+- `crates/bobr-jdbc`: [канал до процесса JDBC](../jdbc-worker/protocol/README.md) нового клиента. Проверка с Java: `jdbc-worker/protocol/test.sh`.
+- Другие адаптеры (UI) добавляются отдельными crate в `crates/` и зависят от ядра, а не наоборот.
 - Интерфейс, [crates/bobr-ui](crates/bobr-ui/README.md), собирается отдельным workspace: команды ядра его не затрагивают.
 
 ## Проверка
