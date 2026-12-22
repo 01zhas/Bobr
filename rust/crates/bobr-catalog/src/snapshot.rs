@@ -24,6 +24,9 @@ pub enum ObjectKind {
     DataType,
     Sequence,
     Trigger,
+    Role,
+    /// One right which a role has on one object.
+    Privilege,
 }
 
 /// One step of the path to an object.
