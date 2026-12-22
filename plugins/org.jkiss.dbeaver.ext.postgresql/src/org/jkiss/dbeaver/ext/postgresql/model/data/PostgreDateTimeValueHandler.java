@@ -36,6 +36,9 @@ import java.sql.Types;
 import java.time.LocalTime;
 import java.time.OffsetTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
 import java.util.Date;
 
 /**
@@ -46,6 +49,16 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
     private static final String NEGATIVE_INFINITY_STRING_REPRESENTATION = "-infinity";
 
     private static final String TIME_END_OF_DAY_STRING = "24:00:00";
+
+    // java.sql.Time keeps whole seconds and no offset, so time literals are made from java.time values
+    private static final DateTimeFormatter NATIVE_TIME_FORMAT = new DateTimeFormatterBuilder()
+        .appendPattern("HH:mm:ss")
+        .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
+        .toFormatter();
+    private static final DateTimeFormatter NATIVE_TIME_TZ_FORMAT = new DateTimeFormatterBuilder()
+        .append(NATIVE_TIME_FORMAT)
+        .appendOffset("+HH:mm:ss", "+00:00")
+        .toFormatter();
 
     // https://jdbc.postgresql.org/documentation/publicapi/constant-values.html
     private static final long NEGATIVE_INFINITY = -9223372036832400000L;
@@ -98,7 +111,7 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                         // org.postgresql.jdbc.TypeInfoCache has hardcoded Types.TIME for both TIMETZ and TIME, so it itself recognizes them
                         // but DOES NOT EXPOSE this information for us. While should have been returning Types.TIME_WITH_TIMEZONE for TIMETZ
                         // jdbc.getObject<OffsetTime> on a LocalTime value throws conversion exception and vice versa, we don't want that!
-                        if (rawString.contains("+")) {
+                        if (rawString.indexOf('+') >= 0 || rawString.indexOf('-') >= 0) {
                             // psql driver does the same startsWith(..) then custom string parsing manually, see
                             // org.postgresql.jdbc.TimestampUtils::toOffsetTime called from PgResultSet::getOffsetTime
                             // let's do the same
@@ -153,6 +166,10 @@ public class PostgreDateTimeValueHandler extends JDBCDateTimeValueHandler {
                 return "'" + TIME_END_OF_DAY_STRING + endOfDay.getOffset() + "'";
             } else if (value instanceof DBDEndOfDayValue) {
                 return "'" + TIME_END_OF_DAY_STRING + "'";
+            } else if (value instanceof LocalTime time) {
+                return "'" + NATIVE_TIME_FORMAT.format(time) + "'";
+            } else if (value instanceof OffsetTime time) {
+                return "'" + NATIVE_TIME_TZ_FORMAT.format(time) + "'";
             }
         }
         return super.getValueDisplayString(column, value, format);
