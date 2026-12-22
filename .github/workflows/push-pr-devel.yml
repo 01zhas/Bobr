@@ -14,16 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-java:
-    uses: dbeaver/dbeaver-common/.github/workflows/mvn-package.yml@devel
-    name: Build
-    secrets: inherit
-    with:
-      project-directory: ./dbeaver/product/aggregate
-      project-deps: ./dbeaver/project.deps
-      timeout-minutes: 10
-      mvn-args: -Pproduct-dbeaver-ce,product-dbeaver-eclipse-ce
-
+  # Maven builds and tests run in bobr-rust.yml, job "Java without Rust"
   lint-java:
     name: Check style
     uses: dbeaver/dbeaver-common/.github/workflows/java-checkstyle.yml@devel
