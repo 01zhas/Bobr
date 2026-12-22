@@ -1,5 +1,5 @@
 type	name	kind	issues	checks	state
-bundle	org.jkiss.dbeaver.cmp.simple	core	BOBR-89		java
+bundle	org.jkiss.dbeaver.cmp.simple	core	BOBR-89	rust/crates/bobr-catalog/tests/compare.rs	partial
 bundle	org.jkiss.dbeaver.cmp.simple.ui	ui	BOBR-89,BOBR-127		java
 bundle	org.jkiss.dbeaver.core	infra	BOBR-76,BOBR-79,BOBR-86,BOBR-142,BOBR-143		java
 bundle	org.jkiss.dbeaver.data.gis	core	BOBR-132		java
