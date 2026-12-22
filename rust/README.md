@@ -3,7 +3,7 @@
 Библиотеки нового клиента. Собираются без JVM. Сборка Maven их не вызывает, Cargo ей не нужен.
 
 - `crates/bobr-core`: доменное ядро. Без FFI, JNI, SWT и `unsafe` (запрещён в `Cargo.toml`).
-- `crates/bobr-ffi`: библиотека `libbobr_ffi.so` для прежнего Java-клиента. Одна на все переходные функции, правила C ABI описаны в начале `src/lib.rs`. Сейчас в ней HEX, [режимы и проверка](../experiments/hex-rust/README.md). Мост временный: точки вызова, отключение и удаление описаны в [BRIDGE.md](crates/bobr-ffi/BRIDGE.md).
+- `crates/bobr-ffi`: библиотека `libbobr_ffi.so` для прежнего Java-клиента. Одна на все переходные функции, правила C ABI описаны в начале `src/lib.rs`. Сейчас в ней HEX, [режимы и проверка](../experiments/hex-rust/README.md), и сборка блоков CSV. Мост временный: точки вызова, отключение и удаление описаны в [BRIDGE.md](crates/bobr-ffi/BRIDGE.md).
 - `crates/bobr-data`: [значения из базы](crates/bobr-data/README.md), их кодирование без потерь и форматы текста. Прежний Java-клиент его не вызывает.
 - Другие адаптеры (UI, связь с JDBC) добавляются отдельными crate в `crates/` и зависят от ядра, а не наоборот.
 
@@ -33,7 +33,7 @@ echo 'No suitable driver for jdbc:postgresql://db.example.com/app?password=s3cre
 [bobr-rust.yml](../.github/workflows/bobr-rust.yml) запускает два независимых задания при push в `devel` и в pull request:
 
 - **Java without Rust.** Rust удалён с машины. Обычная сборка Maven и все тесты Java, затем проверка, что в продукте нет `libbobr_ffi`.
-- **Java with Rust.** Команды `cargo` из раздела выше, кроме `cargo deny`. Затем `BinaryFormatterHexTest` через Java-адаптер в режиме `rust`: без библиотеки он обязан упасть с ошибкой о ней, с библиотекой обязан пройти. Потом `check-modes.sh`: повреждённые библиотеки и переход на Java в режиме `auto`.
+- **Java with Rust.** Команды `cargo` из раздела выше, кроме `cargo deny`. Затем `BinaryFormatterHexTest` и `DataExporterCSVTest` через Java-адаптеры в режиме `rust`: без библиотеки они обязаны упасть с ошибкой о ней, с библиотекой обязаны пройти. Потом `check-modes.sh`: повреждённые библиотеки и переход на Java в режиме `auto`.
 
 | Платформа | Java without Rust | Java with Rust |
 | --- | --- | --- |
@@ -66,4 +66,16 @@ record="java -cp /tmp/redact org.jkiss.dbeaver.ui.app.standalone.actions.RecordR
 $record 200 1 > $fixtures/redact.tsv
 $record 300000 2 > /tmp/redact-long.tsv    # длинная сверка, в Git не хранится
 (cd rust && BOBR_REDACT_CASES=/tmp/redact-long.tsv cargo test --release --locked --test redact)
+```
+
+`csv` повторяет `sanitizeFormula`, `writeCellValue` и разделители из `DataExporterCSV.java`. Эталон `tests/fixtures/csv.tsv` записан вызовом этих методов. Записать заново после изменения экспортёра, из корня Bobr после сборки Maven:
+
+```sh
+fixtures=rust/crates/bobr-core/tests/fixtures
+plugins=product/community/target/products/org.jkiss.dbeaver.core.product/linux/gtk/x86_64/dbeaver/plugins
+javac -cp "$plugins/*" -d /tmp/csv $fixtures/RecordCsv.java
+record="java -cp /tmp/csv:$plugins/* org.jkiss.dbeaver.tools.transfer.stream.exporter.RecordCsv"
+$record 400 1 > $fixtures/csv.tsv
+$record 300000 2 > /tmp/csv-long.tsv    # длинная сверка, в Git не хранится
+(cd rust && BOBR_CSV_CASES=/tmp/csv-long.tsv cargo test --release --locked --test csv)
 ```

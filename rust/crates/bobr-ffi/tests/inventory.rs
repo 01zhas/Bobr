@@ -93,9 +93,11 @@ fn java_calls_native_code_only_from_listed_adapters() {
             .map(|row| row.function.clone())
             .collect();
         assert_eq!(listed, functions, "{}", file.display());
-        assert!(
+        // The library is loaded in one place, and only that place compares the versions
+        assert_eq!(
             text.contains(&format!("ABI_VERSION = {};", abi_version())),
-            "{} expects another ABI version",
+            functions.contains("bobr_abi_version"),
+            "{}: ABI version",
             file.display()
         );
         called.extend(functions);

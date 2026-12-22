@@ -31,6 +31,7 @@ import org.jkiss.dbeaver.model.struct.DBSEntity;
 import org.jkiss.dbeaver.tools.transfer.DTUtils;
 import org.jkiss.dbeaver.tools.transfer.stream.IAppendableDataExporter;
 import org.jkiss.dbeaver.tools.transfer.stream.IStreamDataExporterSite;
+import org.jkiss.dbeaver.tools.transfer.stream.StreamConsumerSettings;
 import org.jkiss.dbeaver.tools.transfer.stream.StreamTransferUtils;
 import org.jkiss.dbeaver.utils.ContentUtils;
 import org.jkiss.dbeaver.utils.GeneralUtils;
@@ -110,6 +111,10 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
     private DataExporterArrayFormat dataExporterArrayFormat;
 
     private final StringBuilder buffer = new StringBuilder();
+    /**
+     * Cells that wait for the Rust encoder, null when Java writes each value at once.
+     */
+    private CsvBlock block;
 
     @Override
     public void init(IStreamDataExporterSite site) throws DBException
@@ -168,6 +173,17 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
             arrFormatProp = DEFAULT_ARRAY_BRACKETS;
         }
         dataExporterArrayFormat = DataExporterArrayFormat.getArrayFormat(arrFormatProp);
+        // The size of a split file is checked after each row, so its rows can't wait for a block
+        block = CommonUtils.toBoolean(properties.get(StreamConsumerSettings.PROP_SPLIT_OUT_FILES))
+            ? null
+            : CsvEncoderMode.createBlock(quoteChar, delimiter, rowDelimiter, lineFeedEscapeString);
+    }
+
+    @Override
+    public void dispose() throws IOException {
+        // After an error the file keeps all rows that were exported before it
+        flushBlock();
+        super.dispose();
     }
 
     @Override
@@ -182,6 +198,7 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
     public void exportHeader(DBCSession session) throws DBException, IOException
     {
         columns = getSite().getAttributes();
+        flushBlock();
         if (headerPosition == HeaderPosition.top || headerPosition == HeaderPosition.both) {
             if (headerFormat != HeaderFormat.label) {
                 DBSEntity srcEntity = DBUtils.getAdapter(DBSEntity.class, getSite().getSource());
@@ -241,12 +258,13 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
                 try {
                     DBDContentStorage cs = content.getContents(session.getProgressMonitor());
                     if (cs == null) {
-                        writeCellValue(DBConstants.NULL_VALUE_LABEL, false);
+                        writeRowValue(DBConstants.NULL_VALUE_LABEL, false, false);
                     } else if (ContentUtils.isTextContent(content)) {
                         try (Reader reader = cs.getContentReader()) {
-                            writeCellValue(sanitizeFormula(IOUtils.readToString(reader)), false);
+                            writeRowValue(IOUtils.readToString(reader), false, true);
                         }
                     } else {
+                        flushBlock();
                         getSite().writeBinaryData(cs);
                     }
                 }
@@ -277,23 +295,85 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
 
                 if (DBUtils.isNullValue(row[i])) {
                     if (CommonUtils.isNotEmpty(nullString)) {
-                        writeCellValue(nullString, quote);
+                        writeRowValue(nullString, quote, false);
                     } else if (quoteStrategy == QuoteStrategy.ALL_INCLUDING_NULLS) {
-                        writeCellValue("", true);
+                        writeRowValue("", true, false);
                     }
                 } else {
-                    if (row[i] instanceof Number) {
-                        writeCellValue(stringValue, quote);
-                    } else {
-                        writeCellValue(sanitizeFormula(stringValue), quote);
-                    }
+                    writeRowValue(stringValue, quote, !(row[i] instanceof Number));
                 }
             }
             if (i < row.length - 1) {
+                endRowValue(false);
+            }
+        }
+        endRowValue(true);
+    }
+
+    private void writeRowValue(@NotNull String value, boolean isQuote, boolean isFormula) {
+        if (block != null) {
+            if (!block.hasSpace(value.length())) {
+                flushBlock();
+            }
+            if (block.hasSpace(value.length())) {
+                boolean quoteAll = quoteStrategy == QuoteStrategy.ALL || quoteStrategy == QuoteStrategy.ALL_INCLUDING_NULLS;
+                block.addCell(value, isQuote || quoteAll, isFormula && escapeFormulas);
+                return;
+            }
+            // The value is larger than an empty block
+        }
+        writeCellValue(isFormula ? sanitizeFormula(value) : value, isQuote);
+    }
+
+    private void endRowValue(boolean isRowEnd) {
+        if (block != null) {
+            if (!block.endCell(isRowEnd)) {
+                flushBlock();
+                block.endCell(isRowEnd);
+            }
+        } else if (isRowEnd) {
+            writeRowLimit();
+        } else {
+            writeDelimiter();
+        }
+    }
+
+    private void flushBlock() {
+        if (block == null || block.isEmpty()) {
+            return;
+        }
+        try {
+            int length = -1;
+            try {
+                length = block.encode();
+            } catch (IllegalStateException e) {
+                CsvEncoderMode.handleFailure(e);
+            }
+            if (length >= 0) {
+                getWriter().write(block.getEncoded(), 0, length);
+            } else {
+                writeBlockWithJava();
+            }
+        } finally {
+            // A block is never written twice, whatever happens to it
+            block.clear();
+        }
+    }
+
+    private void writeBlockWithJava() {
+        for (int i = 0; i < block.getCellCount(); i++) {
+            if (!block.hasFlag(i, CsvBlock.NO_VALUE)) {
+                String value = block.getText(i);
+                writeCellValue(
+                    block.hasFlag(i, CsvBlock.CHECK_FORMULA) ? sanitizeFormula(value) : value,
+                    block.hasFlag(i, CsvBlock.FORCE_QUOTES));
+            }
+            if (block.hasFlag(i, CsvBlock.ROW_END)) {
+                writeRowLimit();
+            } else {
                 writeDelimiter();
             }
         }
-        writeRowLimit();
     }
 
     private String editArrayPrefixAndSuffix(DataExporterArrayFormat modifiedFormat, String stringValue) {
@@ -330,6 +410,7 @@ public class DataExporterCSV extends StreamExporterAbstract implements IAppendab
 
     @Override
     public void exportFooter(DBRProgressMonitor monitor) {
+        flushBlock();
         if (headerPosition == HeaderPosition.bottom || headerPosition == HeaderPosition.both) {
             printHeader();
         }

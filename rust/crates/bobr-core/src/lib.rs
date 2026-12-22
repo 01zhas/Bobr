@@ -2,6 +2,7 @@
 //!
 //! This crate knows nothing about the JVM, FFI or the UI. Adapters live in their own crates.
 
+pub mod csv;
 mod error;
 pub mod hex;
 mod redact;

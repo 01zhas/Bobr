@@ -114,6 +114,7 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
     public static final String PROP_EXTRACT_IMAGES = "extractImages";
     public static final String PROP_FILE_EXTENSION = "extension";
     public static final String PROP_LOB_ENCODING = "lobEncoding";
+    public static final String PROP_SPLIT_OUT_FILES = "splitOutFiles";
 
     private static final String SETTING_VALUE_FORMAT = "valueFormat"; //$NON-NLS-1$
     private static final String DATA_FILE_CONFLICT_BEHAVIOR = "dataFileConflictBehavior"; //$NON-NLS-1$
@@ -335,7 +336,7 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
         );
 
         compressResults = CommonUtils.getBoolean(settings.get("compressResults"), compressResults);
-        splitOutFiles = CommonUtils.getBoolean(settings.get("splitOutFiles"), splitOutFiles);
+        splitOutFiles = CommonUtils.getBoolean(settings.get(PROP_SPLIT_OUT_FILES), splitOutFiles);
         maxOutFileSize = CommonUtils.toLong(settings.get("maxOutFileSize"), maxOutFileSize);
 
         final boolean openFolderOnFinish = CommonUtils.getBoolean(settings.get("openFolderOnFinish"), false);
@@ -422,7 +423,7 @@ public class StreamConsumerSettings implements IDataTransferConsumerSettings {
         settings.put("useSingleFile", useSingleFile);
 
         settings.put("compressResults", compressResults);
-        settings.put("splitOutFiles", splitOutFiles);
+        settings.put(PROP_SPLIT_OUT_FILES, splitOutFiles);
         settings.put("maxOutFileSize", maxOutFileSize);
 
         if (formatterProfile != null) {

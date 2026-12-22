@@ -18,34 +18,21 @@ package org.jkiss.dbeaver.model.impl.data.formatters;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.utils.RustLibrary;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 /**
  * Calls the Rust hex encoder through the Java FFM API.
- * <p>
- * The library comes from one of two places: the directory in {@link #LIBRARY_DIR_PROPERTY} when it is set,
- * otherwise {@code /native/<platform>/} in this bundle or its fragment. Nothing is searched in system paths.
  */
 final class RustHexEncoder {
 
-    static final String LIBRARY_DIR_PROPERTY = "bobr.native.dir";
-
-    private static final int ABI_VERSION = 1;
     private static final int OK = 0;
-    private static final String PLATFORM = "linux-x86_64";
-    private static final String LIBRARY_NAME = "libbobr_ffi.so";
     /**
      * A critical call holds back the garbage collector, so one call never gets more input than this.
      */
@@ -62,8 +49,8 @@ final class RustHexEncoder {
         MethodHandle encode = null;
         Throwable error = null;
         try {
-            encode = load();
-        } catch (IOException | RuntimeException | LinkageError e) {
+            encode = link();
+        } catch (RuntimeException | LinkageError e) {
             error = e;
         }
         ENCODE = encode;
@@ -129,61 +116,10 @@ final class RustHexEncoder {
     }
 
     @NotNull
-    private static MethodHandle load() throws IOException {
-        String os = System.getProperty("os.name");
-        String arch = System.getProperty("os.arch");
-        if (!"Linux".equals(os) || !"amd64".equals(arch)) {
-            throw new UnsupportedOperationException("No Rust hex encoder for " + os + " " + arch);
-        }
-
-        String directory = System.getProperty(LIBRARY_DIR_PROPERTY);
-        if (directory != null) {
-            return link(Path.of(directory).toRealPath().resolve(LIBRARY_NAME));
-        }
-
-        String resource = "/native/" + PLATFORM + "/" + LIBRARY_NAME;
-        try (InputStream stream = RustHexEncoder.class.getResourceAsStream(resource)) {
-            if (stream == null) {
-                throw new IOException("Library " + resource + " is not in the bundle");
-            }
-            // The directory is created with access for the current user only
-            Path copyDirectory = Files.createTempDirectory("bobr-native");
-            Path copy = copyDirectory.resolve(LIBRARY_NAME);
-            try {
-                Files.copy(stream, copy);
-                return link(copy);
-            } finally {
-                // Linux keeps a loaded library mapped after its file is deleted
-                Files.deleteIfExists(copy);
-                Files.deleteIfExists(copyDirectory);
-            }
-        }
-    }
-
-    @NotNull
-    private static MethodHandle link(@NotNull Path library) throws IOException {
-        if (!Files.isRegularFile(library)) {
-            throw new IOException("Library " + library + " does not exist");
-        }
-        Linker linker = Linker.nativeLinker();
-        SymbolLookup symbols = SymbolLookup.libraryLookup(library, Arena.global());
-
-        MethodHandle abiVersion = linker.downcallHandle(
-            symbols.findOrThrow("bobr_abi_version"),
-            FunctionDescriptor.of(ValueLayout.JAVA_INT));
-        int version;
-        try {
-            version = (int) abiVersion.invokeExact();
-        } catch (Throwable e) {
-            throw new IllegalStateException("Can't read ABI version", e);
-        }
-        if (version != ABI_VERSION) {
-            throw new IllegalStateException("ABI version " + version + " instead of " + ABI_VERSION);
-        }
-
+    private static MethodHandle link() {
         // size_t is 64 bit on the only supported platform. Heap access lets Rust use Java arrays without a copy.
-        MethodHandle encode = linker.downcallHandle(
-            symbols.findOrThrow("bobr_hex_encode_upper"),
+        MethodHandle encode = RustLibrary.link(
+            "bobr_hex_encode_upper",
             FunctionDescriptor.of(
                 ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,

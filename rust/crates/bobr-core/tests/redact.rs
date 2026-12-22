@@ -1,26 +1,11 @@
 //! Compares `redact` with the output that `RecordRedact.java` recorded from the Java original.
 
+mod recorded;
+
 use std::{env, fs};
 
 use bobr_core::redact;
-
-fn unescape(text: &str) -> String {
-    let mut chars = text.chars();
-    let mut result = String::new();
-    while let Some(c) = chars.next() {
-        result.push(match c {
-            '\\' => match chars.next() {
-                Some('t') => '\t',
-                Some('n') => '\n',
-                Some('r') => '\r',
-                Some('\\') => '\\',
-                other => panic!("unknown escape {other:?}"),
-            },
-            c => c,
-        });
-    }
-    result
-}
+use recorded::unescape;
 
 #[test]
 fn matches_the_java_rules() {

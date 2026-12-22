@@ -44,6 +44,7 @@ import org.jkiss.dbeaver.model.runtime.VoidProgressMonitor;
 import org.jkiss.dbeaver.model.struct.DBSDataType;
 import org.jkiss.dbeaver.model.struct.DBSTypedObject;
 import org.jkiss.dbeaver.tools.transfer.stream.IStreamDataExporterSite;
+import org.jkiss.dbeaver.tools.transfer.stream.StreamConsumerSettings;
 import org.jkiss.dbeaver.tools.transfer.stream.exporter.DataExporterCSV;
 import org.jkiss.junit.DBeaverUnitTest;
 import org.jkiss.util.ParametrizedTestsUtil;
@@ -56,6 +57,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ArgumentsProvider;
 import org.junit.jupiter.params.provider.ArgumentsSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.support.ParameterDeclarations;
 import org.mockito.Mock;
 
@@ -66,6 +68,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -137,6 +140,7 @@ public class DataExporterCSVTest extends DBeaverUnitTest {
 
         dataExporterCSV.exportHeader(dbcSession);
         dataExporterCSV.exportRow(dbcSession, resultSetMock, new Object[]{"hi, there", "dear john"});
+        dataExporterCSV.exportFooter(new VoidProgressMonitor());
 
         assertEquals("DEVICE1,DEVICE2\n\"hi, there\",dear john\n", stringWriter.toString());
     }
@@ -165,6 +169,7 @@ public class DataExporterCSVTest extends DBeaverUnitTest {
 
         dataExporterCSV.exportHeader(dbcSession);
         dataExporterCSV.exportRow(dbcSession, resultSetMock, new Object[]{"hi, there", "dear john"});
+        dataExporterCSV.exportFooter(new VoidProgressMonitor());
 
         assertEquals("A,B,A\"B\n\"hi, there\",dear john\n", stringWriter.toString());
     }
@@ -596,6 +601,7 @@ public class DataExporterCSVTest extends DBeaverUnitTest {
         dataExporterCSV.exportHeader(dbcSession);
 
         dataExporterCSV.exportRow(dbcSession, resultSetMock, new Object[]{-42});
+        dataExporterCSV.exportFooter(new VoidProgressMonitor());
 
         assertEquals("-42" + rowsSeparator, stringWriter.toString().replaceFirst(".*" + rowsSeparator, ""));
     }
@@ -872,6 +878,169 @@ public class DataExporterCSVTest extends DBeaverUnitTest {
     }
 
     /**
+     * The Rust encoder gets blocks of 32768 cells. The limit must not be visible in the output.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 32767, 32768, 32769, 65537})
+    public void testManyRows(int rowCount) throws DBException, IOException {
+        properties.put("header", "bottom");
+        addStringColumns(1);
+        Object[][] rows = new Object[rowCount][];
+        StringBuilder expected = new StringBuilder();
+        for (int i = 0; i < rowCount; i++) {
+            rows[i] = new Object[]{i % 3 == 0 ? null : "=" + i};
+            expected.append(i % 3 == 0 ? "" : "'=" + i).append('\n');
+        }
+
+        assertEquals(expected + "\"S0\"\n", exportAll(rows));
+    }
+
+    @Test
+    public void testBlockEndsInsideOfRow() throws DBException, IOException {
+        properties.put("header", "none");
+        addStringColumns(5);
+        Object[][] rows = new Object[20000][];
+        Arrays.fill(rows, new Object[]{"a", null, "b,c", "", "\"\uD83D\uDE00"});
+
+        assertEquals("a,,\"b,c\",\"\",\"\"\"\uD83D\uDE00\"\n".repeat(rows.length), exportAll(rows));
+    }
+
+    /**
+     * The other limit of a block is 131072 characters.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {131069, 131070, 131071, 131072, 131073, 300000})
+    public void testLongValues(int length) throws DBException, IOException {
+        properties.put("header", "none");
+        addStringColumns(4);
+        String quotes = "\"".repeat(length);
+        String text = "\u20AC".repeat(length);
+
+        String row = "x,\"" + quotes + quotes + "\"," + text + ",y\n";
+        assertEquals(row + row, exportAll(
+            new Object[]{"x", quotes, createTextContent(text), "y"},
+            new Object[]{"x", quotes, createTextContent(text), "y"}));
+    }
+
+    /**
+     * Binary content goes to the same writer directly, so the order of values must be kept.
+     */
+    @Test
+    public void testBinaryContentBetweenValues() throws DBException, IOException {
+        properties.put("header", "none");
+        addStringColumns(3);
+        DBDContentStorage storage = mock(DBDContentStorage.class);
+        DBDContent content = mock(DBDContent.class);
+        when(content.getContents(any())).thenReturn(storage);
+        when(content.getContentType()).thenReturn("application/octet-stream");
+        doAnswer(invocation -> {
+            stringWriter.write("<binary>");
+            return null;
+        }).when(site).writeBinaryData(storage);
+
+        assertEquals("a,<binary>,b\n<binary>,c,<binary>\n", exportAll(
+            new Object[]{"a", content, "b"}, new Object[]{content, "c", content}));
+    }
+
+    @Test
+    public void testRowAndColumnCountsDiffer() throws DBException, IOException {
+        properties.put("header", "none");
+        addStringColumns(2);
+
+        assertEquals("a,b,\na\n\n", exportAll(new Object[]{"a", "b", "c"}, new Object[]{"a"}, new Object[]{}));
+    }
+
+    /**
+     * An error skips the footer, but the file keeps everything that was exported before it.
+     */
+    @Test
+    public void testDisposeWritesRowsBeforeError() throws DBException, IOException {
+        properties.put("header", "none");
+        addStringColumns(2);
+        DBDContent broken = mock(DBDContent.class);
+        when(broken.getContents(any())).thenThrow(new DBCException("Connection is lost"));
+        initExporter();
+        dataExporterCSV.exportHeader(dbcSession);
+        dataExporterCSV.exportRow(dbcSession, resultSetMock, new Object[]{"a", "b"});
+        assertThrows(
+            DBCException.class,
+            () -> dataExporterCSV.exportRow(dbcSession, resultSetMock, new Object[]{"c", broken}));
+
+        dataExporterCSV.dispose();
+        dataExporterCSV.dispose();
+
+        assertEquals("a,b\nc,", stringWriter.toString());
+    }
+
+    @Test
+    public void testRowsAreNotWrittenAgainAfterWriterError() throws DBException, IOException {
+        properties.put("header", "none");
+        addStringColumns(1);
+        StringBuilder written = new StringBuilder();
+        when(site.getWriter()).thenReturn(new PrintWriter(Writer.nullWriter()) {
+            @Override
+            public void write(@NotNull String text) {
+                write(text.toCharArray(), 0, text.length());
+            }
+
+            @Override
+            public void write(@NotNull char[] text, int offset, int length) {
+                written.append(text, offset, 1);
+                throw new IllegalStateException("Disk is full");
+            }
+        });
+        initExporter();
+        dataExporterCSV.exportHeader(dbcSession);
+
+        assertThrows(IllegalStateException.class, () -> {
+            dataExporterCSV.exportRow(dbcSession, resultSetMock, new Object[]{"abc"});
+            dataExporterCSV.exportFooter(new VoidProgressMonitor());
+        });
+        dataExporterCSV.dispose();
+
+        assertEquals("a", written.toString());
+    }
+
+    /**
+     * The size of a split file is checked after each row.
+     */
+    @Test
+    public void testSplitFilesGetEachRowAtOnce() throws DBException, IOException {
+        properties.put("header", "none");
+        properties.put(StreamConsumerSettings.PROP_SPLIT_OUT_FILES, true);
+        addStringColumns(1);
+        initExporter();
+        dataExporterCSV.exportHeader(dbcSession);
+        dataExporterCSV.exportRow(dbcSession, resultSetMock, new Object[]{"a"});
+
+        assertEquals("a\n", stringWriter.toString());
+    }
+
+    @ParameterizedTest
+    @MethodSource("lineBreakCases")
+    public void testLineBreakReplacement(@NotNull String replacement, @NotNull String expected) throws DBException, IOException {
+        properties.put("header", "none");
+        properties.put(DataExporterCSV.PROP_LINE_FEED_ESCAPE_STRING, replacement);
+        addStringColumns(1);
+
+        assertEquals(expected + "\n", exportAll(new Object[]{"\na\r\nb\rc\r"}));
+    }
+
+    @NotNull
+    private static Stream<Arguments> lineBreakCases() {
+        return Stream.of(
+            Arguments.of("", "\"'\na\r\nb\rc\r\""),
+            Arguments.of(" ", "\"' a b\rc\r\""),
+            Arguments.of("\"", "\"'\"\"a\"\"b\rc\r\""),
+            Arguments.of("\\n", "\"'\na\nb\rc\r\""),
+            Arguments.of("0123456789abcdefg", "\"'0123456789abcdefga0123456789abcdefgb\rc\r\""),
+            // Current behavior: the setting is a template of a regular expression
+            Arguments.of("<$0>", "\"'<\n>a<\r\n>b\rc\r\""),
+            Arguments.of("\\$", "\"'$a$b\rc\r\"")
+        );
+    }
+
+    /**
      * Runs the whole export and returns the output as is, with headers and the last row delimiter.
      */
     @NotNull
@@ -965,6 +1134,7 @@ public class DataExporterCSVTest extends DBeaverUnitTest {
                 row
             );
         }
+        dataExporterCSV.exportFooter(new VoidProgressMonitor());
         // then
         // strip header and following empty line
         String resultOnlyRows = stringWriter.toString().replaceFirst(".*" + rowsSeparator, "");

@@ -57,6 +57,7 @@ import org.jkiss.dbeaver.tools.transfer.stream.StreamConsumerSettings.DataFileCo
 import org.jkiss.dbeaver.utils.ContentUtils;
 import org.jkiss.dbeaver.utils.GeneralUtils;
 import org.jkiss.dbeaver.utils.RuntimeUtils;
+import org.jkiss.dbeaver.utils.RustLibrary;
 import org.jkiss.utils.CommonUtils;
 import org.jkiss.utils.IOUtils;
 import org.jkiss.utils.io.ByteOrderMark;
@@ -268,6 +269,9 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
         if (processor != null) {
             try {
                 processor.exportFooter(monitor);
+            } catch (RustLibrary.CallException e) {
+                // Rows are missing in the file, not only the footer
+                throw e;
             } catch (IOException | DBException | RuntimeException e) {
                 if (stagedOutputStream != null) {
                     throw e;
@@ -843,8 +847,9 @@ public class StreamTransferConsumer implements IDataTransferConsumer<StreamConsu
         this.processor = processor;
         this.settings = settings;
         this.processorProperties = processorProperties == null ? new HashMap<>() : new HashMap<>(processorProperties);
-        // Expose the selected binary encoding to exporters without modifying the shared processor properties.
+        // Expose the selected settings to exporters without modifying the shared processor properties.
         this.processorProperties.put(StreamConsumerSettings.PROP_LOB_ENCODING, settings.getLobEncoding().name());
+        this.processorProperties.put(StreamConsumerSettings.PROP_SPLIT_OUT_FILES, settings.isSplitOutFiles());
         this.project = project;
         this.initialized = false;
         this.fileConflictCanceled = false;
