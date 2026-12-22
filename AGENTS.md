@@ -128,3 +128,50 @@ The commercial products share the same model layer as DBeaver CE + browser-based
 - Linking PRs to issues: add `Closes org/project#issueNumber` in the PR description (e.g., `Closes dbeaver/dbeaver#12345`).
 - Keep AI-assisted contributions focused and small, and ensure each change is understood and reviewed by a human contributor.
 - AI tools disclosure: if AI tools were used to generate code, mention it in the PR description. Example: *This PR was generated with AI (GitHub Copilot)*.
+
+## Bobr fork: parallel agents
+
+This repository (`01zhas/Bobr`) is a fork that gradually moves selected DBeaver logic to Rust. Several agents (Claude, Codex, others) work on it at the same time. For work in this fork, this section overrides the sections above where they differ.
+
+### Sources of truth
+
+- Linear: who does what, task status, dependencies.
+- `docs/bobr/migration.md`: module map, decisions, measurements. It may not exist yet.
+- Git: code and history.
+
+### Claiming a task
+
+Work only on a Linear issue that you have claimed. One issue has one agent, one branch and one worktree.
+
+1. Pick an issue in `Todo` with no open "blocked by" issue. Take the highest priority, then the lowest number. If Olzhas named an issue, take that one.
+2. Compare its "Затрагивает" (files touched) list with every issue in `In Progress`. If any file overlaps, pick another issue.
+3. Comment on the issue: `CLAIM: <agent> <session link or branch name>`, for example `CLAIM: codex agent/BOB-12-csv-tests`. All agents may share one Linear account, so the assignee field does not identify you.
+4. Read the comments again. If an earlier claim by another agent is still active, comment `RELEASE: <agent> <same reference>` and pick another issue.
+5. Move the issue to `In Progress`, then start editing.
+
+A claim ends with `RELEASE`, `HANDOFF`, `TAKEOVER` or `Done`. You may comment `TAKEOVER: <agent> <reference>` only if the claim had no comments for 24 hours and its session is not running, or if Olzhas asks you to.
+
+If you cannot reach Linear, do not choose a task yourself. Work only on the issue that Olzhas named in your prompt, and give Olzhas the comment text to post. If no issue was named, ask for one and change nothing.
+
+### Isolation
+
+- Never edit in a checkout that another agent uses. Create a worktree from `devel` next to the repositories from `project.deps`: `git worktree add ../Bobr-<ISSUE> -b agent/<ISSUE>-<slug> devel`. If your environment already gives you a separate clone or a fixed branch name, use that.
+- Do not touch branches, worktrees, stashes or uncommitted changes that you did not create.
+- Build with `package` or `verify`, not `install`: agents on one machine share `~/.m2`.
+- Edit only the files listed in your issue. If you need another file, check for overlap again and add it to the issue first.
+- `AGENTS.md`, `docs/bobr/migration.md`, root and aggregate POMs, CI workflows and shared Rust manifests are common conflict points. Edit them only if your issue lists them, and do not reformat them.
+
+### Scope and publishing
+
+- One issue is one independently revertible change. Put extra findings in a new `Backlog` issue. Fix existing DBeaver bugs separately from Rust ports.
+- Java stays the default, and the standard build must work without Cargo and without the native library, unless the issue records Olzhas's decision to change that.
+- Do not push, open pull requests, merge or change remotes unless Olzhas asks for it. Never open pull requests to `dbeaver/dbeaver`.
+- Branches and commits use the Linear issue ID (`BOB-12 Add CSV export tests`), not the `dbeaver/repo#issueNumber` format.
+- Do not put passwords, connection strings or data from real databases in Linear, commits or logs.
+
+### Finishing or handing off
+
+Comment `HANDOFF: <agent> <reference>` with the base SHA, the branch or patch location, commands run and their results, checks not run, and the next step.
+
+- Work complete: move the issue to `In Review`. Only Olzhas's acceptance moves it to `Done`.
+- Work incomplete: move the issue back to `Todo`.
