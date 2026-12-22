@@ -27,6 +27,20 @@ echo 'No suitable driver for jdbc:postgresql://db.example.com/app?password=s3cre
 # caused by: No suitable driver for [REDACTED]
 ```
 
+## Проверка в CI
+
+[bobr-rust.yml](../.github/workflows/bobr-rust.yml) запускает два независимых задания при push в `devel` и в pull request:
+
+- **Java without Rust.** Rust удалён с машины. Обычная сборка Maven и все тесты Java, затем проверка, что в продукте нет `libbobr_ffi`.
+- **Java with Rust.** Команды `cargo` из раздела выше, кроме `cargo deny`. Затем `BinaryFormatterHexTest` через Java-адаптер в режиме `rust`: без библиотеки он обязан упасть с ошибкой о ней, с библиотекой обязан пройти. Потом `check-modes.sh`: повреждённые библиотеки и переход на Java в режиме `auto`.
+
+| Платформа | Java without Rust | Java with Rust |
+| --- | --- | --- |
+| Linux x86_64 (Ubuntu 24.04, JDK 25) | да | да |
+| Linux aarch64, Windows, macOS | не проверяется | не проверяется |
+
+В форке GitHub Actions нужно один раз включить на вкладке Actions. Прежняя проверка `PR Check` ищет каталог `./dbeaver`, а форк скачивается в каталог `Bobr`, поэтому её сборка в форке не найдёт проект.
+
 ## Правила
 
 - **Лицензии.** Зависимости только под лицензиями из [deny.toml](deny.toml) и только с crates.io.
