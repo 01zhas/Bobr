@@ -3,6 +3,8 @@
 [licenses]
 # Permissive licenses only. Add one here only when a dependency needs it.
 allow = ["Apache-2.0", "MIT"]
+# Unicode tables inside a parser used by procedural macros, a build-time part of zbus (BOBR-83)
+exceptions = [{ crate = "unicode-ident", allow = ["Unicode-3.0"] }]
 
 [bans]
 wildcards = "deny"

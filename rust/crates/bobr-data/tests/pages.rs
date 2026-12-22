@@ -230,7 +230,7 @@ fn a_preview_reads_nothing_and_the_content_comes_in_pieces() {
     assert_eq!((total, source.largest), (20_000, 4096));
     assert!(table.open_lob(row, 1, &mut source).is_none());
 
-    assert_eq!(table.take_released(), []);
+    assert!(table.take_released().is_empty());
     table.unload(0);
     assert_eq!(table.take_released(), [7, 8]);
     assert!(table.open_lob(row, 0, &mut source).is_none());
