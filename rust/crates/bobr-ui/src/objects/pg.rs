@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bobr_catalog::{Answer, ConnectionId, Key, Request, Segment};
-use bobr_core::Error;
+use bobr_core::{Error, ErrorCode};
+use bobr_jdbc::protocol::{Hidden, Message};
 use bobr_jdbc::supervisor::{Session, Supervisor};
 use bobr_providers::pg;
 
@@ -53,5 +54,37 @@ impl Source for PgSource {
             &object.name,
             self.timeout,
         )
+    }
+
+    fn apply(&self, sql: &str) -> Result<(), Error> {
+        let _reading = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
+        // the statement may still finish in the database after any of these
+        let lost = |what: &str| {
+            Error::new(
+                ErrorCode::Database,
+                format!("{what}. Refresh to see whether the change was made"),
+            )
+        };
+        let mut request = self
+            .worker
+            .on(self.session, |request, session| Message::Execute {
+                request,
+                session,
+                sql: Hidden(sql.to_owned()),
+                max_rows: 1,
+                max_bytes: 1 << 16,
+            })
+            .map_err(|gone| lost(&gone.error.to_string()))?;
+        loop {
+            match request.next_timeout(self.timeout) {
+                None => return Err(lost("The database did not answer in time")),
+                Some(Err(gone)) => return Err(lost(&gone.error.to_string())),
+                Some(Ok(Message::Done { .. })) => return Ok(()),
+                Some(Ok(Message::Failed(failure))) => {
+                    return Err(Error::new(ErrorCode::Database, failure.message.0));
+                }
+                Some(Ok(_)) => {}
+            }
+        }
     }
 }

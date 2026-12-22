@@ -1,6 +1,8 @@
 //! The properties window of a database object, as the object editor of DBeaver: its
-//! properties, columns, keys, indexes, partitions, triggers, rights and DDL. It only reads.
+//! properties, columns, keys, indexes, partitions, triggers, rights and DDL. A change is shown
+//! as its statement and runs only after the user says so.
 
+mod changes;
 mod model;
 mod panel;
 pub mod pg;
@@ -9,6 +11,7 @@ mod view;
 use bobr_catalog::{Answer, Request, Segment};
 use bobr_core::Error;
 
+pub use changes::{Action, Refusal, statement};
 pub use model::{Content, ObjectRef, Page, Sheet, key_columns};
 pub use panel::ObjectPanel;
 pub(crate) use panel::register;
@@ -20,4 +23,7 @@ pub trait Source: Send + Sync + 'static {
 
     /// The script which creates the object again.
     fn ddl(&self, object: &ObjectRef) -> Result<String, Error>;
+
+    /// Runs one statement which changes the database.
+    fn apply(&self, sql: &str) -> Result<(), Error>;
 }

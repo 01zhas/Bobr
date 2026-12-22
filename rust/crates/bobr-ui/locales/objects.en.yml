@@ -44,3 +44,23 @@ objects.property.signature: Signature
 objects.property.language: Language
 objects.title: Object
 objects.disconnected: Connect to the database and open the object again.
+objects.action.rename: "Rename"
+objects.action.comment: "Comment"
+objects.action.add_column: "Add column"
+objects.action.drop_column: "Drop column"
+objects.action.grant: "Grant"
+objects.action.revoke: "Revoke"
+objects.action.drop: "Drop"
+objects.field.name: "New name"
+objects.field.comment: "Comment, empty to remove"
+objects.field.column: "Column"
+objects.field.type: "Type"
+objects.field.privilege: "Privilege"
+objects.field.role: "Role or PUBLIC"
+objects.execute: "Execute"
+objects.irreversible: "This cannot be undone."
+objects.dropped: "The object was dropped."
+objects.refused.empty: "Fill in the fields."
+objects.refused.unread: "The object is not read yet."
+objects.refused.type: "A type may not hold ; or a comment."
+objects.refused.privilege: "No such privilege for this object."

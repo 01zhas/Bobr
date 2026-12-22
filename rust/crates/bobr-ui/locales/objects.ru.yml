@@ -44,3 +44,23 @@ objects.property.signature: Сигнатура
 objects.property.language: Язык
 objects.title: Объект
 objects.disconnected: Подключитесь к базе и откройте объект заново.
+objects.action.rename: "Переименовать"
+objects.action.comment: "Комментарий"
+objects.action.add_column: "Добавить колонку"
+objects.action.drop_column: "Удалить колонку"
+objects.action.grant: "Выдать право"
+objects.action.revoke: "Отозвать право"
+objects.action.drop: "Удалить"
+objects.field.name: "Новое имя"
+objects.field.comment: "Комментарий, пустой удаляет"
+objects.field.column: "Колонка"
+objects.field.type: "Тип"
+objects.field.privilege: "Право"
+objects.field.role: "Роль или PUBLIC"
+objects.execute: "Выполнить"
+objects.irreversible: "Это нельзя отменить."
+objects.dropped: "Объект удалён."
+objects.refused.empty: "Заполните поля."
+objects.refused.unread: "Объект ещё не прочитан."
+objects.refused.type: "В типе не может быть ; или комментария."
+objects.refused.privilege: "У этого объекта нет такого права."
