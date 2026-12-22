@@ -15,7 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global, Subscription, Window, div, px};
 
-use super::{Action, Content, ObjectRef, Page, Sheet, Source, key_columns, statement};
+use super::{Action, Content, ObjectRef, Page, Sheet, Source, compare, key_columns, statement};
 use crate::components::icon;
 use crate::i18n::tr;
 
@@ -108,6 +108,8 @@ pub struct ObjectView {
     generation: u64,
     form: Option<Form>,
     dropped: bool,
+    /// The schema to compare with, on the page of a schema.
+    other: Entity<InputState>,
 }
 
 impl ObjectView {
@@ -134,6 +136,9 @@ impl ObjectView {
             generation: 0,
             form: None,
             dropped: false,
+            other: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(tr("objects.field.other_schema"))
+            }),
         };
         // the changes need the type of the object, which is among its properties
         if page != Page::Properties {
@@ -366,9 +371,18 @@ impl ObjectView {
             .into_any_element()
     }
 
+    /// Compares the schema of the window with the one called `name`.
+    pub fn compare_with(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.other
+            .update(cx, |input, cx| input.set_value(name.to_owned(), window, cx));
+        self.pages.remove(&Page::Compare);
+        self.show(Page::Compare, window, cx);
+    }
+
     fn load(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let first = match page {
             Page::Dependencies => Some(Content::Unsupported),
+            Page::Compare if self.other.read(cx).value().trim().is_empty() => Some(Content::Empty),
             _ => None,
         };
         self.pages
@@ -378,13 +392,16 @@ impl ObjectView {
             return;
         }
         let (object, source) = (self.object.clone(), self.source.clone());
+        let other = self.other.read(cx).value().trim().to_string();
         let read = cx.background_spawn(async move {
-            let content = match page.request(&object) {
-                Some((path, request)) => Content::of(page, source.load(path, request)),
-                None => match source.ddl(&object) {
-                    Ok(script) => Content::Script(script),
-                    Err(error) => Content::Failed(error.to_string()),
-                },
+            let script = |script: Result<String, bobr_core::Error>| match script {
+                Ok(script) => Content::Script(script),
+                Err(error) => Content::Failed(error.to_string()),
+            };
+            let content = match (page, page.request(&object)) {
+                (_, Some((path, request))) => Content::of(page, source.load(path, request)),
+                (Page::Compare, None) => script(schemas(&*source, &object.name, &other)),
+                _ => script(source.ddl(&object)),
             };
             // the key icons of the columns
             let keys = match (page, Page::Keys.request(&object)) {
@@ -455,6 +472,9 @@ impl ObjectView {
         match (self.content(), &self.shown) {
             _ if self.dropped => message(tr("objects.dropped")),
             (Content::Loading, _) => message(tr("objects.loading")),
+            (Content::Empty, _) if self.page == Page::Compare => {
+                message(tr("objects.compare.hint"))
+            }
             (Content::Empty, _) => message(tr("objects.empty")),
             (Content::Unsupported, _) => message(tr("objects.unsupported")),
             (Content::Denied(error), _) => message(format!("{}: {error}", tr("objects.denied"))),
@@ -472,6 +492,19 @@ impl ObjectView {
             _ => div().into_any_element(),
         }
     }
+}
+
+/// The script between two schemas of the same database.
+fn schemas(source: &dyn Source, this: &str, other: &str) -> Result<String, bobr_core::Error> {
+    let mine = source.snapshot(this)?;
+    let theirs = source.snapshot(other)?;
+    if !theirs.namespaces.contains(other) {
+        return Err(bobr_core::Error::new(
+            bobr_core::ErrorCode::InvalidArgument,
+            format!("There is no schema {other}"),
+        ));
+    }
+    Ok(compare(mine, this, theirs, other))
 }
 
 /// The columns of the primary key among the rows of the Keys page.
@@ -501,7 +534,10 @@ impl Render for ObjectView {
                     this.show(*page, window, cx);
                 }
             }));
-        let name = format!("{}.{}", self.object.schema, self.object.name);
+        let name = match self.object.kind {
+            bobr_catalog::ObjectKind::Schema => self.object.name.clone(),
+            _ => format!("{}.{}", self.object.schema, self.object.name),
+        };
         v_flex()
             .size_full()
             .child(
@@ -529,6 +565,24 @@ impl Render for ObjectView {
                 view.child(self.form_view(form, cx))
             })
             .child(tabs)
+            .when(self.page == Page::Compare, |view| {
+                view.child(
+                    h_flex()
+                        .p_2()
+                        .gap_2()
+                        .child(div().w(px(240.)).child(Input::new(&self.other).small()))
+                        .child(
+                            Button::new("compare")
+                                .small()
+                                .primary()
+                                .label(tr("objects.page.compare"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    let name = this.other.read(cx).value().to_string();
+                                    this.compare_with(&name, window, cx);
+                                })),
+                        ),
+                )
+            })
             .child(div().flex_1().min_h_0().child(self.body(cx)))
     }
 }

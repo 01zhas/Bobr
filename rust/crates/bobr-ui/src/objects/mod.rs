@@ -3,15 +3,18 @@
 //! as its statement and runs only after the user says so.
 
 mod changes;
+mod diff;
 mod model;
 mod panel;
 pub mod pg;
 mod view;
 
+use bobr_catalog::compare::Schema;
 use bobr_catalog::{Answer, Request, Segment};
 use bobr_core::Error;
 
 pub use changes::{Action, Refusal, statement};
+pub use diff::compare;
 pub use model::{Content, ObjectRef, Page, Sheet, key_columns};
 pub use panel::ObjectPanel;
 pub(crate) use panel::register;
@@ -26,4 +29,7 @@ pub trait Source: Send + Sync + 'static {
 
     /// Runs one statement which changes the database.
     fn apply(&self, sql: &str) -> Result<(), Error>;
+
+    /// The structure of the database, read with the search path on `schema`.
+    fn snapshot(&self, schema: &str) -> Result<Schema, Error>;
 }
