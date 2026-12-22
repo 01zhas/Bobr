@@ -180,15 +180,15 @@ Olzhas split the plan on 2026-12-22: the first demo of the new client must suppo
 
 ### Parallel agents
 
-- At most six agents work on migration issues at the same time: one in the UI lane and five in components. An agent that only plans or edits these rules is not counted. A waiting agent (usage limit, question to Olzhas) still counts. Agents that Olzhas starts himself, such as Codex, count too.
-- There are two schedules, one per lane. A scheduled run first counts the working threads and other agents that do issues of its lane. If the lane is full, it changes nothing and ends. This is how a finished or stopped agent gets replaced; do not add schedules.
+- At most six agents work on migration issues at the same time, both lanes together. While stage 1 is open, several of them may work in the UI lane, each in its own module of `bobr-ui`; the coordinator chooses the split between the lanes. An agent that only plans or edits these rules is not counted. A waiting agent (usage limit, question to Olzhas) still counts. Agents that Olzhas starts himself, such as Codex, count too.
+- There are two schedules, one per lane. A scheduled run first counts the working threads and other agents that do migration issues, in both lanes. If there are six, it changes nothing and ends. This is how a finished or stopped agent gets replaced; do not add schedules.
 - A thread may reserve a chain of dependent issues. It names the chain in every claim: `lane: components, chain: BOBR-60 → 79 → 66`. While that thread is working, other agents do not take any issue of the chain. When the thread has finished or stopped, the rest of the chain is free.
-- Chains reserved on 2026-12-22: BOBR-66 → 81 → 93; BOBR-83 → 88; BOBR-84 → 91 → 92; BOBR-82 → 98; in the UI lane BOBR-87 → 101.
+- Chains reserved in the UI lane on 2026-12-22, during stage 1: BOBR-101 → 103 → 118; BOBR-116 → 165 → 128; BOBR-104 → 122; BOBR-107 → 127. The claim comments in Linear say who holds a chain now.
 - While the next issue of a chain is blocked, and after the chain is done, the thread takes another free issue of its lane that is not in another chain.
 
 ### Shared files
 
-- These files do not count as an overlap between any two agents: `docs/bobr/migration.md`, `rust/README.md`, `rust/Cargo.toml`, `rust/Cargo.lock`, `rust/deny.toml`, `tools/bobr/coverage/map.tsv`, `rust/crates/bobr-ffi/BRIDGE.md` and the `src/lib.rs` of each Rust crate. Any other shared file is still an overlap.
+- These files do not count as an overlap between any two agents: `docs/bobr/migration.md`, `rust/README.md`, `rust/Cargo.toml`, `rust/Cargo.lock`, `rust/deny.toml`, `tools/bobr/coverage/map.tsv`, `rust/crates/bobr-ffi/BRIDGE.md`, the `src/lib.rs` of each Rust crate, and in `rust/crates/bobr-ui` its `Cargo.toml`, `Cargo.lock`, `README.md`, `locales/en.yml`, `locales/ru.yml` and `src/theme/theme.json`. The lines that mount a module into the main window do not count either, once that window is on `devel`. Any other shared file is still an overlap.
 - Put new code in its own module or crate, so that a `lib.rs` needs only the lines that declare or export it. Do not reorder or reformat the rest.
 - Change only the lines your issue needs, just before you push, on top of a fresh `origin/devel`. On a conflict or a rejected push keep the other agents' lines, regenerate `Cargo.lock` with Cargo, repeat the affected checks and push again.
 - In `docs/bobr/migration.md` add your own decision and table lines. Take the next free decision number at push time. Do not rewrite another agent's lines, including the next task that another lane or chain recorded.
