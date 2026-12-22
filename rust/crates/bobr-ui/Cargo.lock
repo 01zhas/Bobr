@@ -840,7 +840,11 @@ dependencies = [
  "bobr-core",
  "bobr-data",
  "gpui-kit",
+ "image",
+ "quick-xml",
  "rust-i18n",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

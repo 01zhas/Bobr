@@ -7,6 +7,8 @@ on:
     paths: &paths
       - .github/workflows/bobr-ui.yml
       - rust/crates/bobr-ui/**
+      - rust/crates/bobr-core/**
+      - rust/crates/bobr-data/**
       - rust-toolchain.toml
       - plugins/org.jkiss.dbeaver.model/icons/**
       - plugins/org.jkiss.dbeaver.ui/icons/**

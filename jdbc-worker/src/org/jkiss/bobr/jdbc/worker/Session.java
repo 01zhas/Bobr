@@ -50,6 +50,7 @@ import static org.jkiss.bobr.jdbc.protocol.Protocol.*;
 final class Session {
     /** Text and bytes beyond this length are sent as their beginning only. */
     private static final int PREVIEW = 64 * 1024;
+    private static final int PLAN = 4 * 1024 * 1024;
     /** A page ends at this size whatever the client asks, so that its frame is not refused. */
     private static final long MAX_PAGE = Pack.MAX_FRAME / 2;
     private static final int MAX_WARNINGS = 100;
@@ -162,7 +163,8 @@ final class Session {
     ) {
         try {
             DatabaseMetaData metaData = connection.getMetaData();
-            ResultSet rows = what == 0 ? metaData.getSchemas(catalog, schema)
+            // SQLite has no getSchemas with filters
+            ResultSet rows = what == 0 ? catalog == null && schema == null ? metaData.getSchemas() : metaData.getSchemas(catalog, schema)
                 : what == 1 ? metaData.getTables(catalog, schema, table, null)
                 : metaData.getColumns(catalog, schema, table, null);
             publish(request, null, rows, maxRows, maxBytes);
@@ -291,6 +293,13 @@ final class Session {
                 long length = clob.length();
                 return cell(new Values.Lob(0, length, clob.getSubString(1, (int) Math.min(length, PREVIEW))));
             }
+            if (value instanceof java.sql.Array array && array.getArray() instanceof Object[] items) {
+                // An element without a form here, or an array beyond the preview, is shown as text below.
+                byte[] encoded = cell(items);
+                if (encoded.length <= PREVIEW) {
+                    return encoded;
+                }
+            }
             if (value instanceof Boolean || value instanceof Number || value instanceof UUID
                 || value instanceof LocalDate || value instanceof LocalTime || value instanceof LocalDateTime
                 || value instanceof OffsetTime || value instanceof OffsetDateTime) {
@@ -303,9 +312,11 @@ final class Session {
             type = string(rows.getMetaData().getColumnTypeName(column));
         }
         String text = rows.getString(column);
+        // A query plan is one value and is of no use cut short.
+        int limit = rows.getMetaData().getColumnLabel(column).equals("QUERY PLAN") ? PLAN : PREVIEW;
         try {
             return cell(new Values.Opaque(provider, type,
-                text != null && text.length() > PREVIEW ? text.substring(0, PREVIEW - 1) : text));
+                text != null && text.length() > limit ? text.substring(0, limit - 1) : text));
         } catch (IllegalArgumentException e) {
             return cell(new Values.Opaque(provider, type, null));
         }
@@ -379,8 +390,9 @@ final class Session {
             return;
         }
         boolean lost = lost(e);
-        worker.reply(request.id, Worker.failed(request.id, lost ? Worker.CONNECTION_LOST : Worker.QUERY_FAILED,
-            lost ? Worker.UNKNOWN : Worker.NOT_APPLIED, e.getSQLState(), e.getErrorCode(), Worker.text(e)));
+        worker.reply(request.id, message(FAILED, request.id, lost ? Worker.CONNECTION_LOST : Worker.QUERY_FAILED,
+            lost ? Worker.UNKNOWN : Worker.NOT_APPLIED, e.getSQLState(), (long) e.getErrorCode(), Worker.text(e),
+            Worker.position(e)));
     }
 
     private boolean lost(@NotNull SQLException e) {

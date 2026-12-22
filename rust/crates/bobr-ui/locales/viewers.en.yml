@@ -1,0 +1,19 @@
+_version: 1
+viewer.text: Text
+viewer.hex: Binary
+viewer.tree: Tree
+viewer.image: Image
+viewer.formatted: Formatted (read only)
+viewer.revert: Revert
+viewer.export: Save to file
+viewer.find: Find bytes or text, Enter for the next one
+viewer.not_found: Not found
+viewer.not_text: The value is not UTF-8 text. Use the Binary tab.
+viewer.no_structure: Only JSON and XML have a tree
+viewer.no_image: The value is not an image
+viewer.image_large: The image is too large to show
+viewer.image_damaged: The image is damaged
+viewer.truncated: Only the beginning of the value is loaded, it cannot be edited
+viewer.offset: Offset
+viewer.selected: Selected
+viewer.bytes: Bytes

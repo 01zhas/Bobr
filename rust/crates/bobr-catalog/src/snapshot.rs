@@ -22,6 +22,8 @@ pub enum ObjectKind {
     Partition,
     Procedure,
     DataType,
+    Sequence,
+    Trigger,
 }
 
 /// One step of the path to an object.
