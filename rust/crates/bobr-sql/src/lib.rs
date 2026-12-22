@@ -6,6 +6,7 @@
 //! returns `None` for them, and the caller must not guess boundaries of its own.
 
 pub mod analysis;
+pub mod completion;
 mod profile;
 mod scanner;
 mod splitter;

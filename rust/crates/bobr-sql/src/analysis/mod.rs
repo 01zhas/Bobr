@@ -16,7 +16,7 @@ use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Location, Token, TokenWithSpan, Tokenizer};
 
 pub use document::{Analyzed, Document};
-pub use scopes::{Clause, Context, TableRef};
+pub use scopes::{Clause, Context, Cte, TableRef};
 
 /// The grammar a statement is read with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,10 +83,10 @@ impl Analysis {
 }
 
 /// A token with its range in UTF-16 code units.
-struct Lexeme {
-    token: Token,
-    start: usize,
-    end: usize,
+pub(crate) struct Lexeme {
+    pub(crate) token: Token,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 /// Turns the line and character column of the tokenizer into UTF-16 offsets. Locations must be
@@ -126,7 +126,7 @@ impl<'a> Offsets<'a> {
 }
 
 /// The tokens up to the end, or up to the unclosed literal or comment with its diagnostic.
-fn tokenize(grammar: Grammar, sql: &str) -> (Vec<Lexeme>, Option<Diagnostic>) {
+pub(crate) fn tokenize(grammar: Grammar, sql: &str) -> (Vec<Lexeme>, Option<Diagnostic>) {
     let mut tokens: Vec<TokenWithSpan> = Vec::new();
     let error = Tokenizer::new(grammar.dialect(), sql)
         .with_unescape(false)

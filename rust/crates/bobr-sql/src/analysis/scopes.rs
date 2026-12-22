@@ -31,6 +31,20 @@ pub struct TableRef {
     /// The parts of a qualified name, without quotes.
     pub name: Vec<String>,
     pub alias: Option<String>,
+    /// How many parentheses hold the table; the query around the cursor has the larger number.
+    pub depth: usize,
+    /// The query of a derived table, once its parenthesis is closed.
+    pub body: Option<(usize, usize)>,
+}
+
+/// A common table expression.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cte {
+    pub name: String,
+    /// The column list after the name, empty without one.
+    pub columns: Vec<String>,
+    /// The query between the parentheses, once they are closed.
+    pub body: Option<(usize, usize)>,
 }
 
 /// What surrounds a position.
@@ -40,7 +54,7 @@ pub struct Context<'a> {
     /// Visible tables, those of the innermost query first.
     pub tables: Vec<&'a TableRef>,
     /// Visible common table expressions, the innermost first.
-    pub ctes: Vec<&'a str>,
+    pub ctes: Vec<&'a Cte>,
     /// The function whose parentheses hold the position, and the zero-based argument.
     pub call: Option<(&'a str, usize)>,
 }
@@ -73,12 +87,24 @@ struct Scope {
     breaks: Vec<usize>,
     /// Each table with the number of the query it belongs to.
     tables: Vec<(usize, TableRef)>,
-    ctes: Vec<String>,
+    ctes: Vec<Cte>,
+    depth: usize,
+    /// What the closing parenthesis completes in the parent.
+    opens: Opens,
     call: Option<String>,
     commas: Vec<usize>,
     state: State,
     /// Whether the latest table follows `INTO`.
     into: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Opens {
+    #[default]
+    Other,
+    Derived(usize),
+    CteColumns,
+    CteBody,
 }
 
 #[derive(Debug, PartialEq)]
@@ -187,6 +213,7 @@ impl Scopes {
                 Token::RParen => {
                     if let Some(parent) = scopes[current].parent {
                         scopes[current].end = lexeme.start;
+                        close(&mut scopes, current, parent, &lexemes[..at]);
                         current = parent;
                     }
                 }
@@ -244,7 +271,7 @@ impl Scopes {
                     .filter(|(of, _)| *of == query)
                     .map(|(_, table)| table),
             );
-            context.ctes.extend(scope.ctes.iter().map(String::as_str));
+            context.ctes.extend(&scope.ctes);
             let Some(parent) = scope.parent else {
                 return context;
             };
@@ -270,10 +297,12 @@ fn open(
         }
         _ => None,
     };
+    let mut opens = Opens::Other;
     match scope.state {
         // A derived table: its alias follows the closing parenthesis.
         State::Name => {
             add_table(scope, Vec::new());
+            opens = Opens::Derived(scope.tables.len() - 1);
             call = None;
         }
         // `INSERT INTO t (columns)` keeps the table, `FROM f(x)` is a table function.
@@ -286,14 +315,21 @@ fn open(
             }
         }
         State::CteName => scope.state = State::Other,
-        State::CteHead => call = None,
+        State::CteHead => {
+            opens = Opens::CteColumns;
+            call = None;
+        }
         State::CteBody => {
+            opens = Opens::CteBody;
             scope.state = State::CteDone;
             call = None;
         }
         _ => {}
     }
+    let depth = scope.depth + 1;
     scopes.push(Scope {
+        depth,
+        opens,
         parent: Some(current),
         start,
         end: length,
@@ -301,6 +337,37 @@ fn open(
         ..Scope::default()
     });
     scopes.len() - 1
+}
+
+/// Records in the parent what a closed pair of parentheses held.
+fn close(scopes: &mut [Scope], current: usize, parent: usize, before: &[Lexeme]) {
+    let (start, end, opens) = (
+        scopes[current].start,
+        scopes[current].end,
+        scopes[current].opens,
+    );
+    let parent = &mut scopes[parent];
+    match opens {
+        Opens::Derived(table) => parent.tables[table].1.body = Some((start, end)),
+        Opens::CteBody => {
+            if let Some(cte) = parent.ctes.last_mut() {
+                cte.body = Some((start, end));
+            }
+        }
+        Opens::CteColumns => {
+            if let Some(cte) = parent.ctes.last_mut() {
+                let first = before.partition_point(|l| l.start < start);
+                cte.columns = before[first..]
+                    .iter()
+                    .filter_map(|l| match &l.token {
+                        Token::Word(word) => Some(word.value.clone()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+        }
+        Opens::Other => {}
+    }
 }
 
 fn comma(scope: &mut Scope, at: usize) {
@@ -319,7 +386,13 @@ fn new_query(scope: &mut Scope, at: usize) {
 
 fn add_table(scope: &mut Scope, name: Vec<String>) {
     let query = scope.breaks.len();
-    scope.tables.push((query, TableRef { name, alias: None }));
+    let table = TableRef {
+        name,
+        alias: None,
+        depth: scope.depth,
+        body: None,
+    };
+    scope.tables.push((query, table));
     scope.state = State::AfterName;
 }
 
@@ -413,7 +486,10 @@ fn follow(
                 || next.is_some_and(|n| n.token == Token::LParen)
                 || next.is_none();
             if named {
-                scope.ctes.push(word.value.clone());
+                scope.ctes.push(Cte {
+                    name: word.value.clone(),
+                    ..Cte::default()
+                });
                 State::CteHead
             } else {
                 State::Other

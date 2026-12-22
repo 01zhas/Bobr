@@ -124,7 +124,9 @@ fn subqueries_see_outer_tables_and_ctes() {
     context(sql, |c| {
         assert_eq!(c.clause, Clause::Select);
         assert_eq!(tables(&c), ["u", "t o"]);
-        assert_eq!(c.ctes, ["a", "b"]);
+        let names: Vec<&str> = c.ctes.iter().map(|cte| cte.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(c.ctes[1].columns, ["x"]);
     });
     context("select d.| from (select x from inner_t) d", |c| {
         assert_eq!(tables(&c), [" d"]);

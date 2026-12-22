@@ -31,7 +31,18 @@ pub struct Document {
     reanalyzed: usize,
 }
 
+impl Analyzed {
+    /// The analyzed text, offsets of `analysis` are its UTF-16 code units.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 impl Document {
+    pub(crate) fn grammar(&self) -> Grammar {
+        self.grammar
+    }
+
     pub fn new(dialect: Dialect, options: Options) -> Self {
         Document {
             splitter: Splitter::new(dialect, options),

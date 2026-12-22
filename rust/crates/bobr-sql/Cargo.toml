@@ -10,5 +10,6 @@ publish.workspace = true
 unsafe_code = "forbid"
 
 [dependencies]
+bobr-catalog = { path = "../bobr-catalog" }
 # Without `recursive-protection`, whose build dependencies are not under an allowed license.
 sqlparser = { version = "0.64.0", default-features = false, features = ["std"] }
