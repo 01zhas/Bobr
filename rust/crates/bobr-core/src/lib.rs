@@ -5,6 +5,7 @@
 pub mod csv;
 mod error;
 pub mod hex;
+pub mod quick_filter;
 mod redact;
 
 pub use error::{Error, ErrorCode};

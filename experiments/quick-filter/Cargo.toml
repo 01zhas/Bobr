@@ -1,0 +1,26 @@
+[package]
+name = "bobr-quick-filter-stand"
+description = "C ABI of bobr_core::quick_filter for the measurements of BOBR-62, not a part of the product"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Not a member of rust/: the product library must not get a function that the product does not call
+[workspace]
+
+[lib]
+name = "quick_filter_stand"
+crate-type = ["cdylib"]
+
+[dependencies]
+bobr-core = { path = "../../rust/crates/bobr-core" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = true
