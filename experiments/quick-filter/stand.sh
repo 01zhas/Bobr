@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the stand on the classes of a built Linux product. Needs JAVA_HOME = JDK 25 and Cargo.
 # Usage: stand.sh <plugins directory> <new output directory> check [tables]
-#        stand.sh <plugins directory> <new output directory> bench [rounds]
+#        stand.sh <plugins directory> <new output directory> bench [rounds] [variants]
 set -euo pipefail
 plugins=$(cd "$1" && pwd)
 mkdir "$2"
@@ -21,7 +21,7 @@ case $3 in
         # Each variant has its own JVM, so the memory peak belongs to it. Do not run anything else at the same time
         for round in $(seq "${4:-3}"); do
             for table in "1000 narrow" "1000 wide" "10000 narrow" "10000 wide" "100000 narrow" "100000 wide"; do
-                for variant in java contains rust prepare; do
+                for variant in ${5:-java contains rust prepare java-i contains-i rust-i}; do
                     stand $variant $table 10 >> "$out/results.tsv"
                 done
             done

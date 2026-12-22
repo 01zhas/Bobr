@@ -2,13 +2,14 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use bobr_core::quick_filter::{Block, matching_rows};
+use bobr_core::quick_filter::{Block, matching_rows, matching_rows_ignoring_case};
 
 const ERR_NULL: i64 = -1;
 const ERR_LENGTH: i64 = -2;
 const ERR_PANIC: i64 = -3;
 
 /// Writes the indexes of matching rows to `out` and returns their number or a negative error code.
+/// Case is ignored when `ignore_case` is not zero.
 ///
 /// # Safety
 ///
@@ -25,6 +26,7 @@ pub unsafe extern "C" fn quick_filter_block(
     row_ends: *const i32,
     rows: usize,
     out: *mut i32,
+    ignore_case: i32,
 ) -> i64 {
     if needle.is_null()
         || chars.is_null()
@@ -51,7 +53,12 @@ pub unsafe extern "C" fn quick_filter_block(
                 std::slice::from_raw_parts_mut(out, rows),
             )
         };
-        matching_rows(needle, &block, out).map_or(ERR_LENGTH, |count| count as i64)
+        let search = if ignore_case == 0 {
+            matching_rows
+        } else {
+            matching_rows_ignoring_case
+        };
+        search(needle, &block, out).map_or(ERR_LENGTH, |count| count as i64)
     }))
     .unwrap_or(ERR_PANIC)
 }

@@ -82,14 +82,19 @@ $record 300000 2 > /tmp/csv-long.tsv    # длинная сверка, в Git н
 (cd rust && BOBR_CSV_CASES=/tmp/csv-long.tsv cargo test --release --locked --test csv)
 ```
 
-`quick_filter` повторяет быстрый фильтр `ResultSetModel` в режиме с учётом регистра. Эталон `tests/fixtures/quick_filter.tsv` записан вызовом `rowMatchesQuickFilter`. Записать заново после изменения фильтра, `fixtures` и `plugins` те же:
+`quick_filter` повторяет быстрый фильтр `ResultSetModel` в поиске текста с учётом и без учёта регистра. Эталон `tests/fixtures/quick_filter.tsv` записан вызовом `rowMatchesQuickFilter`. Записать заново после изменения фильтра, `fixtures` и `plugins` те же:
 
 ```sh
 javac -cp "$plugins/*" -d /tmp/quick-filter $fixtures/RecordQuickFilter.java
 record="java -cp /tmp/quick-filter:$plugins/* org.jkiss.dbeaver.ui.controls.resultset.RecordQuickFilter"
 $record 400 1 > $fixtures/quick_filter.tsv
-$record 300000 2 > /tmp/quick-filter-long.tsv    # длинная сверка, в Git не хранится
-(cd rust && BOBR_QUICK_FILTER_CASES=/tmp/quick-filter-long.tsv cargo test --release --locked --test quick_filter)
+$record 400 1 ignore-case > $fixtures/quick_filter_ignore_case.tsv
+$record case-pairs > $fixtures/quick_filter_case_pairs.tsv
+$record fold-table > rust/crates/bobr-core/src/quick_filter/fold_table.rs    # зависит от версии Java
+$record 300000 2 > /tmp/quick-filter-long.tsv    # длинные сверки, в Git не хранятся
+$record 300000 2 ignore-case > /tmp/quick-filter-case-long.tsv
+(cd rust && BOBR_QUICK_FILTER_CASES=/tmp/quick-filter-long.tsv BOBR_QUICK_FILTER_CASE_CASES=/tmp/quick-filter-case-long.tsv \
+    cargo test --release --locked --test quick_filter)
 ```
 
 К продукту этот модуль не подключён. Сравнение с Java по времени и памяти: [experiments/quick-filter](../experiments/quick-filter/README.md).

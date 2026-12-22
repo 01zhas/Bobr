@@ -17,6 +17,7 @@
 package org.jkiss.dbeaver.ui.controls.resultset;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.dbeaver.ui.controls.findandreplace.SearchQuickFilterInfo;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
@@ -30,7 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Exact quick filter through Rust: texts of loaded values go in blocks, indexes of matching rows come back.
+ * Quick filter of the plain text modes through Rust: texts of loaded values go in blocks, indexes of matching rows come back.
  */
 final class RustQuickFilter {
 
@@ -46,11 +47,13 @@ final class RustQuickFilter {
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
-            ValueLayout.ADDRESS),
+            ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
         Linker.Option.critical(true));
 
     private final List<ResultSetRow> rows;
-    private final String text;
+    // Checks the values that do not fit a block
+    private final SearchQuickFilterInfo info;
+    private final boolean caseSensitive;
     private final char[] needle;
     private final char[] chars = new char[MAX_CHARS];
     private final int[] cellEnds = new int[MAX_CELLS];
@@ -65,23 +68,24 @@ final class RustQuickFilter {
     // Index of the last row in the result
     private int lastFound = -1;
 
-    private RustQuickFilter(@NotNull List<ResultSetRow> rows, @NotNull String text) {
+    private RustQuickFilter(@NotNull List<ResultSetRow> rows, @NotNull String text, boolean caseSensitive) {
         this.rows = rows;
-        this.text = text;
+        this.info = new SearchQuickFilterInfo(text, caseSensitive, false, false);
+        this.caseSensitive = caseSensitive;
         this.needle = text.toCharArray();
     }
 
     /**
      * False means that the whole filter must be done by Java.
      */
-    static boolean supports(@NotNull String text, boolean caseSensitive, boolean useRegex, boolean wholeWord) {
-        return caseSensitive && !useRegex && !wholeWord && !text.isEmpty()
+    static boolean supports(@NotNull String text, boolean useRegex, boolean wholeWord) {
+        return !useRegex && !wholeWord && !text.isEmpty()
             && text.codePoints().noneMatch(c -> c >= Character.MIN_SURROGATE && c <= Character.MAX_SURROGATE);
     }
 
     @NotNull
-    static List<ResultSetRow> filter(@NotNull List<ResultSetRow> rows, @NotNull String text) {
-        RustQuickFilter filter = new RustQuickFilter(rows, text);
+    static List<ResultSetRow> filter(@NotNull List<ResultSetRow> rows, @NotNull String text, boolean caseSensitive) {
+        RustQuickFilter filter = new RustQuickFilter(rows, text, caseSensitive);
         for (int i = 0; i < rows.size(); i++) {
             filter.add(i, rows.get(i).getValues());
         }
@@ -100,7 +104,7 @@ final class RustQuickFilter {
                 rowEnds[blockRows++] = cells;
                 search();
                 firstRow = row;
-                if (lastFound != row && cell.length() > MAX_CHARS && cell.contains(text)) {
+                if (lastFound != row && cell.length() > MAX_CHARS && info.stringMatch(cell)) {
                     keep(row);
                 }
                 if (lastFound == row) {
@@ -130,7 +134,7 @@ final class RustQuickFilter {
                 MemorySegment.ofArray(chars).asSlice(0, (long) length * Character.BYTES), (long) length,
                 MemorySegment.ofArray(cellEnds).asSlice(0, (long) cells * Integer.BYTES), (long) cells,
                 MemorySegment.ofArray(rowEnds).asSlice(0, (long) blockRows * Integer.BYTES), (long) blockRows,
-                MemorySegment.ofArray(found));
+                MemorySegment.ofArray(found), caseSensitive ? 0 : 1);
         } catch (Throwable e) {
             throw new IllegalStateException("Unexpected error in the Rust quick filter", e);
         }

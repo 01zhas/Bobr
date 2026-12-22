@@ -40,7 +40,7 @@ import java.util.Locale;
 import java.util.Random;
 
 /**
- * Checks and measures the exact quick filter of loaded rows on a real ResultSetModel, see README.md.
+ * Checks and measures the plain text quick filter of loaded rows on a real ResultSetModel, see README.md.
  * The model is not changed by the Rust variant: its result is compared with the rows that the model shows.
  */
 public class QuickFilterBench {
@@ -48,7 +48,8 @@ public class QuickFilterBench {
     private static final String[] WORDS = {
         "Almaty", "ASTANA", "astana", "almaty", "Shymkent", "Алматы", "алматы", "Караганда", "Taraz", "aktau"};
     private static final String[] PARTS = {
-        "a", "a", "b", "ab", "A", "1", ".", "\\E", "\u0430", "\u0451", "\ud83d\ude00", "\ud83d", "\ude00", "\n", "some longer text"};
+        "a", "a", "b", "ab", "A", "1", ".", "\\E", "\u0430", "\u0451", "\ud83d\ude00", "\ud83d", "\ude00", "\n", "some longer text",
+        "\u0410", "\u0401", "\u00df", "\u1e9e", "\u0130", "i", "\ud801\udc00", "\ud801\udc28"};
     private static final DBPDataSource SOURCE = (DBPDataSource) stub(DBPDataSource.class);
 
     private static final com.sun.management.ThreadMXBean THREADS =
@@ -84,21 +85,21 @@ public class QuickFilterBench {
                 data.add(values);
             }
             String needle = PARTS[random.nextInt(PARTS.length)] + text(random, 2);
-            if (!RustQuickFilter.supports(needle, true, false, false)) {
+            boolean caseSensitive = i % 2 == 0;
+            if (!RustQuickFilter.supports(needle, false, false)) {
                 continue;
             }
             ResultSetModel model = load(columns, data);
             List<ResultSetRow> all = model.getAllRows();
-            List<ResultSetRow> found = RustQuickFilter.filter(all, needle);
-            model.setQuickFilter(new SearchQuickFilterInfo(needle, true, false, false));
+            List<ResultSetRow> found = RustQuickFilter.filter(all, needle, caseSensitive);
+            model.setQuickFilter(new SearchQuickFilterInfo(needle, caseSensitive, false, false));
             expectSame(model.getAllRows(), found, "table " + i);
             kept += found.size();
         }
-        for (boolean[] flags : new boolean[][]{{false, false, false}, {true, true, false}, {true, false, true}}) {
-            expect(!RustQuickFilter.supports("a", flags[0], flags[1], flags[2]), "unsupported mode");
-        }
-        expect(!RustQuickFilter.supports("", true, false, false), "empty text");
-        expect(!RustQuickFilter.supports("a\ud83d", true, false, false), "half of a pair");
+        expect(!RustQuickFilter.supports("a", true, false), "regular expression");
+        expect(!RustQuickFilter.supports("a", false, true), "whole word");
+        expect(!RustQuickFilter.supports("", false, false), "empty text");
+        expect(!RustQuickFilter.supports("a\ud83d", false, false), "half of a pair");
         expect(kept > tables, "too few matches: " + kept);
 
         // The snapshot belongs to the rows that were loaded, a new result makes it obsolete
@@ -133,8 +134,13 @@ public class QuickFilterBench {
         ResultSetModel model = load(columns, data(rows, columns));
         System.gc();
         System.out.println("loaded\t" + variant + "\t" + rows + "\t" + columns + "\t" + status("VmRSS"));
-        for (String[] query : new String[][]{{"none", "zzqqzz"}, {"rare", "needle"}, {"first", "K"}, {"last", "tail"}}) {
-            SearchQuickFilterInfo info = new SearchQuickFilterInfo(query[1], true, false, false);
+        // Variants that end with "-i" ignore case, the searched text is then typed in the other case
+        boolean caseSensitive = !variant.endsWith("-i");
+        String[][] queries = caseSensitive
+            ? new String[][]{{"none", "zzqqzz"}, {"rare", "needle"}, {"first", "K"}, {"last", "tail"}}
+            : new String[][]{{"none", "ZZQQZZ"}, {"rare", "NEEDLE"}, {"first", "k"}, {"last", "TAIL"}, {"cyrillic", "КАРАГАНДА"}};
+        for (String[] query : queries) {
+            SearchQuickFilterInfo info = new SearchQuickFilterInfo(query[1], caseSensitive, false, false);
             model.setQuickFilter(null);
             List<ResultSetRow> all = model.getAllRows();
             int warmup = rows >= 100_000 ? 8 : rows >= 10_000 ? 50 : 400;
@@ -145,12 +151,13 @@ public class QuickFilterBench {
                 long allocated = THREADS.getCurrentThreadAllocatedBytes();
                 long start = System.nanoTime();
                 found = switch (variant) {
-                    case "java" -> {
+                    case "java", "java-i" -> {
                         model.setQuickFilter(info);
                         yield model.getRowCount();
                     }
                     case "contains" -> show(contains(all, query[1]));
-                    case "rust" -> show(RustQuickFilter.filter(all, query[1]));
+                    case "contains-i" -> show(containsIgnoringCase(all, query[1]));
+                    case "rust", "rust-i" -> show(RustQuickFilter.filter(all, query[1], caseSensitive));
                     case "prepare" -> prepare(all);
                     default -> throw new IllegalArgumentException(variant);
                 };
@@ -186,6 +193,30 @@ public class QuickFilterBench {
                 if (value != null && value.toString().contains(text)) {
                     result.add(row);
                     break;
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * A search without regard to case and without regular expressions. It is for comparison only: for a few code points
+     * outside of the data of this stand it differs from the filter.
+     */
+    @NotNull
+    private static List<ResultSetRow> containsIgnoringCase(@NotNull List<ResultSetRow> rows, @NotNull String text) {
+        List<ResultSetRow> result = new ArrayList<>();
+        for (ResultSetRow row : rows) {
+            values:
+            for (Object value : row.getValues()) {
+                if (value != null) {
+                    String string = value.toString();
+                    for (int i = 0; i <= string.length() - text.length(); i++) {
+                        if (string.regionMatches(true, i, text, 0, text.length())) {
+                            result.add(row);
+                            break values;
+                        }
+                    }
                 }
             }
         }

@@ -4,14 +4,26 @@ mod recorded;
 
 use std::{env, fs};
 
-use bobr_core::quick_filter::{Block, is_supported, matching_rows};
+use bobr_core::quick_filter::{Block, is_supported, matching_rows, matching_rows_ignoring_case};
 use recorded::unescape;
 
 fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
+type Search = fn(&[u16], &Block, &mut [i32]) -> Result<usize, bobr_core::Error>;
+
 fn search(
+    needle: &[u16],
+    chars: &[u16],
+    cell_ends: &[i32],
+    row_ends: &[i32],
+) -> Result<Vec<i32>, String> {
+    search_with(matching_rows, needle, chars, cell_ends, row_ends)
+}
+
+fn search_with(
+    matching_rows: Search,
     needle: &[u16],
     chars: &[u16],
     cell_ends: &[i32],
@@ -46,6 +58,88 @@ fn matches_the_java_filter() {
         )
         .to_owned()
     });
+    check_recording(path, matching_rows);
+}
+
+#[test]
+fn matches_the_java_filter_that_ignores_case() {
+    let path = env::var("BOBR_QUICK_FILTER_CASE_CASES").unwrap_or_else(|_| {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/quick_filter_ignore_case.tsv"
+        )
+        .to_owned()
+    });
+    check_recording(path, matching_rows_ignoring_case);
+}
+
+/// Every code point that has another case, searched among all of them.
+#[test]
+fn finds_the_same_code_points_as_java() {
+    let recorded = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/quick_filter_case_pairs.tsv"
+    ))
+    .unwrap();
+    let mut lines = recorded.split_terminator('\n');
+    let codes: Vec<char> = lines.next().unwrap().chars().collect();
+    for required in ['\u{130}', '\u{131}', 'ß', 'ſ', '\u{212a}', '\u{10400}'] {
+        assert!(codes.contains(&required), "{required} is not recorded");
+    }
+    let mut cases = 0;
+    for line in lines {
+        let (needle, found) = line.split_once('\t').unwrap();
+        // One row of one cell for each code point, with the same prefix as the searched text
+        let prefix = if needle.chars().count() > 1 { "x" } else { "" };
+        let (mut chars, mut cell_ends) = (Vec::new(), Vec::new());
+        for code in &codes {
+            chars.extend(utf16(&format!("{prefix}{code}")));
+            cell_ends.push(chars.len() as i32);
+        }
+        let row_ends: Vec<i32> = (1..=codes.len() as i32).collect();
+        let rows = search_with(
+            matching_rows_ignoring_case,
+            &utf16(needle),
+            &chars,
+            &cell_ends,
+            &row_ends,
+        )
+        .unwrap();
+        let rows: String = rows.iter().map(|row| codes[*row as usize]).collect();
+        assert_eq!(rows, found, "{needle:?}");
+        cases += 1;
+    }
+    assert_eq!(cases, 2 * codes.len());
+}
+
+#[test]
+fn ignoring_case_keeps_unpaired_surrogates_and_checks_the_block() {
+    // A lone high surrogate, a pair and a lone low surrogate around letters
+    let chars = [
+        0xD801,
+        b'A' as u16,
+        0xD801,
+        0xDC00,
+        0xDC00,
+        b'B' as u16,
+        0xD801,
+    ];
+    let found = search_with(
+        matching_rows_ignoring_case,
+        &utf16("\u{10428}"),
+        &chars,
+        &[2, 7],
+        &[1, 2],
+    );
+    assert_eq!(found, Ok(vec![1]));
+    let a = utf16("a");
+    let broken = search_with(matching_rows_ignoring_case, &a, &a, &[2], &[1]);
+    assert!(broken.is_err());
+    let half = search_with(matching_rows_ignoring_case, &[0xD801], &a, &[1], &[1]);
+    assert!(half.is_err());
+}
+
+fn check_recording(path: String, search_in_rust: Search) {
     let recorded = fs::read_to_string(path).unwrap();
     let (mut cases, mut kept) = (0, 0);
     for line in recorded.split_terminator('\n') {
@@ -63,7 +157,7 @@ fn matches_the_java_filter() {
             row_ends.push(cell_ends.len() as i32);
         }
         let needle = utf16(&unescape(fields[0]));
-        let found = search(&needle, &chars, &cell_ends, &row_ends);
+        let found = search_with(search_in_rust, &needle, &chars, &cell_ends, &row_ends);
         assert_eq!(found.as_ref(), Ok(&expected), "{line}");
         cases += 1;
         kept += expected.len();

@@ -1,9 +1,19 @@
 //! Quick filter of loaded rows: a row stays when the text of any of its cells contains the searched text.
 //!
-//! Only the exact search is here. Ignoring case, whole words and regular expressions follow `java.util.regex`
-//! and stay in Java. Text is UTF-16 because that is what the Java client has.
+//! The exact search and the search that ignores case are here. Whole words and regular expressions follow
+//! `java.util.regex` and stay in Java. Text is UTF-16 because that is what the Java client has.
 
 use crate::{Error, ErrorCode};
+
+mod fold_table;
+
+use fold_table::FOLD;
+
+/// [`FOLD`] of the first 65536 code points as a direct lookup.
+static BMP: [u16; 0x10000] = bmp_table();
+
+/// The only text that Java compares exactly when case is ignored: a single `ß` does not find `ẞ`, a longer text does.
+const SHARP_S: u16 = 0xDF;
 
 pub struct Block<'a> {
     /// Texts of all cells one after another. Cells without a value or with an empty text may be left out.
@@ -15,6 +25,8 @@ pub struct Block<'a> {
 }
 
 /// Tells if [`matching_rows`] finds the same as the Java filter.
+///
+/// The same holds for [`matching_rows_ignoring_case`].
 ///
 /// Java compares code points, so half of a surrogate pair does not match inside of a whole pair.
 pub fn is_supported(needle: &[u16]) -> bool {
@@ -54,6 +66,63 @@ pub fn matching_rows(needle: &[u16], block: &Block, out: &mut [i32]) -> Result<u
         from = block.cell_ends[block.row_ends[row] as usize - 1] as usize;
     }
     Ok(count)
+}
+
+/// [`matching_rows`] without regard to case, as Java does it with `CASE_INSENSITIVE | UNICODE_CASE`.
+///
+/// Two code points are equal when `toLowerCase(toUpperCase(c))` of Java is the same. The full case rules of
+/// Unicode, which `str::to_lowercase` follows, give other rows.
+pub fn matching_rows_ignoring_case(
+    needle: &[u16],
+    block: &Block,
+    out: &mut [i32],
+) -> Result<usize, Error> {
+    if needle == [SHARP_S] {
+        return matching_rows(needle, block, out);
+    }
+    // Folding keeps the length of every code point, so the ends of cells stay where they are
+    let block = Block {
+        chars: &fold(block.chars),
+        ..*block
+    };
+    matching_rows(&fold(needle), &block, out)
+}
+
+/// Replaces every code point by its folded form. Unpaired surrogates pass unchanged.
+fn fold(text: &[u16]) -> Vec<u16> {
+    let mut folded: Vec<u16> = text.iter().map(|unit| BMP[*unit as usize]).collect();
+    // Code points above the BMP take two units, the table left them as they are
+    let mut index = 0;
+    while index + 1 < text.len() {
+        let (high, low) = (text[index], text[index + 1]);
+        if (0xD800..0xDC00).contains(&high) && (0xDC00..0xE000).contains(&low) {
+            let code = 0x10000 + ((u32::from(high) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+            if let Ok(found) = FOLD.binary_search_by_key(&code, |pair| pair.0) {
+                let code = FOLD[found].1 - 0x10000;
+                folded[index] = 0xD800 + (code >> 10) as u16;
+                folded[index + 1] = 0xDC00 + (code & 0x3FF) as u16;
+            }
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+    folded
+}
+
+const fn bmp_table() -> [u16; 0x10000] {
+    let mut table = [0; 0x10000];
+    let mut unit = 0;
+    while unit < table.len() {
+        table[unit] = unit as u16;
+        unit += 1;
+    }
+    let mut pair = 0;
+    while pair < FOLD.len() && FOLD[pair].0 < 0x10000 {
+        table[FOLD[pair].0 as usize] = FOLD[pair].1 as u16;
+        pair += 1;
+    }
+    table
 }
 
 fn check_ends(ends: &[i32], len: usize) -> Result<(), Error> {
