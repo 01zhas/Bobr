@@ -186,6 +186,8 @@ Olzhas's instructions come first, then this document, then the skills. Known con
 
 - One issue is one independently revertible change. Put extra findings in a new `Backlog` issue. Fix existing DBeaver bugs separately from Rust ports.
 - A missing speed gain does not stop a Rust port: Olzhas decided this on 2026-12-22. Measure and record the result, also when Rust is slower, then finish the port. Ignore older issue texts that reject a candidate below a speed threshold. Matching results, passing tests and a working rollback stay required.
+- Memory is the main gain: Olzhas decided this on 2026-12-22 and counts a 10% cut as a big win. Every port and every benchmark measures RAM together with speed: the whole process with native memory (RSS or PSS and the peak), not only the Java heap. Record both results, also when Rust uses more. 10% is a goal, not a threshold that stops a port.
+- Every progress report to Olzhas gives the approximate change of the whole application against the original DBeaver, in percent, for speed and for RAM. Take it from a measurement of the whole application and name its commit. Do not add up or pass off gains of single functions as the whole. If it is not measured yet, or the difference is within the noise, say so.
 - Until the switch to the native client is accepted, Java stays the default, and the standard build must work without Cargo and without the native library, unless the issue records Olzhas's decision to change that.
 - Do not push, open pull requests, merge or change remotes unless Olzhas asks for it. Never open pull requests to `dbeaver/dbeaver`.
 - Branches and commits use the Linear issue ID (`BOBR-12 Add CSV export tests`), not the `dbeaver/repo#issueNumber` format.
