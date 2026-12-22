@@ -33,6 +33,7 @@ command.close_all: Close all
 command.pin_tab: Pin or unpin tab
 command.navigator: Show or hide navigator
 command.log: Show or hide log
+command.value: Show or hide value panel
 command.reset_layout: Reset layout
 command.preferences: Preferences
 command.palette: Find actions
@@ -40,6 +41,7 @@ panel.navigator: Database Navigator
 panel.projects: Projects
 panel.scripts: Project Explorer
 panel.log: Log
+panel.value: Value
 editor.new: Script
 status.not_connected: not connected
 close.title: Unsaved changes

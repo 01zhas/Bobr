@@ -17,3 +17,4 @@ viewer.truncated: Загружено только начало значения,
 viewer.offset: Смещение
 viewer.selected: Выбрано
 viewer.bytes: Байт
+viewer.nothing: Ячейка не выбрана

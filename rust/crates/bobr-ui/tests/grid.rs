@@ -363,3 +363,37 @@ fn the_result_view_filters_loaded_rows_and_asks_for_the_rest(cx: &mut TestAppCon
         .collect();
     assert_eq!(conditions, ["id > 1", "id > 2", "id > 1", "", "id > 1"]);
 }
+
+#[gpui_kit::test]
+fn the_value_panel_gets_the_cell_under_the_cursor(cx: &mut TestAppContext) {
+    use bobr_ui::layout::value;
+
+    cx.update(bobr_ui::init);
+    let mut view = None;
+    let window = cx.open_window(size(px(900.), px(600.)), |window, cx| {
+        let results = cx.new(|cx| ResultsView::new(window, cx));
+        view = Some(results.clone());
+        gpui_kit::base::Root::new(results, window, cx)
+    });
+    let window = window.into();
+    let results = view.unwrap();
+    let grid = cx
+        .update_window(window, |_, window, cx| {
+            results.update(cx, |view, cx| {
+                view.show(small(), Duration::ZERO, false, window, cx)
+            })
+        })
+        .unwrap();
+    let shown = |cx: &mut TestAppContext, at: Place| {
+        cx.update(|cx| {
+            grid.update(cx, |view, cx| {
+                view.update(cx, |delegate| delegate.grid.select(at))
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| value::selected(cx).map(|draft| (draft.is_null(), draft.bytes().to_vec())))
+    };
+    assert_eq!(shown(cx, place(0, 1)), Some((false, b"b,\"q\"".to_vec())));
+    assert_eq!(shown(cx, place(1, 0)), Some((false, b"1".to_vec())));
+    assert_eq!(shown(cx, place(0, 2)), Some((true, Vec::new())));
+}

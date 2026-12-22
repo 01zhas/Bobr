@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
 use super::panels::*;
+use super::value::ValuePanel;
 use crate::i18n::{self, tr};
 use crate::results::ResultsView;
 use crate::theme;
@@ -203,6 +204,7 @@ impl MainWindow {
             area.set_center(center, window, cx);
             area.set_dock(DockPlacement::Left, left, window, cx);
             area.remove_dock(DockPlacement::Bottom, window, cx);
+            area.remove_dock(DockPlacement::Right, window, cx);
             area.set_dock_size(DockPlacement::Left, viewport.width * LEFT_SHARE, window, cx);
             if !area.is_dock_open(DockPlacement::Left) {
                 area.toggle_dock(DockPlacement::Left, window, cx);
@@ -578,6 +580,22 @@ impl MainWindow {
         });
     }
 
+    /// The Value panel takes the right side.
+    fn toggle_value(&mut self, _: &ToggleValue, window: &mut Window, cx: &mut Context<Self>) {
+        let width = window.viewport_size().width * LEFT_SHARE;
+        self.area.update(cx, |area, cx| {
+            if area.has_dock(DockPlacement::Right) {
+                area.remove_dock(DockPlacement::Right, window, cx);
+            } else {
+                let value = panel_handle(cx.new(|cx| ValuePanel::new(window, cx)));
+                let layout = DockLayout::tabs().panel_view(value, cx);
+                area.set_dock(DockPlacement::Right, layout, window, cx);
+                area.set_dock_size(DockPlacement::Right, width, window, cx);
+            }
+        });
+        self.layout_changed(cx);
+    }
+
     fn reset_layout(&mut self, _: &ResetLayout, window: &mut Window, cx: &mut Context<Self>) {
         self.default_layout(window, cx);
     }
@@ -750,6 +768,7 @@ impl Render for MainWindow {
             })
             .on_action(cx.listener(Self::toggle_navigator))
             .on_action(cx.listener(Self::toggle_log))
+            .on_action(cx.listener(Self::toggle_value))
             .on_action(cx.listener(Self::reset_layout))
             .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::preferences))

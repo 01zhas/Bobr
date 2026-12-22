@@ -22,6 +22,7 @@ actions!(
         PinTab,
         ToggleNavigator,
         ToggleLog,
+        ToggleValue,
         ResetLayout,
         Preferences,
         CommandPalette,
@@ -39,6 +40,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         let context = Some(context);
         cx.bind_keys([
             KeyBinding::new("f3", NewScript, context),
+            KeyBinding::new("f7", ToggleValue, context),
             KeyBinding::new(primary!("]"), NewScript, context),
             KeyBinding::new(primary!("o"), OpenFile, context),
             KeyBinding::new(primary!("s"), Save, context),
@@ -86,6 +88,7 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 4] {
                 None,
                 entry("command.navigator", ToggleNavigator),
                 entry("command.log", ToggleLog),
+                entry("command.value", ToggleValue),
                 entry("command.reset_layout", ResetLayout),
             ],
         ),

@@ -299,3 +299,28 @@ fn a_window_from_a_disconnected_screen_opens_on_the_first_one(cx: &mut TestAppCo
     });
     fs::remove_dir_all(root).unwrap();
 }
+
+#[gpui_kit::test]
+fn the_value_panel_shows_the_selected_value(cx: &mut TestAppContext) {
+    use bobr_ui::viewers::{Draft, Format};
+
+    setup(cx);
+    let root = directory("value");
+    let (window, main) = start(cx, &root);
+    let right = |cx: &mut TestAppContext| {
+        cx.update(|cx| main.read(cx).dock().read(cx).has_dock(DockPlacement::Right))
+    };
+    assert!(!right(cx));
+    let value = Draft::new(Some(b"{}".to_vec()), Format::Json, false);
+    cx.update(|cx| layout::value::select(Some(value), cx));
+    press(cx, window, "f7");
+    assert!(right(cx));
+    // another cell and none while the panel is open
+    cx.update(|cx| layout::value::select(Some(Draft::new(None, Format::Plain, false)), cx));
+    cx.run_until_parked();
+    cx.update(|cx| layout::value::select(None, cx));
+    cx.run_until_parked();
+    press(cx, window, "f7");
+    assert!(!right(cx));
+    let _ = fs::remove_dir_all(root);
+}

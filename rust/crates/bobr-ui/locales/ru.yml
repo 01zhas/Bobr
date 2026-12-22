@@ -32,6 +32,7 @@ command.close_all: Закрыть все
 command.pin_tab: Закрепить или открепить вкладку
 command.navigator: Показать или скрыть навигатор
 command.log: Показать или скрыть журнал
+command.value: Показать или скрыть панель значения
 command.reset_layout: Сбросить раскладку
 command.preferences: Настройки
 command.palette: Поиск действий
@@ -39,6 +40,7 @@ panel.navigator: Навигатор БД
 panel.projects: Проекты
 panel.scripts: Обозреватель проектов
 panel.log: Журнал
+panel.value: Значение
 editor.new: Скрипт
 status.not_connected: нет соединения
 close.title: Несохранённые изменения

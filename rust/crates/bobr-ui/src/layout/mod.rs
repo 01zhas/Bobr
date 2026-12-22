@@ -4,6 +4,7 @@
 pub mod commands;
 pub mod data;
 pub mod panels;
+pub mod value;
 mod window;
 
 pub use panels::{EditorPanel, Source, ToolPanel};
@@ -14,5 +15,6 @@ use gpui_kit::App;
 /// Registers the panels and key bindings. Call once, after [`crate::init`].
 pub fn init(cx: &mut App) {
     panels::register(cx);
+    value::register(cx);
     commands::bind_keys(cx);
 }

@@ -125,7 +125,22 @@ impl ResultsView {
             cx.emit(ResultsEvent::Grid(event.clone()));
         })
         .detach();
-        cx.observe(&grid, |_, _, cx| cx.notify()).detach();
+        // The Value panel follows the cursor; scrolling notifies too, so only a new value is sent
+        let mut cell = None;
+        cx.observe(&grid, move |_, grid, cx| {
+            let grid = &grid.read(cx).state.read(cx).delegate().grid;
+            let value = grid.selection.as_ref().and_then(|selection| {
+                let (row, column) = grid.cell(selection.cursor)?;
+                Some(grid.table.row(row)?.swap_remove(column))
+            });
+            if value != cell {
+                cell = value;
+                crate::layout::value::select_cell(cell.as_ref(), cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        crate::layout::value::select_cell(None, cx);
         self.grid = Some(grid.clone());
         self.elapsed = Some(elapsed);
         self.read_only = read_only;

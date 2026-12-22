@@ -17,3 +17,4 @@ viewer.truncated: Only the beginning of the value is loaded, it cannot be edited
 viewer.offset: Offset
 viewer.selected: Selected
 viewer.bytes: Bytes
+viewer.nothing: No cell is selected
