@@ -36,6 +36,8 @@ import org.jkiss.dbeaver.model.struct.DBSTypedObject;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.text.DateFormat;
+import java.text.FieldPosition;
 import java.text.Format;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -47,8 +49,8 @@ import java.util.Date;
  */
 public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
 
-    public static final ThreadLocal<SimpleDateFormat> DEFAULT_DATETIME_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("''" + DBConstants.DEFAULT_TIMESTAMP_FORMAT + "''"));
-    public static final ThreadLocal<SimpleDateFormat> DEFAULT_DATETIME_TZ_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("''" + DBConstants.DEFAULT_TIMESTAMP_TZ_FORMAT + "''"));
+    public static final ThreadLocal<SimpleDateFormat> DEFAULT_DATETIME_FORMAT = ThreadLocal.withInitial(() -> new FullFractionFormat("''" + DBConstants.DEFAULT_TIMESTAMP_FORMAT + "''"));
+    public static final ThreadLocal<SimpleDateFormat> DEFAULT_DATETIME_TZ_FORMAT = ThreadLocal.withInitial(() -> new FullFractionFormat("''" + DBConstants.DEFAULT_TIMESTAMP_TZ_FORMAT + "''"));
     public static final ThreadLocal<SimpleDateFormat> DEFAULT_DATE_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("''" + DBConstants.DEFAULT_DATE_FORMAT + "''"));
     public static final ThreadLocal<SimpleDateFormat> DEFAULT_TIME_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("''" + DBConstants.DEFAULT_TIME_FORMAT + "''"));
     public static final ThreadLocal<SimpleDateFormat> DEFAULT_TIME_TZ_FORMAT = ThreadLocal.withInitial(() -> new SimpleDateFormat("''" + DBConstants.DEFAULT_TIME_TZ_FORMAT + "''"));
@@ -311,6 +313,30 @@ public class JDBCDateTimeValueHandler extends DateTimeCustomValueHandler {
             return "0" + value;
         } else {
             return String.valueOf(value);
+        }
+    }
+
+    /**
+     * Adds the digits that {@link SimpleDateFormat} loses in a timestamp: it stops at milliseconds.
+     * Trailing zeroes are left out, because some databases reject more digits than the column has.
+     */
+    private static class FullFractionFormat extends SimpleDateFormat {
+        private static final int NANOS_PER_MILLI = 1_000_000;
+
+        FullFractionFormat(@NotNull String pattern) {
+            super(pattern);
+        }
+
+        @NotNull
+        @Override
+        public StringBuffer format(@NotNull Date date, @NotNull StringBuffer toAppendTo, @NotNull FieldPosition pos) {
+            FieldPosition millis = new FieldPosition(DateFormat.Field.MILLISECOND);
+            StringBuffer result = super.format(date, toAppendTo, millis);
+            if (date instanceof Timestamp timestamp && timestamp.getNanos() % NANOS_PER_MILLI != 0) {
+                String rest = String.valueOf(NANOS_PER_MILLI + timestamp.getNanos() % NANOS_PER_MILLI).substring(1);
+                result.insert(millis.getEndIndex(), rest.replaceAll("0+$", ""));
+            }
+            return result;
         }
     }
 

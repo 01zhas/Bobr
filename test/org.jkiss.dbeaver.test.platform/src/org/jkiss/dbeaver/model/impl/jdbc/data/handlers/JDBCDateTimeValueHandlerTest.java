@@ -33,6 +33,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.sql.Timestamp;
@@ -41,6 +42,7 @@ import java.text.FieldPosition;
 import java.text.Format;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.Date;
 import java.util.TimeZone;
@@ -154,6 +156,46 @@ public class JDBCDateTimeValueHandlerTest extends DBeaverUnitTest {
         Assertions.assertEquals(
             "'2007-05-08 12:35:29.123'",
             handler.getValueDisplayString(column, Timestamp.valueOf("2007-05-08 12:35:29.123"), DBDDisplayFormat.NATIVE)
+        );
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "2007-05-08 12:35:29, .000",
+        "2007-05-08 12:35:29.1, .100",
+        "2007-05-08 12:35:29.123, .123",
+        "2007-05-08 12:35:29.1234, .1234",
+        "2007-05-08 12:35:29.000001, .000001",
+        "2007-05-08 12:35:29.123456, .123456",
+        "2007-05-08 12:35:29.1234567, .1234567",
+        "2007-05-08 12:35:29.123000001, .123000001",
+        "1969-12-31 23:59:59.999999999, .999999999",
+    })
+    public void keepsAllDigitsOfFraction(@NotNull String text, @NotNull String fraction) {
+        Timestamp value = Timestamp.valueOf(text);
+        String expected = "'" + text.substring(0, 19) + fraction;
+        for (Object source : new Object[]{value, value.toLocalDateTime()}) {
+            when(column.getTypeID()).thenReturn(Types.TIMESTAMP);
+            Assertions.assertEquals(expected + "'", handler.getValueDisplayString(column, source, DBDDisplayFormat.NATIVE));
+
+            when(column.getTypeID()).thenReturn(Types.TIMESTAMP_WITH_TIMEZONE);
+            String zoned = handler.getValueDisplayString(column, source, DBDDisplayFormat.NATIVE);
+            Assertions.assertTrue(zoned.startsWith(expected + " "), zoned);
+        }
+    }
+
+    @Test
+    public void temporalAccessorKeepsAllDigitsOfFraction() {
+        JDBCTemporalAccessorValueHandler temporalHandler = new JDBCTemporalAccessorValueHandler(settings);
+        when(column.getTypeID()).thenReturn(Types.TIMESTAMP_WITH_TIMEZONE);
+        Assertions.assertEquals(
+            "'2007-05-08 12:35:29.1234567 +1215'",
+            temporalHandler.getValueDisplayString(column, OFFSET_VALUE, DBDDisplayFormat.NATIVE)
+        );
+        when(column.getTypeID()).thenReturn(Types.TIMESTAMP);
+        Assertions.assertEquals(
+            "'2007-05-08 12:35:00.000'",
+            temporalHandler.getValueDisplayString(column, LocalDateTime.of(2007, 5, 8, 12, 35), DBDDisplayFormat.NATIVE)
         );
     }
 

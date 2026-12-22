@@ -37,6 +37,8 @@ import java.sql.Types;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 
 /**
@@ -47,8 +49,8 @@ public class JDBCTemporalAccessorValueHandler extends TemporalAccessorValueHandl
     public static final DateTimeFormatter DEFAULT_DATE_FORMAT = DateTimeFormatter.ofPattern("''" + DBConstants.DEFAULT_DATE_FORMAT + "''");
     public static final DateTimeFormatter DEFAULT_TIME_FORMAT = DateTimeFormatter.ofPattern("''" + DBConstants.DEFAULT_TIME_FORMAT + "''");
     public static final DateTimeFormatter DEFAULT_TIME_TZ_FORMAT = DateTimeFormatter.ofPattern("''" + DBConstants.DEFAULT_TIME_TZ_FORMAT + "''");
-    public static final DateTimeFormatter DEFAULT_TIMESTAMP_FORMAT = DateTimeFormatter.ofPattern("''" + DBConstants.DEFAULT_TIMESTAMP_FORMAT + "''");
-    public static final DateTimeFormatter DEFAULT_TIMESTAMP_TZ_FORMAT = DateTimeFormatter.ofPattern("''" + DBConstants.DEFAULT_TIMESTAMP_TZ_FORMAT + "''");
+    public static final DateTimeFormatter DEFAULT_TIMESTAMP_FORMAT = timestampFormat(DBConstants.DEFAULT_TIMESTAMP_FORMAT);
+    public static final DateTimeFormatter DEFAULT_TIMESTAMP_TZ_FORMAT = timestampFormat(DBConstants.DEFAULT_TIMESTAMP_TZ_FORMAT);
 
     public JDBCTemporalAccessorValueHandler(DBDFormatSettings formatSettings)
     {
@@ -114,6 +116,20 @@ public class JDBCTemporalAccessorValueHandler extends TemporalAccessorValueHandl
             }
         }
         return super.getValueDisplayString(column, value, format);
+    }
+
+    /**
+     * Makes an SQL literal format with all digits of the fraction, not only the milliseconds of the pattern
+     */
+    @NotNull
+    private static DateTimeFormatter timestampFormat(@NotNull String pattern) {
+        String millis = ".SSS";
+        int start = pattern.indexOf(millis);
+        return new DateTimeFormatterBuilder()
+            .appendPattern("''" + pattern.substring(0, start))
+            .appendFraction(ChronoField.NANO_OF_SECOND, 3, 9, true)
+            .appendPattern(pattern.substring(start + millis.length()) + "''")
+            .toFormatter();
     }
 
     @Nullable
