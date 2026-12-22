@@ -12,12 +12,12 @@ P = "org.jkiss.dbeaver."
 
 
 class CoverageTest(unittest.TestCase):
-    def errors_after(self, edit):
-        """Errors for a copy of the map with edit() applied to its lines."""
+    def errors_after(self, edit, file="map.tsv"):
+        """Errors for a copy of the map with edit() applied to the lines of one file."""
         with tempfile.TemporaryDirectory() as tmp:
-            for name in ("map.tsv", "scenarios.tsv"):
+            for name in ("map.tsv", "extension-points.tsv", "scenarios.tsv"):
                 shutil.copy(HERE / name, tmp)
-            path = Path(tmp) / "map.tsv"
+            path = Path(tmp) / file
             lines = path.read_text(encoding="utf-8").splitlines()
             path.write_text("\n".join(edit(lines)) + "\n", encoding="utf-8")
             return check_coverage.check(ROOT, Path(tmp))[-1]
@@ -53,6 +53,15 @@ class CoverageTest(unittest.TestCase):
                          self.edit_row(P + "ext.wmi", "state", "rust"))
         self.assertEqual([f"bundle {P}ext.wmi: Rust check no/such.rs does not exist"],
                          self.edit_row(P + "ext.wmi", "checks", "no/such.rs"))
+
+    def test_extension_points_need_a_known_fate_and_a_row(self):
+        def edit(lines):
+            return [line.replace("\texporter\t", "\tmagic\t") for line in lines
+                    if not line.startswith("org.jkiss.dbeaver.task\t")]
+        self.assertEqual(
+            ["extension point org.jkiss.dbeaver.dataTransfer: unknown fate 'magic'",
+             "extension point org.jkiss.dbeaver.task: is in the tree but not in extension-points.tsv"],
+            self.errors_after(edit, "extension-points.tsv"))
 
 
 if __name__ == "__main__":
