@@ -190,6 +190,11 @@ struct Shared(Entity<Connections>);
 
 impl Global for Shared {}
 
+/// The active connection, if there is one.
+pub fn active(cx: &App) -> Option<Arc<Active>> {
+    cx.try_global::<Shared>()?.0.read(cx).active()
+}
+
 /// The one [`Connections`] of the application.
 pub fn global(cx: &mut App) -> Entity<Connections> {
     if let Some(shared) = cx.try_global::<Shared>() {

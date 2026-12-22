@@ -1,0 +1,751 @@
+//! The SQL console of the window: the connection of the toolbar, running the statement or the
+//! script of the active editor, cancel, the result below and the transaction.
+//!
+//! Calls of the worker block, so each one runs on a background task. One runs at a time.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use bobr_data::{Table, Value};
+use bobr_jdbc::execution::{Event, Execution, Transaction, transaction};
+use bobr_jdbc::script::{Connection as Statements, next_page};
+use bobr_providers::Password;
+use bobr_sql::analysis::Grammar;
+use bobr_sql::script::{Finish, Host, Outcome, Risk, Runner, Status, Stop, Target, Variables};
+use bobr_sql::{Options, Splitter};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::Dialog;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, WeakEntity, Window};
+
+use super::super::commands::*;
+use super::super::toolbar::Session;
+use super::{MainWindow, Source};
+use crate::connection::{self, Active, Java, Profile};
+use crate::grid::{Grid, GridEvent, GridView};
+use crate::i18n::tr;
+use crate::results::{self, ResultsEvent, ResultsView};
+
+/// How long a commit or rollback may take before the worker is stopped.
+const TRANSACTION_WAIT: Duration = Duration::from_secs(60);
+/// Bytes of loaded pages of one result, BOBR-81.
+const TABLE_LIMIT: usize = 256 << 20;
+
+pub(super) struct Console {
+    java: Java,
+    /// Counts the connections, so that late answers of an earlier one are dropped.
+    generation: u64,
+    operation: u64,
+    auto_commit: bool,
+    /// Statements sent in the open transaction of a user who commits by hand.
+    pending: usize,
+    /// Raised to cancel the running work; `None` when nothing runs.
+    running: Option<Arc<AtomicBool>>,
+    /// The result which still has rows, and its statement.
+    open: Option<Execution>,
+    /// The statement of the shown result, without the filter.
+    shown: Option<String>,
+    /// The statement which stays [`Console::shown`] while its filtered form runs.
+    base: Option<String>,
+    grid: WeakEntity<GridView>,
+    results: Option<WeakEntity<ResultsView>>,
+    variables: Variables,
+}
+
+impl Console {
+    pub(super) fn new(java: Java) -> Self {
+        Self {
+            java,
+            generation: 0,
+            operation: 0,
+            auto_commit: true,
+            pending: 0,
+            running: None,
+            open: None,
+            shown: None,
+            base: None,
+            grid: WeakEntity::new_invalid(),
+            results: None,
+            variables: Variables::default(),
+        }
+    }
+
+    pub(super) fn pending(&self) -> usize {
+        self.pending
+    }
+}
+
+fn password_dialog(
+    dialog: Dialog,
+    title: String,
+    field: &Entity<InputState>,
+    ok: impl Fn(&mut Window, &mut App) + Clone + 'static,
+) -> Dialog {
+    let button = |id: &'static str, key: &str| Button::new(id).label(tr(key));
+    let connect = ok.clone();
+    dialog
+        .title(title)
+        .child(
+            v_flex()
+                .gap_1()
+                .child(tr("console.password"))
+                .child(Input::new(field)),
+        )
+        .on_ok(move |_, window, cx| {
+            ok(window, cx);
+            false
+        })
+        .footer(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .child(
+                    button("connect", "command.connect")
+                        .primary()
+                        .on_click(move |_, window, cx| connect(window, cx)),
+                )
+                .child(
+                    button("cancel", "button.cancel")
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+        )
+}
+
+/// What one run brought back.
+#[derive(Default)]
+struct Ran {
+    /// Names and rows of the last statement which gave a result, and that statement.
+    result: Option<(Vec<String>, Vec<Vec<Value>>, String)>,
+    open: Option<Execution>,
+    messages: Vec<String>,
+    /// Statements which reached the database.
+    sent: usize,
+    operation: u64,
+}
+
+/// What a run is asked to do.
+struct Job {
+    text: String,
+    target: Target,
+    /// The user has said yes to the dangerous statements.
+    approved: bool,
+    page_rows: u64,
+    /// The number of the last statement sent before.
+    operation: u64,
+}
+
+/// The [`Host`] of a run on the background task.
+struct Sender<'a> {
+    statements: Statements<'a>,
+    cancel: &'a AtomicBool,
+    /// The user has said yes to the dangerous statements.
+    approved: bool,
+    asked: bool,
+    ran: Ran,
+}
+
+impl Host for Sender<'_> {
+    fn confirm(&mut self, _: &[Risk]) -> bool {
+        self.asked = !self.approved;
+        self.approved
+    }
+
+    fn execute(&mut self, sql: &str) -> Outcome {
+        if let Some(mut before) = self.ran.open.take() {
+            before.close();
+        }
+        let mut names: Option<Vec<String>> = None;
+        let mut rows = Vec::new();
+        let messages = &mut self.ran.messages;
+        let cancel = self.cancel;
+        let (outcome, open) =
+            self.statements
+                .execute_open(
+                    sql,
+                    &|| cancel.load(Ordering::Relaxed),
+                    &mut |event| match event {
+                        Event::Columns(columns) => {
+                            names = Some(columns.into_iter().map(|c| c.name).collect());
+                        }
+                        Event::Rows(page) => rows.extend(page),
+                        Event::Warnings(warnings) => messages.extend(warnings.0),
+                        _ => {}
+                    },
+                );
+        self.ran.sent += 1;
+        self.ran.open = open;
+        if let Some(names) = names {
+            self.ran.result = Some((names, rows, sql.to_owned()));
+        }
+        outcome
+    }
+
+    fn echo(&mut self, text: &str) {
+        self.ran.messages.push(text.to_owned());
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+/// The script, or what of it `target` names, on the connection. `None` when the user has to say
+/// yes first: then nothing was sent.
+fn run(active: &Active, job: &Job, variables: &mut Variables, cancel: &AtomicBool) -> Option<Ran> {
+    let dialect = active.driver.dialect.unwrap_or(bobr_sql::Dialect::Basic);
+    let splitter = Splitter::new(dialect, Options::default());
+    let runner = Runner {
+        splitter: &splitter,
+        dialect,
+        settings: Default::default(),
+    };
+    let mut host = Sender {
+        statements: Statements {
+            worker: &active.worker,
+            session: active.session,
+            generation: active.generation,
+            operation: job.operation,
+            grammar: Grammar::from(dialect),
+            page_rows: job.page_rows,
+        },
+        cancel,
+        approved: job.approved,
+        asked: false,
+        ran: Ran::default(),
+    };
+    let report = runner.run(&job.text, &job.target, variables, &mut host);
+    if host.asked {
+        return None;
+    }
+    host.ran.operation = host.statements.operation;
+    let mut ran = host.ran;
+    for step in &report.steps {
+        match &step.status {
+            Status::Completed {
+                updated: Some(count),
+            } => ran
+                .messages
+                .push(format!("{}: {count}", tr("console.updated"))),
+            Status::Failed(failure) => ran.messages.push(failure.message.clone()),
+            Status::Unknown(message) => ran
+                .messages
+                .push(format!("{} {message}", tr("console.unknown"))),
+            Status::Canceled => ran.messages.push(tr("console.canceled")),
+            _ => {}
+        }
+    }
+    if report.stopped == Some(Stop::Canceled) && report.steps.is_empty() {
+        ran.messages.push(tr("console.canceled"));
+    }
+    // Nothing else is asked of a script about its end with the default settings
+    debug_assert_eq!(report.finish, Finish::Leave);
+    Some(ran)
+}
+
+impl MainWindow {
+    /// What the toolbar shows: the choice of the user, or else the connection of the script, and
+    /// the state of the connection which is open.
+    pub fn session_shown(&self, cx: &App) -> Session {
+        let mut session = self.session.clone();
+        session.connection = session.connection.or_else(|| Self::linked(cx));
+        if let Some(active) = connection::active(cx) {
+            session.connected = session.connection.as_ref() == Some(&active.name);
+            session.auto_commit = self.console.auto_commit || !session.connected;
+            session.pending = if session.connected {
+                self.console.pending
+            } else {
+                0
+            };
+        }
+        session
+    }
+
+    /// The connection the active script is linked to.
+    fn linked(cx: &App) -> Option<String> {
+        match &Self::active_editor(cx)?.read(cx).source {
+            Source::Script { project, path } => Self::data(cx).connection_of(project, path),
+            _ => None,
+        }
+    }
+
+    fn chosen_profile(&self, cx: &App) -> Option<Profile> {
+        let name = self.session_shown(cx).connection?;
+        let project = match Self::active_editor(cx).map(|e| e.read(cx).source.clone()) {
+            Some(Source::Script { project, .. }) => Some(project),
+            _ => Self::data(cx).projects().into_iter().next(),
+        };
+        let mut profiles = Self::data(cx).profiles().into_iter();
+        profiles.find(|p| p.name == name && project.as_ref().is_none_or(|x| *x == p.project))
+    }
+
+    /// Whether work runs now; then the user is told to wait.
+    fn busy(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let busy = self.console.running.is_some();
+        if busy {
+            self.report(tr("console.busy"), window, cx);
+        }
+        busy
+    }
+
+    /// An open transaction is not dropped by itself.
+    fn held(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let held = self.console.pending > 0;
+        if held {
+            self.report(tr("console.commit_first"), window, cx);
+        }
+        held
+    }
+
+    pub(super) fn connect(&mut self, _: &Connect, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy(window, cx) || self.held(window, cx) {
+            return;
+        }
+        let Some(profile) = self.chosen_profile(cx) else {
+            self.report(tr("console.no_profile"), window, cx);
+            return;
+        };
+        let password = cx.new(|cx| InputState::new(window, cx));
+        password.update(cx, |input, cx| input.set_masked(true, window, cx));
+        let this = cx.weak_entity();
+        let title = format!("{} {}", tr("command.connect"), profile.name);
+        let field = password.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (this, profile, password) = (this.clone(), profile.clone(), field.clone());
+            let ok = move |window: &mut Window, cx: &mut gpui_kit::App| {
+                let typed = password.read(cx).value().to_string();
+                window.close_dialog(cx);
+                let typed = (!typed.is_empty()).then_some(Password(typed));
+                _ = this.update(cx, |this, cx| {
+                    this.open_connection(profile.clone(), typed, window, cx)
+                });
+            };
+            password_dialog(dialog, title.clone(), &field, ok)
+        });
+        password.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    fn open_connection(
+        &mut self,
+        profile: Profile,
+        password: Option<Password>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.drop_result();
+        self.console.generation += 1;
+        let generation = self.console.generation;
+        let java = self.console.java.clone();
+        self.console.running = Some(Arc::default());
+        let task =
+            cx.background_spawn(
+                async move { connection::open(&java, &profile, password, generation) },
+            );
+        cx.spawn_in(window, async move |this, cx| {
+            let opened = task.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                this.console.running = None;
+                match opened {
+                    Ok(active) => {
+                        this.console.auto_commit = true;
+                        this.console.pending = 0;
+                        this.session.connection = Some(active.name.clone());
+                        this.log(format!("{} {}", tr("console.connected"), active.name), cx);
+                        connection::global(cx).update(cx, |all, cx| all.set(Some(active), cx));
+                    }
+                    Err(message) => this.report(message, window, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn disconnect(
+        &mut self,
+        _: &Disconnect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy(window, cx) || self.held(window, cx) {
+            return;
+        }
+        self.drop_result();
+        self.console.generation += 1;
+        connection::global(cx).update(cx, |all, cx| all.set(None, cx));
+        self.session.connected = false;
+        cx.notify();
+    }
+
+    pub(super) fn reconnect(&mut self, _: &Reconnect, window: &mut Window, cx: &mut Context<Self>) {
+        self.connect(&Connect, window, cx);
+    }
+
+    /// Forgets the rows which were not read; the shown ones stay.
+    fn drop_result(&mut self) {
+        if let Some(mut open) = self.console.open.take() {
+            open.close();
+        }
+    }
+
+    pub(super) fn execute_statement(
+        &mut self,
+        _: &Execute,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.execute(false, window, cx);
+    }
+
+    pub(super) fn execute_script(
+        &mut self,
+        _: &ExecuteScript,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.execute(true, window, cx);
+    }
+
+    pub(super) fn cancel_query(&mut self, _: &CancelQuery, _: &mut Window, _: &mut Context<Self>) {
+        if let Some(cancel) = &self.console.running {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The selection, else the statement at the cursor or the whole script.
+    fn execute(&mut self, script: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = Self::active_editor(cx) else {
+            return;
+        };
+        let state = editor.read(cx).state.read(cx);
+        let text = state.value().to_string();
+        // The runner counts in UTF-16 code units, the editor in bytes
+        let units = |to: usize| text.get(..to).map_or(0, |t| t.encode_utf16().count());
+        let selected = state.selected_range();
+        let target = if !selected.is_empty() {
+            Target::Selection(units(selected.start)..units(selected.end))
+        } else if script {
+            Target::Script
+        } else {
+            Target::Current(units(state.cursor()))
+        };
+        self.console.base = None;
+        self.send(text, target, false, window, cx);
+    }
+
+    fn send(
+        &mut self,
+        text: String,
+        target: Target,
+        approved: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy(window, cx) || self.unsaved_rows(window, cx) {
+            return;
+        }
+        let shown = self.session_shown(cx);
+        let Some(active) = connection::active(cx).filter(|_| shown.connected) else {
+            self.connect(&Connect, window, cx);
+            return;
+        };
+        self.drop_result();
+        let results = self.results_view(window, cx);
+        let page_rows = results.read(cx).fetch_size(cx) as u64;
+        let job = Job {
+            text,
+            target,
+            approved,
+            page_rows,
+            operation: self.console.operation,
+        };
+        let mut variables = self.console.variables.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.console.running = Some(cancel.clone());
+        let again = (job.text.clone(), job.target.clone());
+        let started = Instant::now();
+        let task = cx.background_spawn(async move {
+            let ran = run(&active, &job, &mut variables, &cancel);
+            (ran, variables)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (ran, variables) = task.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                this.console.running = None;
+                match ran {
+                    Some(ran) => {
+                        this.console.variables = variables;
+                        this.finished(ran, started.elapsed(), window, cx);
+                    }
+                    None => this.confirm_dangerous(again, window, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn confirm_dangerous(
+        &mut self,
+        (text, target): (String, Target),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (this, text, target) = (this.clone(), text.clone(), target.clone());
+            alert
+                .title(tr("console.danger_title"))
+                .description(tr("console.danger_text"))
+                .ok_text(tr("command.execute"))
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    let (text, target) = (text.clone(), target.clone());
+                    let this = this.clone();
+                    window.defer(cx, move |window, cx| {
+                        _ = this.update(cx, |this, cx| this.send(text, target, true, window, cx));
+                    });
+                    true
+                })
+        });
+    }
+
+    fn finished(
+        &mut self,
+        ran: Ran,
+        elapsed: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.console.operation = ran.operation;
+        if !self.console.auto_commit {
+            self.console.pending += ran.sent;
+        }
+        self.console.open = ran.open;
+        // the last message is shown, all are kept in the log
+        let last = ran.messages.last().cloned();
+        for message in ran.messages {
+            self.log(message, cx);
+        }
+        let Some((names, rows, sql)) = ran.result else {
+            if let Some(last) = last {
+                window.push_notification(last, cx);
+            }
+            return;
+        };
+        let mut table = Table::new(names.len(), TABLE_LIMIT);
+        if table.append(rows).is_err() {
+            self.drop_result();
+            self.report(tr("console.too_large"), window, cx);
+            return;
+        }
+        if self.console.open.is_none() {
+            table.finish();
+        }
+        self.console.shown = Some(self.console.base.take().unwrap_or(sql));
+        let more = self.console.open.is_some();
+        let results = self.results_view(window, cx);
+        let grid = results.update(cx, |view, cx| {
+            view.show(Grid::new(table, names), elapsed, true, window, cx)
+        });
+        grid.update(cx, |grid, cx| grid.update(cx, |d| d.more = more));
+        self.console.grid = grid.downgrade();
+    }
+
+    /// The result panel, opened if it was closed, and heard once.
+    fn results_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<ResultsView> {
+        let view = match results::current(cx) {
+            Some(view) => view,
+            None => {
+                self.open_lower(window, cx);
+                results::current(cx).expect("the lower area holds the results")
+            }
+        };
+        if self.console.results.as_ref() != Some(&view.downgrade()) {
+            cx.subscribe_in(&view, window, |this, _, event, window, cx| {
+                this.result_event(event, window, cx)
+            })
+            .detach();
+            self.console.results = Some(view.downgrade());
+        }
+        view
+    }
+
+    fn unsaved_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let unsaved = self.console.grid.upgrade().is_some_and(|grid| {
+            let delegate = grid.read(cx).state.read(cx).delegate();
+            delegate.grid.table.is_dirty()
+        });
+        if unsaved {
+            self.report(tr("console.unsaved_rows"), window, cx);
+        }
+        unsaved
+    }
+
+    fn result_event(&mut self, event: &ResultsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            ResultsEvent::FetchMore | ResultsEvent::Grid(GridEvent::NeedRows) => {
+                self.fetch(false, window, cx)
+            }
+            ResultsEvent::FetchAll => self.fetch(true, window, cx),
+            ResultsEvent::Refresh => self.query_again(String::new(), window, cx),
+            ResultsEvent::Filter(condition) => self.query_again(condition.clone(), window, cx),
+            ResultsEvent::Grid(GridEvent::EditRefused(message)) => {
+                self.report(message.clone(), window, cx)
+            }
+            _ => {}
+        }
+    }
+
+    /// Runs the statement of the shown result again, under an SQL condition on its rows.
+    fn query_again(&mut self, condition: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sql) = self.console.shown.clone() else {
+            return;
+        };
+        let text = if condition.trim().is_empty() {
+            sql.clone()
+        } else {
+            // On lines of their own, so that a comment at the end of either does not eat the rest
+            format!("SELECT * FROM (\n{sql}\n) AS bobr_filter WHERE (\n{condition}\n)")
+        };
+        let end = text.encode_utf16().count();
+        // Refreshing again filters the statement itself, not the filtered one
+        self.console.base = Some(sql);
+        // As one statement: a selection of the whole text
+        self.send(text, Target::Selection(0..end), false, window, cx);
+    }
+
+    fn fetch(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.console.running.is_some() {
+            return;
+        }
+        let (Some(open), Some(sql)) = (self.console.open.take(), self.console.shown.clone()) else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.console.running = Some(cancel.clone());
+        let task = cx.background_spawn(async move {
+            let mut rows = Vec::new();
+            let mut open = Some(open);
+            let mut outcome = Outcome::Canceled;
+            while let Some(execution) = open.take() {
+                let cancelled = || cancel.load(Ordering::Relaxed);
+                (outcome, open) = next_page(&sql, execution, &cancelled, &mut |event| {
+                    if let Event::Rows(page) = event {
+                        rows.extend(page);
+                    }
+                });
+                if !all || cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+            (rows, open, outcome)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (rows, open, outcome) = task.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                this.console.running = None;
+                this.console.open = open;
+                let more = this.console.open.is_some();
+                let mut refused = false;
+                if let Some(grid) = this.console.grid.upgrade() {
+                    grid.update(cx, |grid, cx| {
+                        grid.update(cx, |delegate| {
+                            delegate.more = more;
+                            refused = delegate.grid.table.append(rows).is_err();
+                        })
+                    });
+                }
+                if refused {
+                    this.drop_result();
+                    this.report(tr("console.too_large"), window, cx);
+                }
+                match outcome {
+                    Outcome::Failed(failure) => this.report(failure.message, window, cx),
+                    Outcome::Unknown(message) => this.report(message, window, cx),
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn commit(&mut self, _: &Commit, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_transaction(Transaction::Commit, window, cx);
+    }
+
+    pub(super) fn rollback(&mut self, _: &Rollback, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_transaction(Transaction::Rollback, window, cx);
+    }
+
+    pub(super) fn auto_commit(
+        &mut self,
+        _: &AutoCommit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.end_transaction(Transaction::AutoCommit(true), window, cx);
+    }
+
+    pub(super) fn manual_commit(
+        &mut self,
+        _: &ManualCommit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.end_transaction(Transaction::AutoCommit(false), window, cx);
+    }
+
+    fn end_transaction(
+        &mut self,
+        action: Transaction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy(window, cx) {
+            return;
+        }
+        let Some(active) = connection::active(cx) else {
+            return;
+        };
+        // The database closes its cursors with the transaction
+        self.drop_result();
+        if let Some(grid) = self.console.grid.upgrade() {
+            grid.update(cx, |grid, cx| grid.update(cx, |d| d.more = false));
+        }
+        self.console.running = Some(Arc::default());
+        let task = cx.background_spawn(async move {
+            transaction(&active.worker, active.session, action, TRANSACTION_WAIT)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = task.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                this.console.running = None;
+                match done {
+                    Ok(()) => {
+                        this.console.pending = 0;
+                        if let Transaction::AutoCommit(on) = action {
+                            this.console.auto_commit = on;
+                        }
+                        this.log(format!("{action:?}"), cx);
+                    }
+                    Err((outcome, problem)) => {
+                        let reason = match problem {
+                            bobr_jdbc::execution::Problem::Database(failure) => failure.message.0,
+                            bobr_jdbc::execution::Problem::Worker(gone) => gone.error.to_string(),
+                        };
+                        this.report(format!("{action:?} ({outcome:?}): {reason}"), window, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}

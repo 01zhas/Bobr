@@ -171,6 +171,16 @@ impl Data {
         self.store.state().unwrap_or_default()
     }
 
+    /// The folder of everything the client keeps.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The connection profiles of all projects.
+    pub fn profiles(&self) -> Vec<crate::connection::Profile> {
+        crate::connection::profiles(&self.state())
+    }
+
     /// Names of the connections of a project, in name order.
     pub fn connections(&self, project: &str) -> Vec<String> {
         let state = self.state();

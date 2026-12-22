@@ -36,6 +36,9 @@ actions!(
         AutoCommit,
         ManualCommit,
         TransactionLog,
+        Execute,
+        ExecuteScript,
+        CancelQuery,
     ]
 );
 
@@ -49,6 +52,10 @@ pub(crate) fn bind_keys(cx: &mut App) {
         let context = Some(context);
         cx.bind_keys([
             KeyBinding::new("f3", NewScript, context),
+            // The keys of `org.jkiss.dbeaver.ui.editors.sql`
+            KeyBinding::new("ctrl-enter", Execute, context),
+            KeyBinding::new("alt-x", ExecuteScript, context),
+            KeyBinding::new("ctrl-.", CancelQuery, context),
             KeyBinding::new("f7", ToggleValue, context),
             KeyBinding::new(primary!("]"), NewScript, context),
             KeyBinding::new(primary!("o"), OpenFile, context),
@@ -109,6 +116,10 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
                 entry("command.connect", Connect),
                 entry("command.reconnect", Reconnect),
                 entry("command.disconnect", Disconnect),
+                None,
+                entry("command.execute", Execute),
+                entry("command.execute_script", ExecuteScript),
+                entry("command.cancel_query", CancelQuery),
                 None,
                 entry("command.commit", Commit),
                 entry("command.rollback", Rollback),

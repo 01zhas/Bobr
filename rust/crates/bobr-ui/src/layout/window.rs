@@ -16,6 +16,8 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
+mod console;
+
 use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
 use super::panels::*;
@@ -36,6 +38,7 @@ pub struct MainWindow {
     focus: FocusHandle,
     settings: Settings,
     session: Session,
+    console: console::Console,
     save_layout: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -43,6 +46,7 @@ pub struct MainWindow {
 impl MainWindow {
     /// The window of the workspace in `data`, as it was left.
     pub fn new(data: Data, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let java = crate::connection::Java::from_environment(data.root());
         let data = Rc::new(data);
         let settings = data.settings();
         apply(&settings, window, cx);
@@ -90,6 +94,7 @@ impl MainWindow {
             focus,
             settings,
             session: Session::default(),
+            console: console::Console::new(java),
             save_layout: None,
             _subscriptions: subscriptions,
         };
@@ -279,14 +284,21 @@ impl MainWindow {
     /// Whether the window may close now. With unsaved text it asks first.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.persist(window, cx);
-        if Self::unsaved(cx) == 0 {
+        // An open transaction would be rolled back with the worker
+        let pending = self.console.pending() > 0;
+        if Self::unsaved(cx) == 0 && !pending {
             return true;
         }
         if !window.has_active_dialog(cx) {
-            window.open_alert_dialog(cx, |alert, _, _| {
+            let text = if pending {
+                "console.quit_transaction"
+            } else {
+                "quit.text"
+            };
+            window.open_alert_dialog(cx, move |alert, _, _| {
                 alert
                     .title(tr("quit.title"))
-                    .description(tr("quit.text"))
+                    .description(tr(text))
                     .ok_text(tr("command.quit"))
                     .show_cancel(true)
                     .on_ok(|_, _, cx| {
@@ -741,12 +753,15 @@ impl MainWindow {
             Source::Script { project, path } => data.connection_of(project, path),
             _ => None,
         };
+        let session = self.session_shown(cx);
+        let off = tr("status.not_connected");
         format!(
             "{}  ·  {}",
             editor.source.location(),
-            match connection {
-                Some(name) => format!("{name} ({})", tr("status.not_connected")),
-                None => tr("status.not_connected"),
+            match session.connection.or(connection) {
+                Some(name) if session.connected => name,
+                Some(name) => format!("{name} ({off})"),
+                None => off,
             },
         )
     }
@@ -794,9 +809,19 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::preferences))
             .on_action(cx.listener(Self::quit))
+            .on_action(cx.listener(Self::connect))
+            .on_action(cx.listener(Self::reconnect))
+            .on_action(cx.listener(Self::disconnect))
+            .on_action(cx.listener(Self::execute_statement))
+            .on_action(cx.listener(Self::execute_script))
+            .on_action(cx.listener(Self::cancel_query))
+            .on_action(cx.listener(Self::commit))
+            .on_action(cx.listener(Self::rollback))
+            .on_action(cx.listener(Self::auto_commit))
+            .on_action(cx.listener(Self::manual_commit))
             .child(div().h_7().w_full().child(self.menu_bar.clone()))
             .child(toolbar(
-                &self.session,
+                &self.session_shown(cx),
                 Self::connections(cx),
                 Self::active_editor(cx).is_some(),
                 cx,

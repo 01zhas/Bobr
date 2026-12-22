@@ -1,0 +1,156 @@
+//! The SQL console on a real database, through the commands of the window.
+//!
+//! `BOBR_JDBC_WORKER` (classes of the worker), `BOBR_JDBC_DRIVERS` (folder with the PostgreSQL
+//! driver), `BOBR_PG_PORT` and `BOBR_PG_USER` of a local server which trusts the user.
+
+// No glob import of `gpui_kit`: `gpui_kit::test` would replace the `#[test]` of its own macro
+use std::fs;
+
+use bobr_ui::connection::{self, Java};
+use bobr_ui::layout::{self, MainWindow, Source, commands, data::Data};
+use bobr_ui::results;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::prelude::*;
+use gpui_kit::{Action, AnyWindowHandle, Entity, TestAppContext, px, size};
+
+fn dispatch(cx: &mut TestAppContext, window: AnyWindowHandle, action: impl Action) {
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_action(action.boxed_clone(), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// Replaces the text of the active editor and runs it as a script.
+fn script(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
+    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_input(window, text);
+    cx.run_until_parked();
+    dispatch(cx, window, commands::ExecuteScript);
+}
+
+fn rows(cx: &mut TestAppContext) -> Vec<Vec<String>> {
+    cx.update(|cx| {
+        let view = results::current(cx).expect("the results");
+        let grid = view.read(cx).grid().expect("a result").clone();
+        let grid = &grid.read(cx).state.read(cx).delegate().grid;
+        (0..grid.rows())
+            .map(|row| {
+                let id = grid.table.order()[row];
+                let values = grid.table.row(id).expect("a loaded row");
+                values.iter().map(|v| format!("{v:?}")).collect()
+            })
+            .collect()
+    })
+}
+
+fn pending(cx: &mut TestAppContext, main: &Entity<MainWindow>) -> (bool, usize) {
+    cx.update(|cx| {
+        let session = main.read(cx).session_shown(cx);
+        (session.connected, session.pending)
+    })
+}
+
+#[gpui_kit::test]
+#[ignore = "needs a JDBC worker and a PostgreSQL server, see the module comment"]
+fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        bobr_ui::init(cx);
+        layout::init(cx);
+    });
+    let port = std::env::var("BOBR_PG_PORT").unwrap_or_else(|_| "5432".into());
+    let user = std::env::var("BOBR_PG_USER").expect("BOBR_PG_USER");
+    let root = std::env::temp_dir().join(format!("bobr-console-{}", Data::buffer_id()));
+    fs::create_dir_all(root.join("workspace")).unwrap();
+    let state = serde_json::json!({"version": 1, "projects": {"General": {"profiles": {
+        "p1": {"name": "local", "driver": "postgres-jdbc", "configuration": {
+            "host": "localhost", "port": port, "database": "postgres", "user": user}},
+    }}}});
+    fs::write(root.join("workspace/state.json"), state.to_string()).unwrap();
+
+    let data = Data::open(&root).unwrap();
+    let profile = data.profiles().remove(0);
+    let java = Java::from_environment(data.root());
+    let mut main = None;
+    let window = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| MainWindow::new(data, window, cx));
+        main = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let (window, main): (AnyWindowHandle, _) = (window.into(), main.unwrap());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| main.open(Source::New(1), window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let active = connection::open(&java, &profile, None, 1).expect("a connection");
+    cx.update(|cx| {
+        connection::global(cx).update(cx, |all, cx| all.set(Some(active), cx));
+        main.update(cx, |main, cx| {
+            let mut session = main.session().clone();
+            session.connection = Some("local".into());
+            main.set_session(session, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    script(
+        cx,
+        window,
+        "create temporary table t(id int primary key, v text);\n\
+         insert into t values (1, 'a'), (2, 'b');\n\
+         select * from t order by id;",
+    );
+    assert_eq!(rows(cx).len(), 2);
+    assert_eq!(pending(cx, &main), (true, 0));
+
+    dispatch(cx, window, commands::ManualCommit);
+    script(cx, window, "insert into t values (3, 'c')");
+    assert_eq!(pending(cx, &main), (true, 1));
+    dispatch(cx, window, commands::Rollback);
+    assert_eq!(pending(cx, &main), (true, 0));
+    script(cx, window, "select count(*) from t");
+    assert_eq!(rows(cx), [["Int(2)"]]);
+    dispatch(cx, window, commands::Commit);
+
+    // A page of 200 rows, then the rest on request
+    script(cx, window, "select * from generate_series(1, 450)");
+    assert_eq!(rows(cx).len(), 200);
+    cx.update(|cx| {
+        let view = results::current(cx).unwrap();
+        view.update(cx, |_, cx| cx.emit(results::ResultsEvent::FetchAll));
+    });
+    cx.run_until_parked();
+    assert_eq!(rows(cx).len(), 450);
+    dispatch(cx, window, commands::Rollback);
+
+    cx.update(|cx| {
+        let view = results::current(cx).unwrap();
+        view.update(cx, |view, cx| view.apply("generate_series < 4".into(), cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(rows(cx).len(), 3);
+
+    dispatch(cx, window, commands::Rollback);
+
+    // Deleting every row is asked about first: nothing is sent without a yes
+    script(cx, window, "delete from t");
+    let asked = cx
+        .update_window(window, |_, window, cx| window.has_active_dialog(cx))
+        .unwrap();
+    assert!(asked);
+    assert_eq!(pending(cx, &main), (true, 0));
+    cx.update_window(window, |_, window, cx| window.close_all_dialogs(cx))
+        .unwrap();
+
+    // An open transaction keeps the connection
+    script(cx, window, "insert into t values (4, 'd')");
+    dispatch(cx, window, commands::Disconnect);
+    assert_eq!(pending(cx, &main), (true, 1));
+    dispatch(cx, window, commands::Rollback);
+    dispatch(cx, window, commands::Disconnect);
+    assert_eq!(pending(cx, &main), (false, 0));
+}
