@@ -791,7 +791,7 @@ impl MainWindow {
                 .next()
                 .unwrap_or_else(|| super::data::DEFAULT_PROJECT.to_owned()),
         };
-        crate::connection::view::show(data.root(), &project, window, cx);
+        crate::connection::view::show(data.root(), &project, None, window, cx);
     }
 
     fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
