@@ -112,7 +112,7 @@ bundle	org.jkiss.dbeaver.model.nio	core	BOBR-84		java
 bundle	org.jkiss.dbeaver.model.rcp	infra	BOBR-76,BOBR-105,BOBR-143		java
 bundle	org.jkiss.dbeaver.model.security	core	BOBR-83,BOBR-100		java
 bundle	org.jkiss.dbeaver.model.sm	core	BOBR-77		java
-bundle	org.jkiss.dbeaver.model.sql	core	BOBR-78,BOBR-85,BOBR-89,BOBR-91,BOBR-92,BOBR-108		java
+bundle	org.jkiss.dbeaver.model.sql	core	BOBR-78,BOBR-85,BOBR-89,BOBR-91,BOBR-92,BOBR-108	rust/crates/bobr-sql/tests/java_parity.rs	partial
 bundle	org.jkiss.dbeaver.model.sql.jdbc	jdbc	BOBR-82,BOBR-85,BOBR-98,BOBR-110		java
 bundle	org.jkiss.dbeaver.net.ssh	core	BOBR-100		java
 bundle	org.jkiss.dbeaver.net.ssh.jsch	core	BOBR-100		java

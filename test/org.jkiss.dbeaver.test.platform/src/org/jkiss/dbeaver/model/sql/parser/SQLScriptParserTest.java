@@ -1549,6 +1549,65 @@ public class SQLScriptParserTest extends DBeaverUnitTest {
         }
     }
 
+    @Test
+    void scriptOffsetsCountUtf16UnitsWithBothLineEndings() {
+        Mockito.when(dataSource.getSQLDialect()).thenReturn(BasicSQLDialect.INSTANCE);
+        for (String lineEnd : List.of("\n", "\r\n")) {
+            String script = "SELECT '\uD83D\uDE00\u042F';" + lineEnd + "SELECT :value";
+            assertLazyScriptMatchesEager(script);
+            List<SQLScriptElement> elements = SQLScriptParser.parseScript(dataSource, script);
+            Assertions.assertEquals(2, elements.size());
+            assertRange(elements.get(0), 0, 13);
+            assertRange(elements.get(1), 13 + lineEnd.length(), 13);
+            SQLQuery second = (SQLQuery) elements.get(1);
+            Assertions.assertEquals("value", second.getParameters().getFirst().getName());
+            Assertions.assertEquals(7, second.getParameters().getFirst().getTokenOffset());
+        }
+    }
+
+    @Test
+    void cursorSkipsSemicolonsInStringsAndComments() {
+        Mockito.when(dataSource.getSQLDialect()).thenReturn(BasicSQLDialect.INSTANCE);
+        String script = "SELECT ';' /* ; */ -- ;\nFROM t; SELECT 2";
+        DBPPreferenceStore preferences = dataSourceContainer.getPreferenceStore();
+        for (int position : new int[] {29, 30, 31, 40}) {
+            SQLScriptElement element = SQLScriptParser.parseQuery(
+                dataSource, BasicSQLDialect.INSTANCE, preferences, script, position, false);
+            Assertions.assertNotNull(element);
+            assertRange(element, position == 40 ? 32 : 0, position == 40 ? 8 : 31);
+        }
+    }
+
+    @Test
+    void incompleteStatementExtendsToEndOfScript() {
+        Mockito.when(dataSource.getSQLDialect()).thenReturn(BasicSQLDialect.INSTANCE);
+        for (String tail : List.of("SELECT 'open; still open", "SELECT 2 /* open; still open")) {
+            String script = "SELECT 1; " + tail;
+            assertLazyScriptMatchesEager(script);
+            List<SQLScriptElement> elements = SQLScriptParser.parseScript(dataSource, script);
+            Assertions.assertEquals(2, elements.size());
+            assertRange(elements.get(0), 0, 9);
+            assertRange(elements.get(1), 10, script.length() - 10);
+        }
+    }
+
+    @Test
+    void controlCommandAfterDelimiterAtReaderBoundary() {
+        Mockito.when(dataSource.getSQLDialect()).thenReturn(BasicSQLDialect.INSTANCE);
+        String script = "SELECT '" + "x".repeat(8182) + "';\n@set value = 1";
+        assertLazyScriptMatchesEager(script);
+        List<SQLScriptElement> elements = SQLScriptParser.parseScript(dataSource, script);
+        Assertions.assertEquals(2, elements.size());
+        assertRange(elements.get(0), 0, 8192);
+        Assertions.assertInstanceOf(SQLControlCommand.class, elements.get(1));
+        assertRange(elements.get(1), 8193, 14);
+    }
+
+    private static void assertRange(@NotNull SQLScriptElement element, int offset, int length) {
+        Assertions.assertEquals(offset, element.getOffset());
+        Assertions.assertEquals(length, element.getLength());
+    }
+
     private SQLParserContext createParserContext(SQLDialect dialect, String query) {
         return createParserContext(dialect, query, dataSourceContainer.getPreferenceStore());
     }

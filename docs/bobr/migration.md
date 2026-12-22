@@ -63,13 +63,13 @@
 
 ## Кандидаты
 
-Измерены 1, 2, 5 и 9. Выигрыш остальных это гипотеза до профилирования. Откат у всех одинаковый: режим `java`, затем revert одного коммита.
+Измерены 1, 2, 3, 5 и 9. Выигрыш остальных это гипотеза до профилирования. Откат у всех одинаковый: режим `java`, затем revert одного коммита.
 
 | № | Операция | Кто вызывает | Объём и частота | Тесты | Гипотеза и риск |
 |---:|---|---|---|---|---|
 | 1 | `BinaryFormatterHex.toString` | `DBValueFormatting.formatBinaryString`, `StreamTransferUtils.writeBinaryData`, `JDBCContentValueHandler.writeStreamValue` | до 32 байт на ячейку, целый BLOB при экспорте | `BinaryFormatterHexTest` | перенесён, режим `bobr.hex.mode` |
 | 2 | `DataExporterCSV.exportRow` и `writeCellValue`, пакетом строк | `StreamTransferConsumer.fetchRow` | каждая строка экспорта | `DataExporterCSVTest` | перенесён, режим `bobr.csv.mode`, решение 7 |
-| 3 | `SQLScriptParser.extractScriptQueries` | `SQLEditor`, LSP, AI, экспорт SQL | весь скрипт, один переход на запуск | `SQLScriptParserTest` (47) | заметно на больших скриптах. Риск: диалекты, позиции UTF-16, разделители |
+| 3 | `SQLScriptParser.extractScriptQueries` | `SQLEditor`, LSP, AI, экспорт SQL | весь скрипт, один переход на запуск | `SQLScriptParserTest` (51) | перенесён в `bobr-sql` для пяти диалектов, к продукту не подключён, решение 12 |
 | 4 | `SQLFormatterTokenized.format` | форматирование в редакторе, LSP | весь текст, по команде | `SQLFormatterTokenizedTest` (28) | чистая функция от текста и настроек. Риск: ключевые слова диалектов |
 | 5 | `ResultSetModel.resetOrderingImpl` | клик по заголовку столбца | от 200 строк, по клику | `ResultSetLocalOperationsTest` | 100 тыс. строк: 166–502 мс в модели (BOBR-53). Риск: компараторы Java, NULL, локаль |
 | 6 | `StreamTransferUtils.writeBinaryData`, ветка `HEX` | экспорт LOB | весь BLOB блоками по 5000 байт | `StreamTransferConsumerTest` | сейчас запись по одному символу, скорее всего достаточно Java |
@@ -176,6 +176,9 @@ Rust кодирует на 29–35 % быстрее `HexFormat` начиная �
 ### 11. Быстрый фильтр без учёта регистра: правила Java в ядре (2026-12-22)
 
 `bobr_core::quick_filter::matching_rows_ignoring_case` находит те же строки, что обычный режим фильтра (BOBR-173). Свёртку регистра печатает Java, потому что правила `str::to_lowercase` дают другие строки. На 100 000 строк без совпадений p50 ниже штатного на 39 % (5 столбцов) и 32 % (40), выделяется в 6 раз меньше, пик процесса стенда то выше, то ниже штатного. Замеры: [experiments/quick-filter](../../experiments/quick-filter/README.md). К прежнему клиенту не подключён, как и точный поиск (решение 8).
+### 12. Разбор SQL-скрипта: `bobr-sql` для нового клиента (2026-12-22)
+
+BOBR-78. `bobr-sql` повторяет `SQLScriptParser` для диалектов `basic`, `postgresql`, `mysql`, `sqlserver` и `sqlite`: границы операторов, запрос под курсором, параметры, смещения UTF-16. Прежний Java-клиент не меняется. Расхождений с Java нет на 264 000 случайных случаев. Разбор 10 000 операторов занимает 113 мс против 308 мс в Java, влияние на весь Bobr не измерено: крейт к продукту не подключён. Не перенесены Oracle и другие диалекты с собственными правилами, умный режим разделителя и чтение скрипта кусками. Ограничения, сверка и замеры: [README bobr-sql](../../rust/crates/bobr-sql/README.md).
 
 ## Найдено попутно, исправлять отдельно
 
