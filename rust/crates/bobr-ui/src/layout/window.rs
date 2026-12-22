@@ -17,6 +17,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 mod console;
+mod save;
 
 use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
@@ -286,11 +287,14 @@ impl MainWindow {
         self.persist(window, cx);
         // An open transaction would be rolled back with the worker
         let pending = self.console.pending() > 0;
-        if Self::unsaved(cx) == 0 && !pending {
+        let rows = self.console.unsaved(cx);
+        if Self::unsaved(cx) == 0 && !pending && !rows {
             return true;
         }
         if !window.has_active_dialog(cx) {
-            let text = if pending {
+            let text = if rows {
+                "console.quit_rows"
+            } else if pending {
                 "console.quit_transaction"
             } else {
                 "quit.text"

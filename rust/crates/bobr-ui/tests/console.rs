@@ -6,6 +6,7 @@
 // No glob import of `gpui_kit`: `gpui_kit::test` would replace the `#[test]` of its own macro
 use std::fs;
 
+use bobr_data::Value;
 use bobr_ui::connection::{self, Java};
 use bobr_ui::layout::{self, MainWindow, Source, commands, data::Data};
 use bobr_ui::results;
@@ -18,6 +19,11 @@ fn dispatch(cx: &mut TestAppContext, window: AnyWindowHandle, action: impl Actio
         window.dispatch_action(action.boxed_clone(), cx);
     })
     .unwrap();
+    cx.run_until_parked();
+}
+
+fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &str) {
+    cx.simulate_keystrokes(window, keys);
     cx.run_until_parked();
 }
 
@@ -136,6 +142,37 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
 
     dispatch(cx, window, commands::Rollback);
 
+    // Rows of one table are edited in the grid and written by the primary key
+    dispatch(cx, window, commands::AutoCommit);
+    script(cx, window, "select * from t order by id");
+    cx.update(|cx| {
+        let view = results::current(cx).unwrap();
+        let grid = view.read(cx).grid().unwrap().clone();
+        grid.update(cx, |grid, cx| {
+            grid.update(cx, |d| {
+                let id = d.grid.table.order()[0];
+                d.grid.table.set(id, 1, Value::Text("it's".into())).unwrap();
+            })
+        });
+        view.update(cx, |_, cx| cx.emit(results::ResultsEvent::Save));
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.has_active_dialog(cx))
+        .unwrap()
+        .then_some(())
+        .expect("the statements are shown first");
+    dispatch(
+        cx,
+        window,
+        gpui_kit::base::actions::Confirm { secondary: false },
+    );
+    // The focus comes back to the editor with the next frame
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(rows(cx)[0], ["Int(1)", "Text(\"it's\")"]);
+    dispatch(cx, window, commands::ManualCommit);
+
     // Deleting every row is asked about first: nothing is sent without a yes
     script(cx, window, "delete from t");
     let asked = cx
@@ -143,8 +180,7 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
         .unwrap();
     assert!(asked);
     assert_eq!(pending(cx, &main), (true, 0));
-    cx.update_window(window, |_, window, cx| window.close_all_dialogs(cx))
-        .unwrap();
+    press(cx, window, "escape");
 
     // An open transaction keeps the connection
     script(cx, window, "insert into t values (4, 'd')");
