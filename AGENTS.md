@@ -188,7 +188,8 @@ Olzhas's instructions come first, then this document, then the skills. Known con
 - Until the switch to the native client is accepted, Java stays the default, and the standard build must work without Cargo and without the native library, unless the issue records Olzhas's decision to change that.
 - Do not push, open pull requests, merge or change remotes unless Olzhas asks for it. Never open pull requests to `dbeaver/dbeaver`.
 - Branches and commits use the Linear issue ID (`BOBR-12 Add CSV export tests`), not the `dbeaver/repo#issueNumber` format.
-- Rust never receives a JDBC `Connection`, a `ResultSet` or passwords, and JDBC does not move to a separate process, unless the issue records Olzhas's decision to change that.
+- Rust never receives a JDBC `Connection` or a `ResultSet`, and JDBC does not move to a separate process, unless the issue records Olzhas's decision to change that.
+- Only the new native client may handle connection passwords in Rust: it takes them from the login form or the OS credential store and passes them to the driver. They never go into files or logs. Rust code called from the existing Java client gets no passwords.
 - Do not put passwords, connection strings or data from real databases in Linear, commits or logs.
 
 ### Finishing or handing off
