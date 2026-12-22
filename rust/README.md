@@ -83,6 +83,16 @@ $record 300000 2 > /tmp/csv-long.tsv    # длинная сверка, в Git н
 (cd rust && BOBR_CSV_CASES=/tmp/csv-long.tsv cargo test --release --locked --test csv)
 ```
 
+`local_order` повторяет локальную сортировку `ResultSetModel` по целым столбцам. Эталон `tests/fixtures/local_order.tsv` записан самой моделью, `fixtures` и `plugins` те же:
+
+```sh
+javac -cp "$plugins/*" -d /tmp/local-order $fixtures/RecordLocalOrder.java
+record="java -cp /tmp/local-order:$plugins/* org.jkiss.dbeaver.ui.controls.resultset.RecordLocalOrder"
+$record 400 1 > $fixtures/local_order.tsv
+$record 100000 2 > /tmp/local-order-long.tsv    # длинная сверка, в Git не хранится
+(cd rust && BOBR_LOCAL_ORDER_CASES=/tmp/local-order-long.tsv cargo test --release --locked --test local_order)
+```
+
 `quick_filter` повторяет быстрый фильтр `ResultSetModel` в поиске текста с учётом и без учёта регистра. Эталон `tests/fixtures/quick_filter.tsv` записан вызовом `rowMatchesQuickFilter`. Записать заново после изменения фильтра, `fixtures` и `plugins` те же:
 
 ```sh

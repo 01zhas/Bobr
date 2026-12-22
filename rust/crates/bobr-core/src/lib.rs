@@ -5,6 +5,7 @@
 pub mod csv;
 mod error;
 pub mod hex;
+pub mod local_order;
 pub mod quick_filter;
 mod redact;
 
