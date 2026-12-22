@@ -1,0 +1,19 @@
+[package]
+name = "bobr-data"
+description = "Typed database values of Bobr: lossless encoding, conversions and formatting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+bobr-core = { path = "../bobr-core" }
+const-hex = "1.20.0"
+# The bundled time zone rules give the same result on every machine
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+num-bigint = "0.5.1"
+
+[lints.rust]
+unsafe_code = "forbid"
