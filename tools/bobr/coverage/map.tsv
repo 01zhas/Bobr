@@ -43,7 +43,7 @@ bundle	org.jkiss.dbeaver.ext.firebird.ui	ui	BOBR-124		java
 bundle	org.jkiss.dbeaver.ext.gaussdb	provider	BOBR-183		java
 bundle	org.jkiss.dbeaver.ext.gaussdb.ui	ui	BOBR-183		java
 bundle	org.jkiss.dbeaver.ext.gbase8s	provider	BOBR-124		java
-bundle	org.jkiss.dbeaver.ext.generic	provider	BOBR-98,BOBR-110,BOBR-138		java
+bundle	org.jkiss.dbeaver.ext.generic	provider	BOBR-98,BOBR-110,BOBR-138	rust/crates/bobr-providers/tests/live.rs	partial
 bundle	org.jkiss.dbeaver.ext.generic.ui	ui	BOBR-110,BOBR-135		java
 bundle	org.jkiss.dbeaver.ext.greenplum	provider	BOBR-183		java
 bundle	org.jkiss.dbeaver.ext.greptime	provider	BOBR-123		java

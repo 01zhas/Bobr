@@ -384,6 +384,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bobr-providers"
+version = "0.1.0"
+dependencies = [
+ "bobr-catalog",
+ "bobr-core",
+ "bobr-data",
+ "bobr-jdbc",
+ "bobr-sql",
+]
+
+[[package]]
 name = "bobr-sql"
 version = "0.1.0"
 dependencies = [

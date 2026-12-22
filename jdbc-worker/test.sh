@@ -34,3 +34,4 @@ BOBR_JDBC_PG_JAR=$(driver org/postgresql/postgresql/42.7.7/postgresql-42.7.7.jar
 export BOBR_JDBC_SQLITE_JAR BOBR_JDBC_PG_JAR
 cd "$here/../rust"
 BOBR_JDBC_WORKER_CLASSES="$classes" cargo test --locked -p bobr-jdbc --test worker --test script -- --include-ignored
+BOBR_JDBC_WORKER_CLASSES="$classes" cargo test --locked -p bobr-providers --test live -- --include-ignored

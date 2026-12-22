@@ -162,7 +162,8 @@ final class Session {
     ) {
         try {
             DatabaseMetaData metaData = connection.getMetaData();
-            ResultSet rows = what == 0 ? metaData.getSchemas(catalog, schema)
+            // SQLite has no getSchemas with filters
+            ResultSet rows = what == 0 ? catalog == null && schema == null ? metaData.getSchemas() : metaData.getSchemas(catalog, schema)
                 : what == 1 ? metaData.getTables(catalog, schema, table, null)
                 : metaData.getColumns(catalog, schema, table, null);
             publish(request, null, rows, maxRows, maxBytes);
