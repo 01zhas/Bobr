@@ -11,7 +11,7 @@ use bobr_workspace::{Store, write_atomic};
 use serde_json::{Value, json};
 
 /// Changed when the panels change so much that an old layout cannot be restored.
-pub const LAYOUT_VERSION: usize = 1;
+pub const LAYOUT_VERSION: usize = 2;
 
 /// The project of a new script when the workspace has none.
 pub const DEFAULT_PROJECT: &str = "General";

@@ -43,6 +43,7 @@ actions!(
         ExplainPlan,
         QueryHistory,
         SqlTerminal,
+        ToggleResults,
     ]
 );
 
@@ -63,6 +64,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-\\", ExecuteNewTab, context),
             KeyBinding::new("ctrl-shift-e", ExplainPlan, context),
             KeyBinding::new("ctrl-alt-h", QueryHistory, context),
+            KeyBinding::new("ctrl-6", ToggleResults, context),
             KeyBinding::new("f7", ToggleValue, context),
             KeyBinding::new(primary!("]"), NewScript, context),
             KeyBinding::new(primary!("o"), OpenFile, context),
@@ -131,6 +133,7 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
                 entry("command.explain", ExplainPlan),
                 entry("command.history", QueryHistory),
                 entry("command.terminal", SqlTerminal),
+                entry("command.toggle_results", ToggleResults),
                 None,
                 entry("command.commit", Commit),
                 entry("command.rollback", Rollback),

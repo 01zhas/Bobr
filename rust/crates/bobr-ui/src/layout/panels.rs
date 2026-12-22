@@ -15,11 +15,13 @@ use gpui_kit::component::dock::{
     BasePanel, Panel, PanelEvent, PanelInfo, PanelState, panel_handle, register_panel,
 };
 use gpui_kit::component::input::{EditorState, InputEvent, Position};
+use gpui_kit::component::resizable::{ResizableState, resizable_panel, v_resizable};
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, MouseButton, Subscription,
-    Task, WeakEntity, Window, div,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, MouseButton, Pixels,
+    Subscription, Task, WeakEntity, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -30,12 +32,14 @@ use crate::connection::{self, Active, ConnectionEvent, metadata};
 use crate::editor::view::{SqlEditor, SqlEditorEvent};
 use crate::i18n::tr;
 use crate::objects::ObjectRef;
-use crate::results::{self, ResultsView};
+use crate::results::ResultsView;
 
 pub const NAVIGATOR: &str = "navigator";
 pub const PROJECTS: &str = "projects";
 pub const SCRIPTS: &str = "scripts";
 pub const LOG: &str = "log";
+/// How high the results of a script open.
+const RESULTS_HEIGHT: Pixels = px(280.);
 pub const EDITOR: &str = "editor";
 
 /// What the panels share.
@@ -90,9 +94,6 @@ pub(crate) fn register(cx: &mut App) {
     });
     register_panel(cx, TERMINAL, |_, _, cx| {
         panel_handle(cx.new(TerminalPanel::new))
-    });
-    register_panel(cx, results::PANEL, |_, window, cx| {
-        panel_handle(cx.new(|cx| ResultsView::new(window, cx)))
     });
     register_panel(cx, EDITOR, |context, window, cx| {
         let info = match context.info() {
@@ -226,6 +227,12 @@ pub struct EditorPanel {
     pub(super) chosen: Option<String>,
     /// The text of the SQL terminal of the tab, when it is on.
     pub(super) terminal: Option<String>,
+    /// The tabs of results under the script.
+    pub(super) results: Vec<Entity<ResultsView>>,
+    /// The shown one.
+    selected: usize,
+    results_hidden: bool,
+    split: Entity<ResizableState>,
     /// The name of the recovery buffer.
     pub(crate) buffer: String,
     /// The text of the file when it was read or saved last.
@@ -361,12 +368,52 @@ impl EditorPanel {
             generation: None,
             chosen: None,
             terminal: None,
+            results: Vec::new(),
+            selected: 0,
+            results_hidden: false,
+            split: cx.new(|_| ResizableState::default()),
             state,
             dirty,
             pinned: false,
             autosave: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(super) fn add_result(&mut self, view: Entity<ResultsView>, cx: &mut Context<Self>) {
+        self.results.push(view);
+        self.selected = self.results.len() - 1;
+        self.results_hidden = false;
+        cx.notify();
+    }
+
+    pub(super) fn close_results_from(&mut self, kept: usize, cx: &mut Context<Self>) {
+        self.results.truncate(kept);
+        self.selected = self.selected.min(self.results.len().saturating_sub(1));
+        self.results_hidden = false;
+        cx.notify();
+    }
+
+    fn close_result(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.results.len() {
+            return;
+        }
+        self.results.remove(index);
+        for (place, view) in self.results.iter().enumerate() {
+            view.update(cx, |view, _| view.number = place);
+        }
+        self.selected = self.selected.min(self.results.len().saturating_sub(1));
+        cx.notify();
+    }
+
+    pub(super) fn toggle_results(&mut self, cx: &mut Context<Self>) {
+        self.results_hidden = !self.results_hidden;
+        cx.notify();
+    }
+
+    /// Whether a result of the script has changes which were not written.
+    pub(super) fn unsaved_results(&self, cx: &App) -> bool {
+        self.results.iter().any(|view| dirty(view, cx))
     }
 
     /// The text of the SQL terminal of the tab, when it is on.
@@ -646,7 +693,61 @@ impl Focusable for EditorPanel {
 }
 
 impl Render for EditorPanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.editor.clone())
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let editor = div().size_full().child(self.editor.clone());
+        let Some(shown) = self
+            .results
+            .get(self.selected)
+            .filter(|_| !self.results_hidden)
+        else {
+            return editor.into_any_element();
+        };
+        let tabs = self.results.iter().enumerate().map(|(index, view)| {
+            let number = match index {
+                0 => tr("results.title"),
+                n => format!("{} {}", tr("results.title"), n + 1),
+            };
+            // The first one stays, and changes which were not written keep their tab
+            let closable = index > 0 && !dirty(view, cx);
+            let close = Button::new(("close-result", index))
+                .icon(IconName::Close)
+                .ghost()
+                .xsmall()
+                .accessibility_label(tr("command.close_tab"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_result(index, cx);
+                }));
+            Tab::new()
+                .label(number)
+                .when(closable, |tab| tab.suffix(close))
+        });
+        let tabs = TabBar::new("results")
+            .selected_index(self.selected)
+            .children(tabs.collect::<Vec<_>>())
+            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                this.selected = *index;
+                cx.notify();
+            }));
+        v_resizable(("script", cx.entity_id()))
+            .with_state(&self.split)
+            .child(resizable_panel().child(editor))
+            .child(
+                resizable_panel().size(RESULTS_HEIGHT).child(
+                    v_flex()
+                        .size_full()
+                        .child(tabs)
+                        .child(div().flex_1().min_h_0().child(shown.clone())),
+                ),
+            )
+            .into_any_element()
     }
+}
+
+/// Whether the result has changes which were not written.
+fn dirty(view: &Entity<ResultsView>, cx: &App) -> bool {
+    view.read(cx).grid().is_some_and(|grid| {
+        let delegate = grid.read(cx).state.read(cx).delegate();
+        delegate.grid.table.is_dirty()
+    })
 }

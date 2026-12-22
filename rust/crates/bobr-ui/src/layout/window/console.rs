@@ -32,7 +32,7 @@ use super::{EditorPanel, MainWindow, Shared, Source, history, save};
 use crate::connection::{self, Active, Java, Profile};
 use crate::grid::{Grid, GridEvent, GridView};
 use crate::i18n::tr;
-use crate::results::{self, ResultsEvent, ResultsView};
+use crate::results::{ResultsEvent, ResultsView};
 
 /// How long a commit or rollback may take before the worker is stopped.
 const TRANSACTION_WAIT: Duration = Duration::from_secs(60);
@@ -47,16 +47,13 @@ pub(super) struct Console {
     java: Java,
     /// Counts the connections, so that late answers of an earlier one are dropped.
     generation: u64,
-    operation: u64,
-    /// Of each connection, by its generation.
-    transactions: HashMap<u64, TxState>,
-    /// Raised to cancel the running work; `None` when nothing runs.
-    running: Option<Arc<AtomicBool>>,
-    /// The tabs of results, the first one is always there.
+    /// What the console knows of each connection, by its generation.
+    sessions: HashMap<u64, SessionState>,
+    connecting: bool,
+    /// The tabs of results of all scripts; each script tab holds its own views.
     tabs: Vec<Tab>,
-    /// The result which still has rows, and the number of its tab.
-    open: Option<(usize, Execution)>,
-    variables: Variables,
+    /// The number of the last tab of results made.
+    last_number: usize,
     /// The panel of the SQL terminal, once it was opened.
     terminal: Option<WeakEntity<TerminalPanel>>,
 }
@@ -66,40 +63,43 @@ impl Console {
         Self {
             java,
             generation: 0,
-            operation: 0,
-            transactions: HashMap::new(),
-            running: None,
+            sessions: HashMap::new(),
+            connecting: false,
             tabs: Vec::new(),
-            open: None,
-            variables: Variables::default(),
+            last_number: 0,
             terminal: None,
         }
     }
 
     /// Statements of the open transactions of all connections.
     pub(super) fn pending(&self) -> usize {
-        self.transactions.values().map(|tx| tx.pending).sum()
+        self.sessions.values().map(|session| session.pending).sum()
     }
 
-    fn tx(&self, generation: u64) -> TxState {
-        self.transactions
+    fn session(&mut self, generation: u64) -> &mut SessionState {
+        self.sessions.entry(generation).or_default()
+    }
+
+    fn running(&self, generation: u64) -> bool {
+        self.sessions
             .get(&generation)
-            .copied()
-            .unwrap_or_default()
-    }
-
-    fn tx_mut(&mut self, generation: u64) -> &mut TxState {
-        self.transactions.entry(generation).or_default()
+            .is_some_and(|session| session.running.is_some())
     }
 
     /// Whether a result has changes which were not written.
     pub(super) fn unsaved(&self, cx: &App) -> bool {
         self.tabs.iter().any(|tab| {
-            tab.grid.upgrade().is_some_and(|grid| {
-                let delegate = grid.read(cx).state.read(cx).delegate();
-                delegate.grid.table.is_dirty()
-            })
+            tab.view.upgrade().is_some()
+                && tab.grid.upgrade().is_some_and(|grid| {
+                    let delegate = grid.read(cx).state.read(cx).delegate();
+                    delegate.grid.table.is_dirty()
+                })
         })
+    }
+
+    /// The grid of a tab of results which is still there.
+    pub(super) fn grid_of(&self, number: usize) -> Option<Entity<GridView>> {
+        self.tab(number)?.grid.upgrade()
     }
 
     fn tab(&self, number: usize) -> Option<&Tab> {
@@ -107,19 +107,30 @@ impl Console {
     }
 }
 
-/// How one connection commits.
-#[derive(Clone, Copy)]
-struct TxState {
+/// How one connection commits and what runs on it.
+struct SessionState {
     auto_commit: bool,
     /// Statements sent in the open transaction of a user who commits by hand.
     pending: usize,
+    /// The number of the last statement sent.
+    operation: u64,
+    /// The `@set` variables of the scripts.
+    variables: Variables,
+    /// Raised to cancel the running work; `None` when nothing runs.
+    running: Option<Arc<AtomicBool>>,
+    /// The result which still has rows, and the number of its tab.
+    open: Option<(usize, Execution)>,
 }
 
-impl Default for TxState {
+impl Default for SessionState {
     fn default() -> Self {
         Self {
             auto_commit: true,
             pending: 0,
+            operation: 0,
+            variables: Variables::default(),
+            running: None,
+            open: None,
         }
     }
 }
@@ -127,6 +138,8 @@ impl Default for TxState {
 /// What one tab of results shows.
 struct Tab {
     number: usize,
+    /// The script tab which shows it.
+    owner: WeakEntity<EditorPanel>,
     view: WeakEntity<ResultsView>,
     grid: WeakEntity<GridView>,
     /// The statement of the shown result, without the filter.
@@ -228,8 +241,10 @@ struct Request {
     text: String,
     target: Target,
     into: Into,
-    /// The editor of the text, to put the cursor where it is wrong.
-    source: Option<WeakEntity<EditorPanel>>,
+    /// The script tab which asked: its connection and its results.
+    tab: WeakEntity<EditorPanel>,
+    /// Whether the text is that of the tab, to put the cursor where it is wrong.
+    jump: bool,
     /// The connection to run on, else that of the current tab.
     on: Option<u64>,
 }
@@ -382,23 +397,46 @@ impl MainWindow {
     /// that of its script, and whether it is open.
     pub fn session_shown(&self, cx: &App) -> Session {
         let mut session = self.session.clone();
-        let chosen = Self::active_editor(cx).and_then(|e| e.read(cx).chosen.clone());
-        session.connection = chosen.or_else(|| Self::linked(cx)).or(session.connection);
+        let editor = Self::active_editor(cx);
+        session.connection = self.name_of(editor.as_ref(), cx);
         session.connected = false;
         session.auto_commit = true;
         session.pending = 0;
-        if let Some(active) = Self::open_of(session.connection.as_deref(), cx) {
-            let tx = self.console.tx(active.generation);
+        if let Some(active) = self.open_for(editor.as_ref(), cx) {
             session.connected = true;
-            session.auto_commit = tx.auto_commit;
-            session.pending = tx.pending;
+            if let Some(state) = self.console.sessions.get(&active.generation) {
+                session.auto_commit = state.auto_commit;
+                session.pending = state.pending;
+            }
         }
         session
     }
 
-    /// The open connection with the name, of the project of the current script.
-    fn open_of(name: Option<&str>, cx: &App) -> Option<Arc<Active>> {
-        let project = match Self::active_editor(cx).map(|e| e.read(cx).source.clone()) {
+    /// The name of the connection of the script tab.
+    fn name_of(&self, editor: Option<&Entity<EditorPanel>>, cx: &App) -> Option<String> {
+        let editor = editor.map(|editor| editor.read(cx));
+        let chosen = editor.and_then(|editor| editor.chosen.clone());
+        let linked = || match &editor?.source {
+            Source::Script { project, path } => Self::data(cx).connection_of(project, path),
+            _ => None,
+        };
+        chosen
+            .or_else(linked)
+            .or_else(|| self.session.connection.clone())
+    }
+
+    /// The open connection of the script tab.
+    fn open_for(&self, editor: Option<&Entity<EditorPanel>>, cx: &App) -> Option<Arc<Active>> {
+        Self::open_of(self.name_of(editor, cx).as_deref(), editor, cx)
+    }
+
+    /// The open connection with the name, of the project of the script.
+    fn open_of(
+        name: Option<&str>,
+        editor: Option<&Entity<EditorPanel>>,
+        cx: &App,
+    ) -> Option<Arc<Active>> {
+        let project = match editor.map(|e| e.read(cx).source.clone()) {
             Some(Source::Script { project, .. }) => Some(project),
             _ => None,
         };
@@ -409,7 +447,7 @@ impl MainWindow {
 
     /// The open connection of the current tab, which becomes the active one.
     fn current_connection(&self, cx: &mut Context<Self>) -> Option<Arc<Active>> {
-        let active = Self::open_of(self.session_shown(cx).connection.as_deref(), cx)?;
+        let active = self.open_for(Self::active_editor(cx).as_ref(), cx)?;
         let generation = active.generation;
         connection::global(cx).update(cx, |all, cx| all.select(generation, cx));
         Some(active)
@@ -422,27 +460,14 @@ impl MainWindow {
         }
     }
 
-    /// The tabs of results which are open, the first one first.
-    pub fn result_views(&self) -> Vec<Entity<ResultsView>> {
-        let views = self
-            .console
-            .tabs
-            .iter()
-            .filter_map(|tab| tab.view.upgrade());
-        views.collect()
+    /// The tabs of results of the current script, the first one first.
+    pub fn result_views(&self, cx: &App) -> Vec<Entity<ResultsView>> {
+        Self::active_editor(cx).map_or_else(Vec::new, |editor| editor.read(cx).results.clone())
     }
 
     /// What the log panel shows.
     pub fn messages(cx: &App) -> Vec<String> {
         cx.global::<Shared>().log.clone()
-    }
-
-    /// The connection the active script is linked to.
-    fn linked(cx: &App) -> Option<String> {
-        match &Self::active_editor(cx)?.read(cx).source {
-            Source::Script { project, path } => Self::data(cx).connection_of(project, path),
-            _ => None,
-        }
     }
 
     fn chosen_profile(&self, cx: &App) -> Option<Profile> {
@@ -455,9 +480,19 @@ impl MainWindow {
         profiles.find(|p| p.name == name && project.as_ref().is_none_or(|x| *x == p.project))
     }
 
-    /// Whether work runs now; then the user is told to wait.
+    /// Whether work runs on the connection of the current tab; then the user is told to wait.
     pub(super) fn busy(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let busy = self.console.running.is_some();
+        let active = self.open_for(Self::active_editor(cx).as_ref(), cx);
+        self.busy_on(active.map(|active| active.generation), window, cx)
+    }
+
+    fn busy_on(
+        &mut self,
+        generation: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let busy = self.console.connecting || generation.is_some_and(|g| self.console.running(g));
         if busy {
             self.report(tr("console.busy"), window, cx);
         }
@@ -471,7 +506,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let held = active.is_some_and(|a| self.console.tx(a.generation).pending > 0);
+        let held = active.is_some_and(|a| self.console.session(a.generation).pending > 0);
         if held {
             self.report(tr("console.commit_first"), window, cx);
         }
@@ -479,15 +514,16 @@ impl MainWindow {
     }
 
     pub(super) fn connect(&mut self, _: &Connect, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy(window, cx) {
-            return;
-        }
         let Some(profile) = self.chosen_profile(cx) else {
             self.report(tr("console.no_profile"), window, cx);
             return;
         };
         // Connecting again closes the connection which is open
-        if self.held(Self::open_of(Some(&profile.name), cx), window, cx) {
+        let open = Self::open_of(Some(&profile.name), Self::active_editor(cx).as_ref(), cx);
+        if self.busy_on(open.as_ref().map(|a| a.generation), window, cx) {
+            return;
+        }
+        if self.held(open, window, cx) {
             return;
         }
         self.ask_password(profile, window, cx);
@@ -501,12 +537,15 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy(window, cx) || window.has_active_dialog(cx) {
+        if window.has_active_dialog(cx) {
             return;
         }
         let mut profiles = Self::data(cx).profiles().into_iter();
         if let Some(profile) = profiles.find(|p| p.project == project && p.id == id) {
-            if self.held(Self::open_of(Some(&profile.name), cx), window, cx) {
+            let open = Self::open_of(Some(&profile.name), Self::active_editor(cx).as_ref(), cx);
+            if self.busy_on(open.as_ref().map(|a| a.generation), window, cx)
+                || self.held(open, window, cx)
+            {
                 return;
             }
             self.session.connection = Some(profile.name.clone());
@@ -549,11 +588,11 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.drop_result(cx);
         self.console.generation += 1;
         let generation = self.console.generation;
         let java = self.console.java.clone();
-        self.console.running = Some(Arc::default());
+        self.console.connecting = true;
+        let editor = Self::active_editor(cx).map(|editor| editor.downgrade());
         let task =
             cx.background_spawn(
                 async move { connection::open(&java, &profile, password, generation) },
@@ -561,11 +600,15 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             let opened = task.await;
             _ = this.update_in(cx, |this, window, cx| {
-                this.console.running = None;
+                this.console.connecting = false;
                 match opened {
                     Ok(active) => {
                         this.session.connection = Some(active.name.clone());
-                        Self::keep(&active.name, cx);
+                        // The tab which asked, even if another one is current now
+                        if let Some(editor) = editor.as_ref().and_then(WeakEntity::upgrade) {
+                            let name = active.name.clone();
+                            editor.update(cx, |editor, _| editor.chosen = Some(name));
+                        }
                         this.log(format!("{} {}", tr("console.connected"), active.name), cx);
                         connection::global(cx).update(cx, |all, cx| all.set(Some(active), cx));
                     }
@@ -583,18 +626,16 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy(window, cx) {
-            return;
-        }
         let Some(active) = self.current_connection(cx) else {
             return;
         };
-        if self.held(Some(active.clone()), window, cx) {
+        if self.busy_on(Some(active.generation), window, cx)
+            || self.held(Some(active.clone()), window, cx)
+        {
             return;
         }
-        self.drop_result(cx);
-        self.console.generation += 1;
-        self.console.transactions.remove(&active.generation);
+        self.drop_result(active.generation, cx);
+        self.console.sessions.remove(&active.generation);
         connection::global(cx).update(cx, |all, cx| all.set(None, cx));
         cx.notify();
     }
@@ -603,13 +644,15 @@ impl MainWindow {
         self.connect(&Connect, window, cx);
     }
 
-    /// Forgets the rows which were not read; the shown ones stay.
-    fn drop_result(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, mut open)) = self.console.open.take() {
+    /// Forgets the rows of the connection which were not read; the shown ones stay.
+    fn drop_result(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if let Some((_, mut open)) = self.console.session(generation).open.take() {
             open.close();
         }
         for tab in &self.console.tabs {
-            if let Some(grid) = tab.grid.upgrade() {
+            if tab.generation == generation
+                && let Some(grid) = tab.grid.upgrade()
+            {
                 grid.update(cx, |grid, cx| grid.update(cx, |d| d.more = false));
             }
         }
@@ -633,8 +676,11 @@ impl MainWindow {
         self.execute(true, window, cx);
     }
 
-    pub(super) fn cancel_query(&mut self, _: &CancelQuery, _: &mut Window, _: &mut Context<Self>) {
-        if let Some(cancel) = &self.console.running {
+    /// Cancels what runs on the connection of the current tab; other connections go on.
+    pub(super) fn cancel_query(&mut self, _: &CancelQuery, _: &mut Window, cx: &mut Context<Self>) {
+        let active = self.open_for(Self::active_editor(cx).as_ref(), cx);
+        let session = active.and_then(|a| self.console.sessions.get(&a.generation));
+        if let Some(cancel) = session.and_then(|session| session.running.as_ref()) {
             cancel.store(true, Ordering::Relaxed);
         }
     }
@@ -656,13 +702,14 @@ impl MainWindow {
         } else {
             Target::Current(units(state.cursor()))
         };
-        let source = Some(editor.downgrade());
+        let tab = editor.downgrade();
         self.send(
             Request {
                 text,
                 target,
                 into: Into::Replace,
-                source,
+                tab,
+                jump: true,
                 on: None,
             },
             false,
@@ -678,16 +725,16 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy(window, cx) {
+        let Some(editor) = request.tab.upgrade() else {
             return;
-        }
-        // A new tab leaves the others as they are
-        if !matches!(request.into, Into::NewTab) && self.unsaved_rows(window, cx) {
+        };
+        if self.console.connecting {
+            self.report(tr("console.busy"), window, cx);
             return;
         }
         let active = match request.on {
             Some(on) => connection::global(cx).read(cx).of(on),
-            None => self.current_connection(cx),
+            None => self.open_for(Some(&editor), cx),
         };
         let Some(active) = active else {
             match request.on {
@@ -696,24 +743,34 @@ impl MainWindow {
             }
             return;
         };
-        if request.on.is_none() {
-            Self::keep(&active.name, cx);
+        let generation = active.generation;
+        if self.busy_on(Some(generation), window, cx) {
+            return;
         }
-        self.drop_result(cx);
-        let results = self.main_results(window, cx);
-        let page_rows = results.read(cx).fetch_size(cx) as u64;
+        // A new tab leaves the others as they are
+        if !matches!(request.into, Into::NewTab) && self.unsaved_rows(&editor, window, cx) {
+            return;
+        }
+        if request.on.is_none() {
+            connection::global(cx).update(cx, |all, cx| all.select(generation, cx));
+            editor.update(cx, |editor, _| editor.chosen = Some(active.name.clone()));
+        }
+        self.drop_result(generation, cx);
+        let number = self.result_at(&editor, 0, window, cx);
+        let view = self.console.tab(number).and_then(|tab| tab.view.upgrade());
+        let page_rows = view.map_or(0, |view| view.read(cx).fetch_size(cx)) as u64;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let session = self.console.session(generation);
+        session.running = Some(cancel.clone());
         let job = Job {
             text: request.text.clone(),
             target: request.target.clone(),
             approved,
             page_rows,
-            operation: self.console.operation,
+            operation: session.operation,
         };
-        let mut variables = self.console.variables.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.console.running = Some(cancel.clone());
+        let mut variables = session.variables.clone();
         let started = Instant::now();
-        let editor = Self::active_editor(cx).map(|editor| editor.downgrade());
         let task = cx.background_spawn(async move {
             let ran = run(&active, &job, &mut variables, &cancel);
             (ran, variables)
@@ -721,13 +778,11 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             let (ran, variables) = task.await;
             _ = this.update_in(cx, |this, window, cx| {
-                this.console.running = None;
+                this.console.session(generation).running = None;
                 match ran {
                     Some(ran) => {
-                        this.console.variables = variables;
-                        if let Some(editor) = &editor {
-                            this.print(editor, &request.text, &ran, cx);
-                        }
+                        this.console.session(generation).variables = variables;
+                        this.print(&request.tab, &request.text, &ran, cx);
                         this.finished(ran, request, started.elapsed(), window, cx);
                     }
                     None => this.confirm_dangerous(request, window, cx),
@@ -766,13 +821,14 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.console.operation = ran.operation;
-        let tx = self.console.tx_mut(ran.generation);
-        if !tx.auto_commit {
-            tx.pending += ran.sent;
+        let generation = ran.generation;
+        let session = self.console.session(generation);
+        session.operation = ran.operation;
+        if !session.auto_commit {
+            session.pending += ran.sent;
         }
         self.remember(std::mem::take(&mut ran.history), cx);
-        if let Some(at) = ran.error_at {
+        if let Some(at) = ran.error_at.filter(|_| request.jump) {
             self.jump(&request, at, window, cx);
         }
         // the last message is shown, all are kept in the log
@@ -792,11 +848,18 @@ impl MainWindow {
         if let Some(last) = last.filter(|_| ran.error_at.is_some()) {
             window.push_notification(last, cx);
         }
+        // The script tab may have been closed meanwhile
+        let Some(editor) = request.tab.upgrade() else {
+            if let Some(mut open) = ran.open.take() {
+                open.close();
+            }
+            return;
+        };
         let count = ran.results.len();
         for (index, result) in ran.results.into_iter().enumerate() {
             let number = match &request.into {
-                Into::Replace => self.tab_at(index, window, cx),
-                Into::NewTab => self.new_tab(window, cx),
+                Into::Replace => self.result_at(&editor, index, window, cx),
+                Into::NewTab => self.new_result(&editor, window, cx),
                 Into::Again(number, _) => *number,
             };
             // Only the last statement may have rows left to read
@@ -804,7 +867,7 @@ impl MainWindow {
             self.show_in(number, result, &request.into, open, elapsed, window, cx);
         }
         if matches!(request.into, Into::Replace) {
-            self.close_tabs_from(count.max(1), window, cx);
+            editor.update(cx, |editor, cx| editor.close_results_from(count.max(1), cx));
         }
     }
 
@@ -848,7 +911,7 @@ impl MainWindow {
         });
         grid.update(cx, |grid, cx| grid.update(cx, |d| d.more = more));
         if let Some(open) = open {
-            self.console.open = Some((number, open));
+            self.console.session(generation).open = Some((number, open));
         }
         if let Some(tab) = self.console.tabs.iter_mut().find(|t| t.number == number) {
             tab.grid = grid.downgrade();
@@ -858,85 +921,72 @@ impl MainWindow {
         }
     }
 
-    /// The first tab of results, opened with the lower area if it was closed.
-    fn main_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<ResultsView> {
-        if let Some(view) = self.console.tabs.first().and_then(|tab| tab.view.upgrade()) {
-            return view;
-        }
-        let view = match results::current(cx) {
-            Some(view) => view,
-            None => {
-                self.open_lower(window, cx);
-                results::current(cx).expect("the lower area holds the results")
-            }
-        };
-        // A lower area which was made anew has none of the other tabs
-        self.console.tabs.clear();
-        self.hear(0, &view, window, cx);
-        view
-    }
-
-    fn hear(
+    /// A tab more of results for the script, which is shown.
+    fn new_result(
         &mut self,
-        number: usize,
-        view: &Entity<ResultsView>,
+        editor: &Entity<EditorPanel>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        cx.subscribe_in(view, window, move |this, _, event, window, cx| {
+    ) -> usize {
+        // Views of closed tabs are gone
+        self.console.tabs.retain(|tab| tab.view.upgrade().is_some());
+        self.console.last_number += 1;
+        let number = self.console.last_number;
+        let view = cx.new(|cx| ResultsView::new(window, cx));
+        let place = editor.read(cx).results.len();
+        view.update(cx, |view, _| view.number = place);
+        cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
             this.result_event(number, event, window, cx)
         })
         .detach();
         self.console.tabs.push(Tab {
             number,
+            owner: editor.downgrade(),
             view: view.downgrade(),
             grid: WeakEntity::new_invalid(),
             sql: None,
             columns: Vec::new(),
             generation: 0,
         });
-    }
-
-    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> usize {
-        self.main_results(window, cx);
-        self.console.tabs.retain(|tab| tab.view.upgrade().is_some());
-        let used = |n: &usize| self.console.tab(*n).is_some();
-        let number = (1..).find(|n| !used(n)).expect("a free number");
-        let view = cx.new(|cx| ResultsView::new(window, cx));
-        view.update(cx, |view, _| view.number = number);
-        self.hear(number, &view, window, cx);
-        let handle = panel_handle(view);
-        let id = handle.panel_id(cx);
-        self.area.update(cx, |area, cx| {
-            area.add_panel_view(handle, DockPlacement::Bottom, None, window, cx);
-            area.select_panel(id, window, cx);
-        });
+        editor.update(cx, |editor, cx| editor.add_result(view, cx));
         number
     }
 
-    /// The number of the tab at the place, a new one if there are not so many.
-    fn tab_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> usize {
-        self.main_results(window, cx);
-        self.console.tabs.retain(|tab| tab.view.upgrade().is_some());
-        match self.console.tabs.get(index) {
+    /// The number of the tab of results at the place, a new one if there are not so many.
+    fn result_at(
+        &mut self,
+        editor: &Entity<EditorPanel>,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let view = editor.read(cx).results.get(index).cloned();
+        let number = view.and_then(|view| {
+            let view = view.downgrade();
+            self.console.tabs.iter().find(|tab| tab.view == view)
+        });
+        match number {
             Some(tab) => tab.number,
-            None => self.new_tab(window, cx),
+            None => self.new_result(editor, window, cx),
         }
     }
 
-    fn close_tabs_from(&mut self, kept: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let kept = kept.min(self.console.tabs.len());
-        for tab in self.console.tabs.split_off(kept) {
-            if let Some(view) = tab.view.upgrade() {
-                self.area
-                    .update(cx, |area, cx| area.remove_panel(view, window, cx));
-            }
-        }
+    /// The first tab of results of the current script, made if it has none.
+    pub fn result_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<ResultsView>> {
+        let editor = Self::active_editor(cx)?;
+        let number = self.result_at(&editor, 0, window, cx);
+        self.console.tab(number).and_then(|tab| tab.view.upgrade())
     }
 
     /// Puts the cursor where the statement is wrong, if the script is still the same.
     fn jump(&mut self, request: &Request, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = request.source.as_ref().and_then(WeakEntity::upgrade) else {
+        // Not of a tab which the user has left
+        let editor = Self::active_editor(cx).filter(|e| e.downgrade() == request.tab);
+        let Some(editor) = editor else {
             return;
         };
         let state = editor.read(cx).state.clone();
@@ -1040,17 +1090,32 @@ impl MainWindow {
         // run it, is a syntax error there
         let text = format!("EXPLAIN (VERBOSE false) {statement}");
         let end = text.encode_utf16().count();
+        let Some(editor) = Self::active_editor(cx) else {
+            return;
+        };
         let request = Request {
             text,
             target: Target::Selection(0..end),
             into: Into::Replace,
-            source: None,
+            tab: editor.downgrade(),
+            jump: false,
             on: None,
         };
         // Nothing is run, so nothing is asked about. A semicolon could start a second
         // statement, which the usual question then covers.
         let approved = !statement.contains(';');
         self.send(request, approved, window, cx);
+    }
+
+    pub(super) fn toggle_results(
+        &mut self,
+        _: &ToggleResults,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = Self::active_editor(cx) {
+            editor.update(cx, |editor, cx| editor.toggle_results(cx));
+        }
     }
 
     /// Turns the SQL terminal of the current tab on or off.
@@ -1075,8 +1140,13 @@ impl MainWindow {
     }
 
     fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The lower area with its results has to be there
-        self.main_results(window, cx);
+        if !self.area.read(cx).has_dock(DockPlacement::Bottom) {
+            self.open_lower(window, cx);
+        } else if !self.area.read(cx).is_dock_open(DockPlacement::Bottom) {
+            self.area.update(cx, |area, cx| {
+                area.toggle_dock(DockPlacement::Bottom, window, cx)
+            });
+        }
         let shown = self.console.terminal.as_ref().and_then(WeakEntity::upgrade);
         let panel = shown.unwrap_or_else(|| {
             let panel = cx.new(TerminalPanel::new);
@@ -1129,18 +1199,27 @@ impl MainWindow {
             return;
         };
         let end = statement.encode_utf16().count();
+        let Some(editor) = Self::active_editor(cx) else {
+            return;
+        };
         let request = Request {
             text: statement,
             target: Target::Selection(0..end),
             into: Into::NewTab,
-            source: None,
+            tab: editor.downgrade(),
+            jump: false,
             on: None,
         };
         self.send(request, false, window, cx);
     }
 
-    fn unsaved_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let unsaved = self.console.unsaved(cx);
+    fn unsaved_rows(
+        &mut self,
+        editor: &Entity<EditorPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let unsaved = editor.read(cx).unsaved_results(cx);
         if unsaved {
             self.report(tr("console.unsaved_rows"), window, cx);
         }
@@ -1164,6 +1243,7 @@ impl MainWindow {
                 self.query_again(number, condition.clone(), window, cx)
             }
             ResultsEvent::Save => self.save_rows(number, window, cx),
+            ResultsEvent::Export => self.export_rows(number, window, cx),
             ResultsEvent::Grid(GridEvent::EditRefused(message)) => {
                 self.report(message.clone(), window, cx)
             }
@@ -1173,7 +1253,10 @@ impl MainWindow {
 
     /// Finds the table of the result and shows the statements before any of them is sent.
     fn save_rows(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy(window, cx) {
+        let Some(tab) = self.console.tab(number) else {
+            return;
+        };
+        if self.busy_on(Some(tab.generation), window, cx) {
             return;
         }
         let Some(tab) = self.console.tab(number) else {
@@ -1191,11 +1274,13 @@ impl MainWindow {
         let columns = tab.columns.clone();
         grid.update(cx, |grid, cx| grid.finish_edit(true, cx));
         // The key is asked for on the same session, so the open result is closed first
-        self.drop_result(cx);
-        let operation = self.console.operation + 1;
-        self.console.operation = operation;
+        let generation = active.generation;
+        self.drop_result(generation, cx);
         let cancel = Arc::new(AtomicBool::new(false));
-        self.console.running = Some(cancel.clone());
+        let session = self.console.session(generation);
+        session.operation += 1;
+        let operation = session.operation;
+        session.running = Some(cancel.clone());
         let task = cx.background_spawn(async move {
             let cancelled = || cancel.load(Ordering::Relaxed);
             save::target(
@@ -1208,9 +1293,10 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             let target = task.await;
             _ = this.update_in(cx, |this, window, cx| {
-                this.console.running = None;
+                let session = this.console.session(generation);
+                session.running = None;
                 // the query of the key took the next number
-                this.console.operation += 1;
+                session.operation += 1;
                 let grid = this.console.tab(number).and_then(|tab| tab.grid.upgrade());
                 let Some(grid) = grid else {
                     return;
@@ -1270,20 +1356,21 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy(window, cx) {
+        let generation = self.console.tab(number).map(|tab| tab.generation);
+        if self.busy_on(generation, window, cx) {
             return;
         }
-        let generation = self.console.tab(number).map(|tab| tab.generation);
         let Some(active) = generation.and_then(|g| connection::global(cx).read(cx).of(g)) else {
             return;
         };
         let generation = active.generation;
-        let manual = !self.console.tx(generation).auto_commit;
-        let operation = self.console.operation;
-        // savepoint, statements and release
-        self.console.operation += planned.len() as u64 + 3;
         let cancel = Arc::new(AtomicBool::new(false));
-        self.console.running = Some(cancel.clone());
+        let session = self.console.session(generation);
+        let manual = !session.auto_commit;
+        let operation = session.operation;
+        // savepoint, statements and release
+        session.operation += planned.len() as u64 + 3;
+        session.running = Some(cancel.clone());
         let task = cx.background_spawn(async move {
             let cancelled = || cancel.load(Ordering::Relaxed);
             save::write(
@@ -1296,9 +1383,10 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             let written = task.await;
             _ = this.update_in(cx, |this, window, cx| {
-                this.console.running = None;
+                let session = this.console.session(generation);
+                session.running = None;
                 if manual {
-                    this.console.tx_mut(generation).pending += 1;
+                    session.pending += 1;
                 }
                 match written {
                     Ok(()) => {
@@ -1330,7 +1418,7 @@ impl MainWindow {
         let Some(tab) = self.console.tab(number) else {
             return;
         };
-        let (Some(sql), on) = (tab.sql.clone(), tab.generation) else {
+        let (Some(sql), on, owner) = (tab.sql.clone(), tab.generation, tab.owner.clone()) else {
             return;
         };
         let text = if condition.trim().is_empty() {
@@ -1346,30 +1434,30 @@ impl MainWindow {
             text,
             target: Target::Selection(0..end),
             into: Into::Again(number, sql),
-            source: None,
+            tab: owner,
+            jump: false,
             on: Some(on),
         };
         self.send(request, false, window, cx);
     }
 
     fn fetch(&mut self, number: usize, all: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.console.running.is_some() {
+        let Some(tab) = self.console.tab(number) else {
+            return;
+        };
+        let (Some(sql), generation) = (tab.sql.clone(), tab.generation) else {
+            return;
+        };
+        let session = self.console.session(generation);
+        let ours = session.open.as_ref().is_some_and(|(tab, _)| *tab == number);
+        if session.running.is_some() || !ours {
             return;
         }
-        if self
-            .console
-            .open
-            .as_ref()
-            .is_none_or(|(tab, _)| *tab != number)
-        {
-            return;
-        }
-        let sql = self.console.tab(number).and_then(|tab| tab.sql.clone());
-        let (Some((_, open)), Some(sql)) = (self.console.open.take(), sql) else {
+        let Some((_, open)) = session.open.take() else {
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
-        self.console.running = Some(cancel.clone());
+        session.running = Some(cancel.clone());
         let task = cx.background_spawn(async move {
             let mut rows = Vec::new();
             let mut open = Some(open);
@@ -1390,9 +1478,10 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             let (rows, open, outcome) = task.await;
             _ = this.update_in(cx, |this, window, cx| {
-                this.console.running = None;
                 let more = open.is_some();
-                this.console.open = open.map(|open| (number, open));
+                let session = this.console.session(generation);
+                session.running = None;
+                session.open = open.map(|open| (number, open));
                 let mut refused = false;
                 let grid = this.console.tab(number).and_then(|tab| tab.grid.upgrade());
                 if let Some(grid) = grid {
@@ -1404,7 +1493,7 @@ impl MainWindow {
                     });
                 }
                 if refused {
-                    this.drop_result(cx);
+                    this.drop_result(generation, cx);
                     this.report(tr("console.too_large"), window, cx);
                 }
                 match outcome {
@@ -1451,26 +1540,26 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy(window, cx) {
-            return;
-        }
         let Some(active) = self.current_connection(cx) else {
             return;
         };
         let generation = active.generation;
+        if self.busy_on(Some(generation), window, cx) {
+            return;
+        }
         // The database closes its cursors with the transaction
-        self.drop_result(cx);
-        self.console.running = Some(Arc::default());
+        self.drop_result(generation, cx);
+        self.console.session(generation).running = Some(Arc::default());
         let task = cx.background_spawn(async move {
             transaction(&active.worker, active.session, action, TRANSACTION_WAIT)
         });
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             _ = this.update_in(cx, |this, window, cx| {
-                this.console.running = None;
+                this.console.session(generation).running = None;
                 match done {
                     Ok(()) => {
-                        let tx = this.console.tx_mut(generation);
+                        let tx = this.console.session(generation);
                         tx.pending = 0;
                         if let Transaction::AutoCommit(on) = action {
                             tx.auto_commit = on;

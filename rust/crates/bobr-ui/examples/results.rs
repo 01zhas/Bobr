@@ -9,8 +9,7 @@ use std::time::Duration;
 use bobr_data::{Table, Value};
 use bobr_ui::components::assets::Assets;
 use bobr_ui::grid::{Grid, Place};
-use bobr_ui::layout::{self, MainWindow, data::Data};
-use bobr_ui::results;
+use bobr_ui::layout::{self, MainWindow, Source, data::Data};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, WindowBounds, WindowOptions};
 
@@ -45,8 +44,13 @@ fn main() {
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             gpui_kit::open_window(options, cx, move |window, cx| {
                 let main = cx.new(|cx| MainWindow::new(data, window, cx));
-                window.defer(cx, |window, cx| {
-                    let view = results::current(cx).expect("the lower area holds the results");
+                let shown = main.clone();
+                window.defer(cx, move |window, cx| {
+                    let view = shown.update(cx, |main, cx| {
+                        main.open(Source::New(1), window, cx);
+                        main.result_view(window, cx)
+                    });
+                    let view = view.expect("a script tab");
                     view.update(cx, |view, cx| {
                         let grid = view.show(rows(), Duration::from_millis(12), false, window, cx);
                         view.toggle_settings(cx);

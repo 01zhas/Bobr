@@ -18,6 +18,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 mod console;
+mod export;
 mod history;
 mod save;
 
@@ -31,7 +32,6 @@ use super::value::ValuePanel;
 use crate::i18n::{self, tr};
 use crate::navigator;
 use crate::objects::{self, ObjectPanel, ObjectRef};
-use crate::results::ResultsView;
 use crate::theme;
 
 /// The default size of the left column and of its lower part, as in the DBeaver perspective.
@@ -229,7 +229,6 @@ impl MainWindow {
                 area.toggle_dock(DockPlacement::Left, window, cx);
             }
         });
-        self.open_lower(window, cx);
     }
 
     fn layout_changed(&mut self, cx: &mut Context<Self>) {
@@ -535,6 +534,11 @@ impl MainWindow {
         let Some(editor) = editor.upgrade() else {
             return;
         };
+        // Changes of a result would be lost with its tab
+        if editor.read(cx).unsaved_results(cx) {
+            self.report(tr("console.unsaved_rows"), window, cx);
+            return;
+        }
         if !editor.read(cx).dirty {
             self.remove(editor, window, cx);
             return;
@@ -594,7 +598,11 @@ impl MainWindow {
     ) {
         for editor in Self::editors(cx) {
             let state = editor.read(cx);
-            if Some(&editor) != keep.as_ref() && !state.pinned && !state.dirty {
+            if Some(&editor) != keep.as_ref()
+                && !state.pinned
+                && !state.dirty
+                && !state.unsaved_results(cx)
+            {
                 self.remove(editor, window, cx);
             }
         }
@@ -634,13 +642,10 @@ impl MainWindow {
         self.layout_changed(cx);
     }
 
-    /// The area under the editors: the result of a query and the log.
-    fn lower(window: &mut Window, cx: &mut Context<Self>) -> DockLayout {
-        let results = panel_handle(cx.new(|cx| ResultsView::new(window, cx)));
+    /// The area under the editors, for the log; results are under their scripts.
+    fn lower(_: &mut Window, cx: &mut Context<Self>) -> DockLayout {
         let log = panel_handle(cx.new(|cx| ToolPanel::new(LOG, cx)));
-        DockLayout::tabs()
-            .panel_view(results, cx)
-            .panel_view(log, cx)
+        DockLayout::tabs().panel_view(log, cx)
     }
 
     /// Hides or shows the lower area.
@@ -905,6 +910,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::cancel_query))
             .on_action(cx.listener(Self::execute_new_tab))
             .on_action(cx.listener(Self::sql_terminal))
+            .on_action(cx.listener(Self::toggle_results))
             .on_action(cx.listener(Self::explain_plan))
             .on_action(cx.listener(Self::query_history))
             .on_action(cx.listener(Self::commit))
