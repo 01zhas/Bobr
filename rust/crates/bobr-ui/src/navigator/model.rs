@@ -261,8 +261,8 @@ pub struct List {
 /// What all the views share about the databases.
 #[derive(Default)]
 pub struct Catalogs {
-    /// The project and id of the profile which is connected.
-    active: Option<(String, String)>,
+    /// The generation of the open connection of a profile, by its project and id.
+    open: HashMap<(String, String), u64>,
     lists: HashMap<List, Listed>,
     /// The connections by the number they have in the search index.
     numbers: Vec<(String, String)>,
@@ -291,16 +291,23 @@ impl Catalogs {
     }
 
     pub fn connected(&self, project: &str, id: &str) -> bool {
-        self.active
-            .as_ref()
-            .is_some_and(|(p, i)| p == project && i == id)
+        self.open.contains_key(&(project.to_owned(), id.to_owned()))
     }
 
-    /// Takes over the connection of the window. What was read of the one before is forgotten.
-    pub fn set_active(&mut self, active: Option<(String, String)>) {
-        if let Some((project, id)) = std::mem::replace(&mut self.active, active) {
-            self.refresh(&Node::Connection { project, id });
+    /// Takes over the open connections of the window and returns the profiles which were just
+    /// connected. What was read on a connection which is gone is forgotten.
+    pub fn set_open(&mut self, open: HashMap<(String, String), u64>) -> Vec<(String, String)> {
+        let before = std::mem::replace(&mut self.open, open);
+        for (profile, generation) in &before {
+            if self.open.get(profile) != Some(generation) {
+                let (project, id) = profile.clone();
+                self.refresh(&Node::Connection { project, id });
+            }
         }
+        let new = self.open.iter();
+        new.filter(|(profile, generation)| before.get(*profile) != Some(*generation))
+            .map(|(profile, _)| profile.clone())
+            .collect()
     }
 
     pub fn listed(&self, list: &List) -> Option<&Listed> {

@@ -188,6 +188,10 @@ impl Connections {
         self.of(self.current?)
     }
 
+    pub fn all(&self) -> &[Arc<Active>] {
+        &self.open
+    }
+
     /// The open connection with the generation.
     pub fn of(&self, generation: u64) -> Option<Arc<Active>> {
         self.open

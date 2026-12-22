@@ -55,6 +55,8 @@ fn object_of(path: &[Segment]) -> Option<ObjectRef> {
 pub(crate) struct Hub {
     pub catalogs: Catalogs,
     backend: Arc<dyn Backend>,
+    /// The open connections of the window.
+    open: Vec<Arc<Active>>,
     pub favorites: BTreeSet<String>,
     pub panels: Vec<WeakEntity<TreePanel>>,
 }
@@ -70,14 +72,15 @@ pub fn set_backend(backend: Arc<dyn Backend>, cx: &mut App) {
         cx.subscribe(
             &connections,
             |hub: &mut Hub, connections, _: &ConnectionEvent, cx| {
-                let active = connections.read(cx).active();
-                hub.set_active(active, cx);
+                let open = connections.read(cx).all().to_vec();
+                hub.set_open(open, cx);
             },
         )
         .detach();
         Hub {
             catalogs: Catalogs::default(),
             backend,
+            open: Vec::new(),
             favorites: BTreeSet::new(),
             panels: Vec::new(),
         }
@@ -87,7 +90,7 @@ pub fn set_backend(backend: Arc<dyn Backend>, cx: &mut App) {
 
 pub(crate) fn hub(cx: &mut App) -> Entity<Hub> {
     if !cx.has_global::<HubHandle>() {
-        set_backend(Arc::new(ActiveBackend::default()), cx);
+        set_backend(Arc::new(ActiveBackend), cx);
     }
     cx.global::<HubHandle>().0.clone()
 }
@@ -108,7 +111,12 @@ impl Hub {
                 .unwrap_or_default();
             let (ticket, key) = self.catalogs.start(list.clone());
             let (sender, receiver) = oneshot::channel();
+            let from = self
+                .open
+                .iter()
+                .find(|a| a.project == list.project && a.id == list.id);
             backend.load(
+                from.cloned(),
                 provider,
                 key.clone(),
                 Box::new(move |answer| _ = sender.send(answer)),
@@ -128,12 +136,21 @@ impl Hub {
     }
 
     /// The window opened or closed a connection.
-    fn set_active(&mut self, active: Option<Arc<Active>>, cx: &mut Context<Self>) {
-        let profile = active.as_ref().map(|a| (a.project.clone(), a.id.clone()));
-        self.backend.active(active);
-        self.catalogs.set_active(profile.clone());
+    fn set_open(&mut self, open: Vec<Arc<Active>>, cx: &mut Context<Self>) {
+        let profiles = open
+            .iter()
+            .map(|a| ((a.project.clone(), a.id.clone()), a.generation))
+            .collect();
+        self.open = open;
+        let new = self.catalogs.set_open(profiles);
+        self.expand(new, cx);
+    }
+
+    /// Opens the tree of the profiles which were just connected.
+    fn expand(&mut self, profiles: Vec<(String, String)>, cx: &mut Context<Self>) {
         for panel in self.panels.iter().filter_map(WeakEntity::upgrade) {
-            if let Some((project, id)) = profile.clone() {
+            for (project, id) in profiles.clone() {
+                let panel = panel.clone();
                 cx.defer(move |cx| {
                     panel.update(cx, |panel, cx| panel.connected(project, id, cx));
                 });
@@ -143,19 +160,15 @@ impl Hub {
     }
 }
 
-/// Shows the tree of a profile as connected, for tests without a database.
-pub fn set_connected(profile: Option<(String, String)>, cx: &mut App) {
+/// Shows the trees of the profiles as connected, for tests without a database.
+pub fn set_connected(profiles: &[(&str, &str)], cx: &mut App) {
+    let open = profiles
+        .iter()
+        .map(|(project, id)| (((*project).to_owned(), (*id).to_owned()), 0))
+        .collect();
     hub(cx).update(cx, |hub, cx| {
-        hub.catalogs.set_active(profile.clone());
-        if let Some((project, id)) = profile {
-            for panel in hub.panels.iter().filter_map(WeakEntity::upgrade) {
-                let (project, id) = (project.clone(), id.clone());
-                cx.defer(move |cx| {
-                    panel.update(cx, |panel, cx| panel.connected(project, id, cx));
-                });
-            }
-        }
-        cx.notify();
+        let new = hub.catalogs.set_open(open);
+        hub.expand(new, cx);
     });
 }
 
@@ -901,14 +914,15 @@ impl Render for TreePanel {
                 }
             }))
             .on_action(cx.listener(|this, _: &DisconnectRow, window, cx| {
-                let connected = this
+                let profile = this
                     .tree
                     .cursor
                     .as_ref()
                     .and_then(Node::connection)
-                    .is_some_and(|(p, i)| this.hub.read(cx).catalogs.connected(p, i));
-                if connected {
-                    panels::request(Request::Disconnect, window, cx);
+                    .filter(|(p, i)| this.hub.read(cx).catalogs.connected(p, i))
+                    .map(|(p, i)| (p.to_owned(), i.to_owned()));
+                if let Some((project, id)) = profile {
+                    panels::request(Request::Disconnect { project, id }, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyName, _, cx| {

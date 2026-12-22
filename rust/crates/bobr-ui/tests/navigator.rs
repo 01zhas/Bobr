@@ -7,9 +7,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bobr_catalog::{Answer, Key, Object, ObjectKind, Request};
+use bobr_ui::connection::Active;
 use bobr_ui::layout::{self, MainWindow, Source, data::Data};
 use bobr_ui::navigator::backend::{Backend, Reply};
-use bobr_ui::navigator::model::{Node, Note, View};
+use bobr_ui::navigator::model::{Catalogs, Node, Note, View};
 use bobr_ui::navigator::{self, TreePanel};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
@@ -21,7 +22,7 @@ struct Fake {
 }
 
 impl Backend for Fake {
-    fn load(&self, _: String, key: Key, reply: Reply<Answer>) {
+    fn load(&self, _: Option<Arc<Active>>, _: String, key: Key, reply: Reply<Answer>) {
         self.held.lock().unwrap().push((key, reply));
     }
 }
@@ -173,7 +174,7 @@ fn file(path: &str) -> Node {
 }
 
 fn connect(cx: &mut TestAppContext) {
-    cx.update(|cx| navigator::set_connected(Some(("General".into(), "pg-1".into())), cx));
+    cx.update(|cx| navigator::set_connected(&[("General", "pg-1")], cx));
     cx.run_until_parked();
 }
 
@@ -254,7 +255,7 @@ fn slow_loading_leaves_the_keys_working_and_the_search_jumps_to_the_exact_schema
     assert!(shown(cx, window, &tree).contains(&"  (loading)".to_owned()));
     answer_all(cx, &fake);
     assert!(shown(cx, window, &tree).contains(&"      orders".to_owned()));
-    cx.update(|cx| navigator::set_connected(None, cx));
+    cx.update(|cx| navigator::set_connected(&[], cx));
     cx.run_until_parked();
     assert_eq!(shown(cx, window, &tree), ["Local"]);
     fs::remove_dir_all(root).unwrap();
@@ -384,4 +385,30 @@ fn the_link_follows_the_editor_only_and_filter_and_favorites_narrow(cx: &mut Tes
     let favorites = fs::read_to_string(root.join("data/favorites.json")).unwrap();
     assert!(favorites.contains("report.sql"), "{favorites}");
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn every_open_connection_stays_connected_until_it_is_closed() {
+    let mut catalogs = Catalogs::default();
+    let (a, b) = (
+        ("P".to_owned(), "a".to_owned()),
+        ("P".to_owned(), "b".to_owned()),
+    );
+    let open =
+        |all: &[(&(String, String), u64)]| all.iter().map(|(p, g)| ((*p).clone(), *g)).collect();
+    assert_eq!(
+        catalogs.set_open(open(&[(&a, 1)])),
+        std::slice::from_ref(&a)
+    );
+    assert_eq!(
+        catalogs.set_open(open(&[(&a, 1), (&b, 2)])),
+        std::slice::from_ref(&b)
+    );
+    assert!(catalogs.connected("P", "a") && catalogs.connected("P", "b"));
+    // A new generation is a new connection
+    assert_eq!(
+        catalogs.set_open(open(&[(&a, 3)])),
+        std::slice::from_ref(&a)
+    );
+    assert!(!catalogs.connected("P", "b"));
 }
