@@ -18,13 +18,13 @@ cargo run --locked --example gallery -- --dark --ru --scale 1.5
 | Ресурс | Источник | Лицензия | Где используется |
 |---|---|---|---|
 | Значки дерева и SQL, `src/components/assets.rs` | `plugins/org.jkiss.dbeaver.model/icons`, `plugins/org.jkiss.dbeaver.ui/icons` этого репозитория | Apache-2.0 | `components::icon` |
-| Цвета и шрифты, `src/theme/theme.json` | замер по снимкам собранного CE на Linux (GTK, Adwaita и Adwaita dark) | свои значения | `theme` |
+| Цвета и шрифты, `src/theme/theme.json` | замер по снимкам собранного CE на Linux (GTK, Adwaita и Adwaita dark); тёмная подсветка SQL из `e4-dark-sql-editor.css` | свои значения; CSS Apache-2.0 | `theme` |
 | Поля, кнопки, списки, меню, окна, уведомления | GPUI Kit | Apache-2.0 | без копирования кода |
 | Строки `locales/*.yml` | написаны для Bobr | Apache-2.0 | `i18n` |
 
 ## Границы
 
-- Проверен только Linux x86_64 под X11 без видеокарты. Windows, macOS, Wayland, экранный диктор, IME и смена монитора не проверялись.
-- В тёмной теме из CE измерены фоны, рамки, текст и цвет ключевых слов. Цвета выделения и остальной подсветки SQL не измерены.
-- Масштаб задаётся размером шрифта. Размеры в пикселях, например значки 16, с ним не растут.
-- CI этот crate пока не проверяет.
+- Окно и снимки проверены только на Linux x86_64 под X11 без видеокарты. На Windows и macOS CI собирает crate и гоняет тесты без экрана. Вид на этих ОС, Wayland, экранный диктор, IME и смена монитора не проверялись (BOBR-187).
+- В тёмной теме фоны, рамки и текст измерены по CE, цвета подсветки SQL взяты из `plugins/org.jkiss.dbeaver.ui.editors.sql/css/e4-dark-sql-editor.css`. Цвет выделения задаёт тема GTK, он не измерен.
+- Масштаб задаётся размером шрифта, значки растут вместе с ним. Размеры, заданные в пикселях, не растут.
+- `.github/workflows/bobr-ui.yml` проверяет crate на Linux, Windows и macOS.

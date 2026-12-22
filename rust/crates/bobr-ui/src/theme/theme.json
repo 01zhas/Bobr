@@ -115,9 +115,30 @@
         "editor.foreground": "#C0C0C0",
         "editor.active_line.background": "#373737",
         "syntax": {
+          "comment": {
+            "color": "#669768"
+          },
           "keyword": {
             "color": "#739ECA",
             "font_weight": 700
+          },
+          "number": {
+            "color": "#C0C0C0"
+          },
+          "string": {
+            "color": "#CAC580"
+          },
+          "type": {
+            "color": "#C1AA6C"
+          },
+          "function": {
+            "color": "#C1AA6C"
+          },
+          "variable": {
+            "color": "#00B8B8"
+          },
+          "property": {
+            "color": "#00B8B8"
           }
         }
       }

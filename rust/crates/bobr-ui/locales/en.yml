@@ -14,3 +14,8 @@ check.save: Save password
 dialog.title: Delete connection
 dialog.text: The connection will be removed from this project. Its database is not changed.
 notification.text: Connected to the database
+button.menu: Actions
+menu.copy: Copy name
+menu.refresh: Refresh
+menu.rename: Rename
+menu.delete: Delete
