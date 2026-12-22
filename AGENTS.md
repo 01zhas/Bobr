@@ -131,7 +131,7 @@ The commercial products share the same model layer as DBeaver CE + browser-based
 
 ## Bobr fork: parallel agents
 
-This repository (`01zhas/Bobr`) is a fork that gradually moves selected DBeaver logic to Rust. Several agents (Claude, Codex, others) work on it at the same time. For work in this fork, this section overrides the sections above where they differ.
+This repository (`01zhas/Bobr`) is a fork that gradually becomes Bobr 1.0: a standalone Rust client without Eclipse, SWT and OSGi. JDBC and vendor drivers stay on the JVM. The Linear project holds the plan; its milestones and "blocked by" links set the order. Several agents (Claude, Codex, others) work on it at the same time. For work in this fork, this section overrides the sections above where they differ.
 
 ### Sources of truth
 
@@ -143,7 +143,7 @@ This repository (`01zhas/Bobr`) is a fork that gradually moves selected DBeaver 
 
 Work only on a Linear issue that you have claimed. One issue has one agent, one branch and one worktree.
 
-1. Pick an issue in `Todo` with no open "blocked by" issue. Take the highest priority, then the lowest number. If Olzhas named an issue, take that one.
+1. Pick an issue in `Todo` with no open "blocked by" issue. Take the highest priority, then the lowest number. If Olzhas named an issue, take that one. A blocking issue is closed when it is `Done`, or `In Review` with its required checks passed and a `HANDOFF` comment. It stays open if checks failed or were not run, or if its result is a decision that Olzhas has not made yet.
 2. Compare its "Затрагивает" (files touched) list with every issue in `In Progress`. If any file overlaps, pick another issue.
 3. Comment on the issue: `CLAIM: <agent> <session link or branch name>`, for example `CLAIM: codex agent/BOBR-12-csv-tests`. All agents may share one Linear account, so the assignee field does not identify you.
 4. Read the comments again. If an earlier claim by another agent is still active, comment `RELEASE: <agent> <same reference>` and pick another issue.
@@ -185,14 +185,15 @@ Olzhas's instructions come first, then this document, then the skills. Known con
 ### Scope and publishing
 
 - One issue is one independently revertible change. Put extra findings in a new `Backlog` issue. Fix existing DBeaver bugs separately from Rust ports.
-- Java stays the default, and the standard build must work without Cargo and without the native library, unless the issue records Olzhas's decision to change that.
+- Until the switch to the native client is accepted, Java stays the default, and the standard build must work without Cargo and without the native library, unless the issue records Olzhas's decision to change that.
 - Do not push, open pull requests, merge or change remotes unless Olzhas asks for it. Never open pull requests to `dbeaver/dbeaver`.
 - Branches and commits use the Linear issue ID (`BOBR-12 Add CSV export tests`), not the `dbeaver/repo#issueNumber` format.
+- Rust never receives a JDBC `Connection`, a `ResultSet` or passwords, and JDBC does not move to a separate process, unless the issue records Olzhas's decision to change that.
 - Do not put passwords, connection strings or data from real databases in Linear, commits or logs.
 
 ### Finishing or handing off
 
 Comment `HANDOFF: <agent> <reference>` with the base SHA, the branch or patch location, commands run and their results, checks not run, and the next step.
 
-- Work complete: move the issue to `In Review`. Only Olzhas's acceptance moves it to `Done`.
+- Work complete: move the issue to `In Review`. Only Olzhas's acceptance moves it to `Done`. Work that depends on it may start before that. If Olzhas rejects it, redo the dependent work too.
 - Work incomplete: move the issue back to `Todo`.
