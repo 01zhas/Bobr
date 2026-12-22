@@ -29,7 +29,7 @@ impl SortRule {
     }
 }
 
-fn compare(a: &Value, b: &Value) -> Ordering {
+pub(crate) fn compare(a: &Value, b: &Value) -> Ordering {
     use Value as V;
     match (a, b) {
         (V::Null, V::Null) => Ordering::Equal,
@@ -91,7 +91,7 @@ fn halves(uuid: u128) -> (i64, i64) {
     ((uuid >> 64) as i64, uuid as i64)
 }
 
-fn double(value: &Value) -> Option<f64> {
+pub(crate) fn double(value: &Value) -> Option<f64> {
     match value {
         Value::Int(v) => Some(*v as f64),
         Value::Decimal(v) => v.to_plain_string().parse().ok(),

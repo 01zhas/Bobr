@@ -7,6 +7,7 @@ mod filter;
 use bobr_core::Error;
 
 pub use compare::SortRule;
+pub(crate) use compare::{compare, double};
 pub use filter::Filter;
 
 use crate::encoding::Stored;
@@ -98,7 +99,7 @@ impl Table {
     }
 
     /// The values of the key columns of a row, in the order of the keys.
-    fn key_cells(&self, id: RowId, keys: &[SortKey]) -> Result<Vec<Value>, Error> {
+    pub(crate) fn key_cells(&self, id: RowId, keys: &[SortKey]) -> Result<Vec<Value>, Error> {
         let mut cells = vec![Value::Null; keys.len()];
         let mut place = |column: usize, value: &dyn Fn() -> Value| {
             for (cell, key) in cells.iter_mut().zip(keys) {
