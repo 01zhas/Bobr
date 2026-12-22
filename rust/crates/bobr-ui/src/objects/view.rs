@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bobr_catalog::compare::{Name, Schema};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -381,7 +382,10 @@ impl ObjectView {
 
     fn load(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let first = match page {
-            Page::Dependencies => Some(Content::Unsupported),
+            // only the dependents of a table or a view are known
+            Page::Dependencies if self.object.kind == bobr_catalog::ObjectKind::Procedure => {
+                Some(Content::Unsupported)
+            }
             Page::Compare if self.other.read(cx).value().trim().is_empty() => Some(Content::Empty),
             _ => None,
         };
@@ -401,6 +405,10 @@ impl ObjectView {
             let content = match (page, page.request(&object)) {
                 (_, Some((path, request))) => Content::of(page, source.load(path, request)),
                 (Page::Compare, None) => script(schemas(&*source, &object.name, &other)),
+                (Page::Dependencies, None) => match source.snapshot(&object.schema) {
+                    Ok(snapshot) => dependents(&snapshot, &object),
+                    Err(error) => Content::Failed(error.to_string()),
+                },
                 _ => script(source.ddl(&object)),
             };
             // the key icons of the columns
@@ -491,6 +499,24 @@ impl ObjectView {
                 .into_any_element(),
             _ => div().into_any_element(),
         }
+    }
+}
+
+/// The tables with a foreign key to the object and the views which read it. Marked as partial:
+/// functions, triggers and policies which use it are not found.
+fn dependents(snapshot: &Schema, object: &ObjectRef) -> Content {
+    let name = Name::new(&*object.schema, &*object.name);
+    let rows = snapshot
+        .dependents(&name)
+        .into_iter()
+        .map(|found| vec![found.name.clone(), found.schema.clone()])
+        .collect();
+    Content::Rows {
+        sheet: Sheet {
+            columns: vec!["name".to_owned(), "schema".to_owned()],
+            rows,
+        },
+        partial: true,
     }
 }
 

@@ -188,10 +188,11 @@ fn pages_are_read_when_shown_and_again_after_refresh(cx: &mut TestAppContext) {
         Content::Denied(_)
     ));
     assert_eq!(show(cx, window, &view, Page::Triggers), Content::Empty);
-    assert_eq!(
+    // the fake snapshot has nothing which reads this table: still not called empty
+    assert!(matches!(
         show(cx, window, &view, Page::Dependencies),
-        Content::Unsupported
-    );
+        Content::Rows { partial: true, .. }
+    ));
     assert_eq!(*source.scripts.lock().unwrap(), 0);
     assert!(matches!(
         show(cx, window, &view, Page::Ddl),

@@ -14,7 +14,7 @@ objects.empty: There are none
 objects.partial: The list is not complete
 objects.denied: No access
 objects.failed: Could not be read
-objects.unsupported: Dependencies are not read by this version yet.
+objects.unsupported: "Dependencies of functions are not read by this version yet."
 objects.property.name: Name
 objects.property.property: Property
 objects.property.value: Value

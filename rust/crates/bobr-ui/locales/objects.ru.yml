@@ -14,7 +14,7 @@ objects.empty: Ничего нет
 objects.partial: Список неполный
 objects.denied: Нет доступа
 objects.failed: Не удалось прочитать
-objects.unsupported: Эта версия ещё не читает зависимости.
+objects.unsupported: "Зависимости функций эта версия ещё не читает."
 objects.property.name: Имя
 objects.property.property: Свойство
 objects.property.value: Значение
