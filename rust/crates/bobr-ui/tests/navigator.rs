@@ -6,11 +6,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bobr_catalog::{Answer, ConnectionId, Key, Object, ObjectKind, Request};
-use bobr_providers::Password;
+use bobr_catalog::{Answer, Key, Object, ObjectKind, Request};
 use bobr_ui::layout::{self, MainWindow, Source, data::Data};
-use bobr_ui::navigator::backend::{Backend, Login, Reply};
-use bobr_ui::navigator::model::{Node, Note, Profile, View};
+use bobr_ui::navigator::backend::{Backend, Reply};
+use bobr_ui::navigator::model::{Node, Note, View};
 use bobr_ui::navigator::{self, TreePanel};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
@@ -19,20 +18,12 @@ use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px, size};
 #[derive(Default)]
 struct Fake {
     held: Mutex<Vec<(Key, Reply<Answer>)>>,
-    logins: Mutex<Vec<String>>,
 }
 
 impl Backend for Fake {
-    fn connect(&self, _: ConnectionId, _: Profile, login: Login, reply: Reply<Result<(), String>>) {
-        self.logins.lock().unwrap().push(login.user);
-        reply(Ok(()));
-    }
-
     fn load(&self, _: String, key: Key, reply: Reply<Answer>) {
         self.held.lock().unwrap().push((key, reply));
     }
-
-    fn disconnect(&self, _: ConnectionId) {}
 }
 
 /// Two schemas, `a` and `b`, each with a table `orders`.
@@ -181,14 +172,9 @@ fn file(path: &str) -> Node {
     }
 }
 
-fn connect(cx: &mut TestAppContext, window: AnyWindowHandle, tree: &Entity<TreePanel>) {
-    update(cx, window, tree, |panel, _, cx| {
-        let login = Login {
-            user: "me".into(),
-            password: Password("secret".into()),
-        };
-        panel.connect("General", "pg-1", login, cx);
-    });
+fn connect(cx: &mut TestAppContext) {
+    cx.update(|cx| navigator::set_connected(Some(("General".into(), "pg-1".into())), cx));
+    cx.run_until_parked();
 }
 
 fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &str) {
@@ -203,8 +189,7 @@ fn slow_loading_leaves_the_keys_working_and_the_search_jumps_to_the_exact_schema
     let (root, window, _, fake) = start(cx, "jump");
     let tree = panel(cx, View::Connections);
     assert_eq!(shown(cx, window, &tree), ["Local"]);
-    connect(cx, window, &tree);
-    assert_eq!(*fake.logins.lock().unwrap(), ["me"]);
+    connect(cx);
     let rows = shown(cx, window, &tree);
     assert_eq!(rows[..2], ["Local", "  Databases"], "{rows:?}");
     assert!(rows.contains(&"  (loading)".to_owned()), "{rows:?}");
@@ -269,6 +254,9 @@ fn slow_loading_leaves_the_keys_working_and_the_search_jumps_to_the_exact_schema
     assert!(shown(cx, window, &tree).contains(&"  (loading)".to_owned()));
     answer_all(cx, &fake);
     assert!(shown(cx, window, &tree).contains(&"      orders".to_owned()));
+    cx.update(|cx| navigator::set_connected(None, cx));
+    cx.run_until_parked();
+    assert_eq!(shown(cx, window, &tree), ["Local"]);
     fs::remove_dir_all(root).unwrap();
 }
 

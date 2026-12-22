@@ -249,13 +249,6 @@ pub enum Listed {
     Failed(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Session {
-    Connecting,
-    Connected,
-    Failed(String),
-}
-
 /// Which list of which connection.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct List {
@@ -268,7 +261,8 @@ pub struct List {
 /// What all the views share about the databases.
 #[derive(Default)]
 pub struct Catalogs {
-    pub sessions: HashMap<(String, String), Session>,
+    /// The project and id of the profile which is connected.
+    active: Option<(String, String)>,
     lists: HashMap<List, Listed>,
     /// The connections by the number they have in the search index.
     numbers: Vec<(String, String)>,
@@ -297,7 +291,16 @@ impl Catalogs {
     }
 
     pub fn connected(&self, project: &str, id: &str) -> bool {
-        self.sessions.get(&(project.to_owned(), id.to_owned())) == Some(&Session::Connected)
+        self.active
+            .as_ref()
+            .is_some_and(|(p, i)| p == project && i == id)
+    }
+
+    /// Takes over the connection of the window. What was read of the one before is forgotten.
+    pub fn set_active(&mut self, active: Option<(String, String)>) {
+        if let Some((project, id)) = std::mem::replace(&mut self.active, active) {
+            self.refresh(&Node::Connection { project, id });
+        }
     }
 
     pub fn listed(&self, list: &List) -> Option<&Listed> {
@@ -363,14 +366,6 @@ impl Catalogs {
         });
         let number = self.number(&project, &id);
         self.index.remove(number, under);
-    }
-
-    pub fn disconnect(&mut self, project: &str, id: &str) {
-        self.sessions.remove(&(project.to_owned(), id.to_owned()));
-        self.refresh(&Node::Connection {
-            project: project.to_owned(),
-            id: id.to_owned(),
-        });
     }
 }
 
@@ -735,11 +730,8 @@ impl Walk<'_> {
     fn note(&self, node: &Node, shown: usize) -> Option<Note> {
         let list = match node {
             Node::Connection { project, id } => {
-                match self.catalogs.sessions.get(&(project.clone(), id.clone())) {
-                    Some(Session::Connecting) => return Some(Note::Loading),
-                    Some(Session::Failed(error)) => return Some(Note::Error(error.clone())),
-                    Some(Session::Connected) => {}
-                    None => return None,
+                if !self.catalogs.connected(project, id) {
+                    return None;
                 }
                 if !children(self.provider(project, id), &[]).contains(&ObjectKind::Schema) {
                     return None;

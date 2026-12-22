@@ -321,7 +321,7 @@ impl MainWindow {
     }
 
     /// Whether work runs now; then the user is told to wait.
-    fn busy(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn busy(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let busy = self.console.running.is_some();
         if busy {
             self.report(tr("console.busy"), window, cx);
@@ -346,6 +346,28 @@ impl MainWindow {
             self.report(tr("console.no_profile"), window, cx);
             return;
         };
+        self.ask_password(profile, window, cx);
+    }
+
+    /// Connects to the profile which was chosen in the navigator.
+    pub(super) fn connect_to(
+        &mut self,
+        project: &str,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy(window, cx) || self.held(window, cx) || window.has_active_dialog(cx) {
+            return;
+        }
+        let mut profiles = Self::data(cx).profiles().into_iter();
+        if let Some(profile) = profiles.find(|p| p.project == project && p.id == id) {
+            self.session.connection = Some(profile.name.clone());
+            self.ask_password(profile, window, cx);
+        }
+    }
+
+    fn ask_password(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {
         let password = cx.new(|cx| InputState::new(window, cx));
         password.update(cx, |input, cx| input.set_masked(true, window, cx));
         let this = cx.weak_entity();
