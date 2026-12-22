@@ -25,7 +25,9 @@ import org.jkiss.dbeaver.model.DBPDataSource;
 import org.jkiss.dbeaver.model.DBPImage;
 import org.jkiss.dbeaver.model.DBPKeywordType;
 import org.jkiss.dbeaver.model.DBPNamedObject;
+import org.jkiss.dbeaver.model.DBUtils;
 import org.jkiss.dbeaver.model.exec.DBCExecutionContext;
+import org.jkiss.dbeaver.model.exec.DBCExecutionContextDefaults;
 import org.jkiss.dbeaver.model.runtime.DBRProgressMonitor;
 import org.jkiss.dbeaver.model.runtime.VoidProgressMonitor;
 import org.jkiss.dbeaver.model.sql.SQLDialect;
@@ -45,6 +47,8 @@ import org.jkiss.dbeaver.model.sql.semantics.completion.SQLQueryCompletionContex
 import org.jkiss.dbeaver.model.sql.semantics.completion.SQLQueryCompletionProposal;
 import org.jkiss.dbeaver.model.sql.semantics.model.SQLQueryModel;
 import org.jkiss.dbeaver.model.sql.semantics.tracking.SQLScriptVariablesTracker;
+import org.jkiss.dbeaver.model.struct.DBSObjectContainer;
+import org.jkiss.dbeaver.model.struct.rdb.DBSSchema;
 import org.jkiss.utils.Pair;
 import org.junit.jupiter.api.Assertions;
 
@@ -59,9 +63,15 @@ import static org.mockito.Mockito.when;
 
 public class RequestResult {
     private final DBPDataSource dataSource;
+    private DBSSchema activeSchema;
 
     public RequestResult(@NotNull DBPDataSource dataSource) {
         this.dataSource = dataSource;
+    }
+
+    /** Switches the active schema of the connection for the following requests. */
+    public void setActiveSchema(@NotNull String name) throws DBException {
+        activeSchema = (DBSSchema) DBUtils.getAdapter(DBSObjectContainer.class, dataSource).getChild(new VoidProgressMonitor(), name);
     }
 
     @NotNull
@@ -112,6 +122,17 @@ public class RequestResult {
     public PreparedQuery prepareQuery(@NotNull String text) {
         SQLCompletionRequest request = this.prepareCompletionRequest(text + "|", true);
         return this.recognizeQuery(request, new VoidProgressMonitor());
+    }
+
+    /** Returns no model if the monitor is canceled during recognition. */
+    @Nullable
+    public SQLQueryModel recognizeModel(@NotNull String text, @NotNull DBRProgressMonitor monitor) {
+        SQLCompletionRequest request = this.prepareCompletionRequest(text + "|", true);
+        SQLQueryRecognitionContext context = new SQLQueryRecognitionContext(
+            monitor, request.getContext().getExecutionContext(), true, true,
+            request.getContext().getSyntaxManager(), this.dataSource.getSQLDialect()
+        );
+        return SQLQueryModelRecognizer.recognizeQuery(context, text);
     }
 
     @NotNull
@@ -310,6 +331,11 @@ public class RequestResult {
     private SQLCompletionRequest prepareCompletionRequest(@NotNull String sql, boolean simpleMode) {
         final DBCExecutionContext executionContext = mock(DBCExecutionContext.class);
         when(executionContext.getDataSource()).thenReturn(dataSource);
+        if (activeSchema != null) {
+            DBCExecutionContextDefaults<?, ?> defaults = mock(DBCExecutionContextDefaults.class);
+            when(defaults.getDefaultSchema()).then(x -> activeSchema);
+            when(executionContext.getContextDefaults()).then(x -> defaults);
+        }
 
         final SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
         syntaxManager.init(dataSource.getSQLDialect(), dataSource.getContainer().getPreferenceStore());
