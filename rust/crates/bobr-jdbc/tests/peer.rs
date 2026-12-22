@@ -62,8 +62,11 @@ fn pages_are_bounded_and_come_only_when_asked() {
     sender
         .send(&Message::Connect {
             request: 1,
+            driver: String::new(),
+            jars: Vec::new(),
             url: Hidden("jdbc:test:".to_owned()),
             properties: Hidden::default(),
+            auto_commit: true,
         })
         .expect("connect");
     assert_eq!(

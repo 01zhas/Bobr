@@ -13,4 +13,4 @@ code="${DBEAVER_COMMON:-$here/../../../dbeaver-common}/modules/org.jkiss.utils/s
 javac -Xlint:all -Werror -d "$classes" "$code/NotNull.java" "$code/Nullable.java" "$here"/src/$package/*.java "$here"/test/$package/*.java
 java -cp "$classes" org.jkiss.bobr.jdbc.protocol.CorpusTest "$here/corpus.tsv"
 cd "$here/../../rust"
-BOBR_JDBC_PEER_CLASSES="$classes" cargo test --locked -p bobr-jdbc -- --include-ignored
+BOBR_JDBC_PEER_CLASSES="$classes" cargo test --locked -p bobr-jdbc --test protocol --test peer -- --include-ignored

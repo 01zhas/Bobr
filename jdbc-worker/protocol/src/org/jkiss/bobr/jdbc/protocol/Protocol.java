@@ -37,6 +37,8 @@ public final class Protocol {
     public static final long COMMIT = 6;
     public static final long ROLLBACK = 7;
     public static final long DISCONNECT = 8;
+    public static final long METADATA = 9;
+    public static final long DRIVER_INFO = 10;
     public static final long CONNECTED = 20;
     public static final long COLUMNS = 21;
     public static final long PAGE = 22;

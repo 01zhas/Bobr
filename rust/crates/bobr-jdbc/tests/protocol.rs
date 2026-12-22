@@ -59,11 +59,14 @@ fn messages_have_the_meaning_java_gave_them() {
         decoded("connect"),
         Message::Connect {
             request: 1,
+            driver: "org.test.Driver".to_owned(),
+            jars: vec!["/drivers/a.jar".to_owned()],
             url: hidden("jdbc:test:db"),
             properties: Hidden(vec![
                 ("user".to_owned(), "bench".to_owned()),
                 ("password".to_owned(), "synthetic".to_owned()),
             ]),
+            auto_commit: false,
         }
     );
     assert_eq!(
@@ -295,8 +298,11 @@ fn a_broken_channel_reports_each_request_and_sends_nothing_more() {
     sender
         .send(&Message::Connect {
             request: 4,
+            driver: String::new(),
+            jars: Vec::new(),
             url: Hidden::default(),
             properties: Hidden::default(),
+            auto_commit: true,
         })
         .expect("connect");
     assert!(matches!(

@@ -76,7 +76,7 @@ public final class Pack {
 
     @NotNull
     public static byte[] encode(@Nullable Object value) throws IOException {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        ByteArrayOutputStream bytes = new Buffer(1 << 12);
         write(new DataOutputStream(bytes), value);
         return bytes.toByteArray();
     }

@@ -64,7 +64,7 @@ public final class Values {
 
     @NotNull
     public static byte[] encode(@Nullable Object value) {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        ByteArrayOutputStream bytes = new Buffer(64);
         try {
             write(new DataOutputStream(bytes), value);
         } catch (IOException e) {

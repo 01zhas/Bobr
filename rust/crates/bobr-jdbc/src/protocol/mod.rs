@@ -28,6 +28,15 @@ impl<T> fmt::Debug for Hidden<T> {
     }
 }
 
+/// What `DatabaseMetaData` is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metadata {
+    Schemas,
+    /// Tables and views.
+    Tables,
+    Columns,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
     pub name: String,
@@ -71,8 +80,12 @@ pub enum Message {
     // From the client
     Connect {
         request: u64,
+        /// Class of the JDBC driver and the local files it is loaded from.
+        driver: String,
+        jars: Vec<String>,
         url: Hidden<String>,
         properties: Hidden<Vec<(String, String)>>,
+        auto_commit: bool,
     },
     Execute {
         request: u64,
@@ -106,6 +119,24 @@ pub enum Message {
     Disconnect {
         request: u64,
         session: u64,
+    },
+    /// Answered like a query. Also continued by [`Message::Fetch`].
+    Metadata {
+        request: u64,
+        session: u64,
+        what: Metadata,
+        catalog: Option<String>,
+        schema: Option<String>,
+        table: Option<String>,
+        max_rows: u64,
+        max_bytes: u64,
+    },
+    /// The properties a driver offers for an address: name, value, required, description.
+    DriverInfo {
+        request: u64,
+        driver: String,
+        jars: Vec<String>,
+        url: Hidden<String>,
     },
 
     // From the worker
@@ -273,15 +304,56 @@ impl Message {
             ],
             Self::Connect {
                 request,
+                driver,
+                jars,
                 url,
                 properties,
+                auto_commit,
             } => vec![
                 1.into(),
                 (*request).into(),
+                driver.as_str().into(),
+                list(jars, |jar| jar.as_str().into()),
                 url.0.as_str().into(),
                 list(&properties.0, |(key, value)| {
                     Pack::Array(vec![key.as_str().into(), value.as_str().into()])
                 }),
+                (*auto_commit).into(),
+            ],
+            Self::Metadata {
+                request,
+                session,
+                what,
+                catalog,
+                schema,
+                table,
+                max_rows,
+                max_bytes,
+            } => {
+                let name = |n: &Option<String>| n.as_deref().map_or(Pack::Nil, Pack::from);
+                vec![
+                    9.into(),
+                    (*request).into(),
+                    (*session).into(),
+                    (*what as u64).into(),
+                    name(catalog),
+                    name(schema),
+                    name(table),
+                    (*max_rows).into(),
+                    (*max_bytes).into(),
+                ]
+            }
+            Self::DriverInfo {
+                request,
+                driver,
+                jars,
+                url,
+            } => vec![
+                10.into(),
+                (*request).into(),
+                driver.as_str().into(),
+                list(jars, |jar| jar.as_str().into()),
+                url.0.as_str().into(),
             ],
             Self::Execute {
                 request,
@@ -385,6 +457,8 @@ impl Message {
             },
             1 => Self::Connect {
                 request: f.uint()?,
+                driver: f.text()?,
+                jars: f.list(text)?,
                 url: Hidden(f.text()?),
                 properties: Hidden(f.list(|pair| {
                     let mut pair = Fields::of(pair)?;
@@ -392,6 +466,7 @@ impl Message {
                     pair.end()?;
                     Ok(property)
                 })?),
+                auto_commit: f.bool()?,
             },
             2 => Self::Execute {
                 request: f.uint()?,
@@ -418,6 +493,27 @@ impl Message {
             8 => Self::Disconnect {
                 request: f.uint()?,
                 session: f.uint()?,
+            },
+            9 => Self::Metadata {
+                request: f.uint()?,
+                session: f.uint()?,
+                what: match f.uint()? {
+                    0 => Metadata::Schemas,
+                    1 => Metadata::Tables,
+                    2 => Metadata::Columns,
+                    _ => return Err(bad("Unknown metadata request")),
+                },
+                catalog: f.optional(text)?,
+                schema: f.optional(text)?,
+                table: f.optional(text)?,
+                max_rows: f.uint()?,
+                max_bytes: f.uint()?,
+            },
+            10 => Self::DriverInfo {
+                request: f.uint()?,
+                driver: f.text()?,
+                jars: f.list(text)?,
+                url: Hidden(f.text()?),
             },
             20 => Self::Connected {
                 request: f.uint()?,

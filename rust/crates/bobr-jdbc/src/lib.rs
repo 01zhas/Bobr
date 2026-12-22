@@ -4,3 +4,4 @@
 //! `jdbc-worker/protocol`. Starting and watching the process is not here yet.
 
 pub mod protocol;
+pub mod supervisor;

@@ -145,7 +145,9 @@ impl<W: Write> Sender<W> {
                 }
                 Message::Connect { request, .. }
                 | Message::Rollback { request, .. }
-                | Message::Disconnect { request, .. } => Some((*request, Outcome::NotApplied)),
+                | Message::Disconnect { request, .. }
+                | Message::Metadata { request, .. }
+                | Message::DriverInfo { request, .. } => Some((*request, Outcome::NotApplied)),
                 // these continue or end a request which is already pending, if it still is
                 Message::Fetch { .. } | Message::Cancel { .. } | Message::Close { .. } => None,
                 _ => return Err(bad("Only the worker sends this message")),
