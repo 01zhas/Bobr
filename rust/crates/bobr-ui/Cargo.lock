@@ -883,6 +883,7 @@ dependencies = [
  "bobr-sql",
  "bobr-workspace",
  "encoding_rs",
+ "futures-channel",
  "gpui-kit",
  "image",
  "lsp-types",

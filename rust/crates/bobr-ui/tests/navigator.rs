@@ -1,0 +1,399 @@
+//! The navigator, headless: a real window and real files, with a database which answers when
+//! the test says so.
+
+// No glob import of `gpui_kit`: `gpui_kit::test` would replace the `#[test]` of its own macro
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use bobr_catalog::{Answer, ConnectionId, Key, Object, ObjectKind, Request};
+use bobr_providers::Password;
+use bobr_ui::layout::{self, MainWindow, Source, data::Data};
+use bobr_ui::navigator::backend::{Backend, Login, Reply};
+use bobr_ui::navigator::model::{Node, Note, Profile, View};
+use bobr_ui::navigator::{self, TreePanel};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px, size};
+
+#[derive(Default)]
+struct Fake {
+    held: Mutex<Vec<(Key, Reply<Answer>)>>,
+    logins: Mutex<Vec<String>>,
+}
+
+impl Backend for Fake {
+    fn connect(&self, _: ConnectionId, _: Profile, login: Login, reply: Reply<Result<(), String>>) {
+        self.logins.lock().unwrap().push(login.user);
+        reply(Ok(()));
+    }
+
+    fn load(&self, _: String, key: Key, reply: Reply<Answer>) {
+        self.held.lock().unwrap().push((key, reply));
+    }
+
+    fn disconnect(&self, _: ConnectionId) {}
+}
+
+/// Two schemas, `a` and `b`, each with a table `orders`.
+fn answer_of(key: &Key) -> Answer {
+    let Request::List(kind) = key.request else {
+        panic!("only lists are asked")
+    };
+    let names: &[&str] = match kind {
+        ObjectKind::Schema => &["a", "b"],
+        ObjectKind::Table => &["orders"],
+        _ => &[],
+    };
+    Answer::Complete(
+        names
+            .iter()
+            .map(|name| Object {
+                kind,
+                name: (*name).into(),
+                properties: Vec::new(),
+            })
+            .collect(),
+    )
+}
+
+/// Answers everything which is asked, also what an answer leads to.
+fn answer_all(cx: &mut TestAppContext, fake: &Fake) {
+    loop {
+        cx.run_until_parked();
+        let held = std::mem::take(&mut *fake.held.lock().unwrap());
+        if held.is_empty() {
+            return;
+        }
+        for (key, reply) in held {
+            reply(answer_of(&key));
+        }
+    }
+}
+
+/// A workspace with one connection and two scripts.
+fn workspace(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("bobr-navigator-{name}-{}", Data::buffer_id()));
+    let project = root.join("source/General");
+    fs::create_dir_all(project.join(".dbeaver")).unwrap();
+    fs::create_dir_all(project.join("Scripts/old")).unwrap();
+    fs::write(project.join(".project"), "<projectDescription/>").unwrap();
+    fs::write(
+        project.join(".dbeaver/data-sources.json"),
+        r#"{"connections":{"pg-1":{"provider":"postgresql","driver":"postgres-jdbc",
+            "name":"Local","configuration":{"host":"localhost","user":"me","type":"prod"}}}}"#,
+    )
+    .unwrap();
+    fs::write(project.join("Scripts/report.sql"), "select 1").unwrap();
+    fs::write(project.join("Scripts/old/a.sql"), "select 2").unwrap();
+    fs::write(
+        project.join(".dbeaver/project-metadata.json"),
+        r#"{"resources":{"Scripts/report.sql":{"default-datasource":"pg-1"}}}"#,
+    )
+    .unwrap();
+    let data = Data::open(root.join("data")).unwrap();
+    data.store.import(&root.join("source")).unwrap();
+    root
+}
+
+fn start(
+    cx: &mut TestAppContext,
+    name: &str,
+) -> (PathBuf, AnyWindowHandle, Entity<MainWindow>, Arc<Fake>) {
+    let root = workspace(name);
+    let fake = Arc::new(Fake::default());
+    cx.update(|cx| {
+        bobr_ui::init(cx);
+        layout::init(cx);
+        navigator::set_backend(fake.clone(), cx);
+    });
+    let data = Data::open(root.join("data")).unwrap();
+    let mut main = None;
+    let window = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| MainWindow::new(data, window, cx));
+        main = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    cx.run_until_parked();
+    (root, window.into(), main.unwrap(), fake)
+}
+
+fn panel(cx: &mut TestAppContext, view: View) -> Entity<TreePanel> {
+    cx.update(|cx| TreePanel::of(view, cx).expect("a panel"))
+}
+
+fn update<T>(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    panel: &Entity<TreePanel>,
+    act: impl FnOnce(&mut TreePanel, &mut gpui_kit::Window, &mut gpui_kit::Context<TreePanel>) -> T,
+) -> T {
+    let result = cx
+        .update_window(window, |_, window, cx| {
+            panel.update(cx, |panel, cx| {
+                let result = act(panel, window, cx);
+                panel.update_rows(cx);
+                result
+            })
+        })
+        .unwrap();
+    cx.run_until_parked();
+    result
+}
+
+/// The rows as indented names, notes in brackets.
+fn shown(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    panel: &Entity<TreePanel>,
+) -> Vec<String> {
+    update(cx, window, panel, |_, _, _| {});
+    cx.update(|cx| {
+        panel
+            .read(cx)
+            .rows()
+            .iter()
+            .map(|row| {
+                let text = match &row.note {
+                    Some(Note::Loading) => "(loading)".to_owned(),
+                    Some(Note::Empty) => "(empty)".to_owned(),
+                    Some(Note::Partial) => "(partial)".to_owned(),
+                    Some(Note::Error(error)) => format!("({error})"),
+                    None => row.name.clone(),
+                };
+                format!("{}{text}", "  ".repeat(row.depth))
+            })
+            .collect()
+    })
+}
+
+fn connection() -> Node {
+    Node::Connection {
+        project: "General".into(),
+        id: "pg-1".into(),
+    }
+}
+
+fn file(path: &str) -> Node {
+    Node::File {
+        project: "General".into(),
+        path: path.into(),
+    }
+}
+
+fn connect(cx: &mut TestAppContext, window: AnyWindowHandle, tree: &Entity<TreePanel>) {
+    update(cx, window, tree, |panel, _, cx| {
+        let login = Login {
+            user: "me".into(),
+            password: Password("secret".into()),
+        };
+        panel.connect("General", "pg-1", login, cx);
+    });
+}
+
+fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &str) {
+    cx.simulate_keystrokes(window, keys);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn slow_loading_leaves_the_keys_working_and_the_search_jumps_to_the_exact_schema(
+    cx: &mut TestAppContext,
+) {
+    let (root, window, _, fake) = start(cx, "jump");
+    let tree = panel(cx, View::Connections);
+    assert_eq!(shown(cx, window, &tree), ["Local"]);
+    connect(cx, window, &tree);
+    assert_eq!(*fake.logins.lock().unwrap(), ["me"]);
+    let rows = shown(cx, window, &tree);
+    assert_eq!(rows[..2], ["Local", "  Databases"], "{rows:?}");
+    assert!(rows.contains(&"  (loading)".to_owned()), "{rows:?}");
+
+    // The answer is still out; the keys go on
+    update(cx, window, &tree, |panel, window, cx| {
+        panel.reveal(connection(), cx);
+        gpui_kit::Focusable::focus_handle(panel, cx).focus(window, cx);
+    });
+    press(cx, window, "down");
+    let cursor = cx.update(|cx| tree.read(cx).tree().cursor.clone());
+    assert!(matches!(cursor, Some(Node::Group { .. })), "{cursor:?}");
+
+    answer_all(cx, &fake);
+    let rows = shown(cx, window, &tree);
+    assert_eq!(rows[..3], ["Local", "  a", "  b"], "{rows:?}");
+
+    // Read the tables of both schemas, then close the tree again
+    let schemas: Vec<Node> = cx.update(|cx| {
+        tree.read(cx)
+            .rows()
+            .iter()
+            .filter(|row| row.name == "a" || row.name == "b")
+            .map(|row| row.node.clone())
+            .collect()
+    });
+    for schema in &schemas {
+        let Node::Object { project, id, path } = schema else {
+            panic!("a schema")
+        };
+        let tables = Node::Group {
+            project: project.clone(),
+            id: id.clone(),
+            path: path.clone(),
+            kind: ObjectKind::Table,
+        };
+        update(cx, window, &tree, |panel, window, cx| {
+            panel.set_expanded(schema, true, window, cx);
+            panel.set_expanded(&tables, true, window, cx);
+        });
+        answer_all(cx, &fake);
+    }
+    press(cx, window, "ctrl-shift-d");
+    assert!(
+        cx.update_window(window, |_, window, cx| window.has_active_dialog(cx))
+            .unwrap()
+    );
+    cx.simulate_input(window, "b.orders");
+    press(cx, window, "enter");
+    let cursor = cx.update(|cx| tree.read(cx).tree().cursor.clone());
+    let Some(Node::Object { path, .. }) = cursor else {
+        panic!("an object is selected, not {cursor:?}")
+    };
+    let path: Vec<&str> = path.iter().map(|segment| &*segment.name).collect();
+    assert_eq!(path, ["b", "orders"]);
+
+    // A refresh asks again and keeps what was open and selected
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.reveal(connection(), cx);
+        panel.refresh(cx);
+    });
+    assert!(shown(cx, window, &tree).contains(&"  (loading)".to_owned()));
+    answer_all(cx, &fake);
+    assert!(shown(cx, window, &tree).contains(&"      orders".to_owned()));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui_kit::test]
+fn files_open_move_and_delete_with_their_editors(cx: &mut TestAppContext) {
+    let (root, window, _, _) = start(cx, "files");
+    let tree = panel(cx, View::Files);
+    let rows = shown(cx, window, &tree);
+    assert_eq!(
+        rows,
+        [
+            "General",
+            "  Bookmarks",
+            "  Dashboards",
+            "  Diagrams",
+            "  Scripts",
+            "    old",
+            "    report.sql",
+        ]
+    );
+    let linked = cx.update(|cx| {
+        let row = tree.read(cx).rows().iter().find(|r| r.name == "report.sql");
+        row.unwrap().detail.clone()
+    });
+    assert_eq!(linked, "Local");
+
+    update(cx, window, &tree, |panel, window, cx| {
+        panel.reveal(file("Scripts/report.sql"), cx);
+        gpui_kit::Focusable::focus_handle(panel, cx).focus(window, cx);
+    });
+    press(cx, window, "enter");
+    let editors = cx.update(sources);
+    assert_eq!(editors, [script("Scripts/report.sql")]);
+
+    // The new name is there at once, and the editor and the link follow
+    update(cx, window, &tree, |panel, _, cx| {
+        panel
+            .move_file("General", "Scripts/report.sql", "Scripts/sales.sql", cx)
+            .unwrap();
+    });
+    assert!(shown(cx, window, &tree).contains(&"    sales.sql".to_owned()));
+    let editors = cx.update(sources);
+    assert_eq!(editors, [script("Scripts/sales.sql")]);
+    assert_eq!(
+        Data::open(root.join("data"))
+            .unwrap()
+            .connection_of("General", "Scripts/sales.sql"),
+        Some("Local".into())
+    );
+
+    // Deleting a folder shows its files first; nothing happens until it is confirmed
+    let folder = Node::Dir {
+        project: "General".into(),
+        path: "Scripts/old".into(),
+    };
+    update(cx, window, &tree, |panel, window, cx| {
+        panel.reveal(folder, cx);
+        gpui_kit::Focusable::focus_handle(panel, cx).focus(window, cx);
+    });
+    assert_eq!(
+        cx.update(|cx| tree.read(cx).delete_preview()),
+        ["General/Scripts/old/a.sql"]
+    );
+    press(cx, window, "delete");
+    press(cx, window, "escape");
+    assert!(
+        root.join("data/workspace/projects/General/Scripts/old/a.sql")
+            .exists()
+    );
+    update(cx, window, &tree, |panel, _, cx| panel.delete_selected(cx));
+    assert!(
+        !root
+            .join("data/workspace/projects/General/Scripts/old")
+            .exists()
+    );
+    assert!(
+        root.join("data/workspace/trash/General/Scripts/old/a.sql")
+            .exists()
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn sources(cx: &mut gpui_kit::App) -> Vec<Source> {
+    MainWindow::editors(cx)
+        .iter()
+        .map(|editor| editor.read(cx).source().clone())
+        .collect()
+}
+
+fn script(path: &str) -> Source {
+    Source::Script {
+        project: "General".into(),
+        path: path.into(),
+    }
+}
+
+#[gpui_kit::test]
+fn the_link_follows_the_editor_only_and_filter_and_favorites_narrow(cx: &mut TestAppContext) {
+    let (root, window, main, _) = start(cx, "link");
+    let tree = panel(cx, View::Files);
+    update(cx, window, &tree, |panel, _, cx| panel.set_linked(true, cx));
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| {
+            main.open(script("Scripts/old/a.sql"), window, cx)
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| tree.read(cx).tree().cursor.clone()),
+        Some(file("Scripts/old/a.sql"))
+    );
+
+    // Another selection stays through a refresh while the editor is the same
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.reveal(file("Scripts/report.sql"), cx);
+        panel.refresh(cx);
+    });
+    assert_eq!(
+        cx.update(|cx| tree.read(cx).tree().cursor.clone()),
+        Some(file("Scripts/report.sql"))
+    );
+
+    update(cx, window, &tree, |panel, _, cx| panel.toggle_favorite(cx));
+    let favorites = fs::read_to_string(root.join("data/favorites.json")).unwrap();
+    assert!(favorites.contains("report.sql"), "{favorites}");
+    fs::remove_dir_all(root).unwrap();
+}

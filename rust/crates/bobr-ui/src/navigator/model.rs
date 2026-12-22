@@ -1,0 +1,925 @@
+//! What the trees of the navigator show, without any UI: stable node keys, the answers of the
+//! databases, and the flat list of rows of one view.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use bobr_catalog::search::Index;
+use bobr_catalog::{Answer, ConnectionId, Key, Object, ObjectKind, Request, Segment};
+use bobr_providers::{generic, pg};
+use serde_json::{Value, json};
+
+use crate::layout::data::Data;
+
+/// The top folders of a project in the Files view, as in CE.
+pub const FILE_FOLDERS: [&str; 4] = ["Bookmarks", "Dashboards", "Diagrams", "Scripts"];
+
+/// What a row is. It does not change when the tree is read again, so expansion, selection and
+/// favorites are kept by it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Node {
+    Project(String),
+    /// The folder of the connections of a project, in the Projects view.
+    Connections(String),
+    ConnectionFolder {
+        project: String,
+        folder: String,
+    },
+    Connection {
+        project: String,
+        id: String,
+    },
+    /// "Tables", "Columns" and the like under a connection or an object.
+    Group {
+        project: String,
+        id: String,
+        path: Vec<Segment>,
+        kind: ObjectKind,
+    },
+    /// A database object; `path` ends with the object itself.
+    Object {
+        project: String,
+        id: String,
+        path: Vec<Segment>,
+    },
+    /// A folder of files, by its path inside the project.
+    Dir {
+        project: String,
+        path: String,
+    },
+    File {
+        project: String,
+        path: String,
+    },
+}
+
+impl Node {
+    /// The connection the node belongs to.
+    pub fn connection(&self) -> Option<(&str, &str)> {
+        match self {
+            Node::Connection { project, id }
+            | Node::Group { project, id, .. }
+            | Node::Object { project, id, .. } => Some((project, id)),
+            _ => None,
+        }
+    }
+
+    /// The node above, down from which a jump opens the tree.
+    pub fn parent(&self) -> Option<Node> {
+        match self {
+            Node::Project(_) => None,
+            Node::Connections(project) | Node::ConnectionFolder { project, .. } => {
+                Some(Node::Project(project.clone()))
+            }
+            Node::Connection { project, .. } => Some(Node::Project(project.clone())),
+            Node::Group {
+                project, id, path, ..
+            } => Some(object_or_connection(project, id, path)),
+            Node::Object { project, id, path } => {
+                let (last, above) = path.split_last()?;
+                // Schemas are listed directly under the connection, the rest in groups
+                Some(if above.is_empty() && last.kind == ObjectKind::Schema {
+                    object_or_connection(project, id, above)
+                } else {
+                    Node::Group {
+                        project: project.clone(),
+                        id: id.clone(),
+                        path: above.to_vec(),
+                        kind: last.kind,
+                    }
+                })
+            }
+            Node::Dir { project, path } | Node::File { project, path } => {
+                Some(match path.rsplit_once('/') {
+                    Some((folder, _)) => Node::Dir {
+                        project: project.clone(),
+                        path: folder.to_owned(),
+                    },
+                    None => Node::Project(project.clone()),
+                })
+            }
+        }
+    }
+
+    /// For the favorites file.
+    pub fn to_json(&self) -> Value {
+        let segments = |path: &[Segment]| -> Value {
+            path.iter()
+                .map(|s| json!([format!("{:?}", s.kind), s.name]))
+                .collect()
+        };
+        match self {
+            Node::Connection { project, id } => json!(["connection", project, id]),
+            Node::Object { project, id, path } => {
+                json!(["object", project, id, segments(path)])
+            }
+            Node::Dir { project, path } => json!(["dir", project, path]),
+            Node::File { project, path } => json!(["file", project, path]),
+            _ => Value::Null,
+        }
+    }
+
+    pub fn from_json(value: &Value) -> Option<Node> {
+        let text = |at: usize| value[at].as_str().map(str::to_owned);
+        let project = text(1)?;
+        Some(match value[0].as_str()? {
+            "connection" => Node::Connection {
+                project,
+                id: text(2)?,
+            },
+            "object" => {
+                let path = value[3]
+                    .as_array()?
+                    .iter()
+                    .map(|segment| {
+                        let kind =
+                            pg::KINDS
+                                .iter()
+                                .chain(&[ObjectKind::Database])
+                                .find(|kind| {
+                                    Some(format!("{kind:?}").as_str()) == segment[0].as_str()
+                                })?;
+                        Some(Segment::new(*kind, segment[1].as_str()?))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Node::Object {
+                    project,
+                    id: text(2)?,
+                    path,
+                }
+            }
+            "dir" => Node::Dir {
+                project,
+                path: text(2)?,
+            },
+            "file" => Node::File {
+                project,
+                path: text(2)?,
+            },
+            _ => return None,
+        })
+    }
+}
+
+fn object_or_connection(project: &str, id: &str, path: &[Segment]) -> Node {
+    let (project, id) = (project.to_owned(), id.to_owned());
+    if path.is_empty() {
+        Node::Connection { project, id }
+    } else {
+        Node::Object {
+            project,
+            id,
+            path: path.to_vec(),
+        }
+    }
+}
+
+/// A connection profile as the workspace has it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Profile {
+    pub project: String,
+    pub id: String,
+    pub name: String,
+    pub provider: String,
+    pub driver: String,
+    pub folder: String,
+    /// The `configuration` object of `data-sources.json`, without secrets.
+    pub configuration: Value,
+}
+
+/// The projects, connections and files on disk at one moment.
+#[derive(Default)]
+pub struct Snapshot {
+    pub projects: Vec<String>,
+    pub profiles: Vec<Profile>,
+    pub files: BTreeMap<String, Vec<String>>,
+    links: BTreeMap<(String, String), String>,
+}
+
+impl Snapshot {
+    pub fn read(data: &Data) -> Self {
+        let state = data.store.state().unwrap_or_default();
+        let projects = data.projects();
+        let mut this = Self::default();
+        for project in &projects {
+            let stored = &state["projects"][project];
+            for (id, profile) in stored["profiles"].as_object().into_iter().flatten() {
+                let text = |key: &str| profile[key].as_str().unwrap_or_default().to_owned();
+                this.profiles.push(Profile {
+                    project: project.clone(),
+                    id: id.clone(),
+                    name: text("name"),
+                    provider: text("provider"),
+                    driver: text("driver"),
+                    folder: text("folder"),
+                    configuration: profile["configuration"].clone(),
+                });
+            }
+            for (path, link) in stored["links"].as_object().into_iter().flatten() {
+                if let Some(name) = link["default-datasource"]
+                    .as_str()
+                    .and_then(|id| stored["profiles"][id]["name"].as_str())
+                {
+                    this.links
+                        .insert((project.clone(), path.clone()), name.to_owned());
+                }
+            }
+            this.files.insert(project.clone(), data.scripts(project));
+        }
+        this.profiles.sort_by(|a, b| a.name.cmp(&b.name));
+        this.projects = projects;
+        this
+    }
+
+    pub fn profile(&self, project: &str, id: &str) -> Option<&Profile> {
+        self.profiles
+            .iter()
+            .find(|p| p.project == project && p.id == id)
+    }
+}
+
+/// The state of one list of the database.
+#[derive(Clone, Debug)]
+pub enum Listed {
+    /// Asked; the ticket tells a late answer of an earlier request apart.
+    Loading(u64),
+    Ready {
+        objects: Vec<Object>,
+        partial: bool,
+    },
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Session {
+    Connecting,
+    Connected,
+    Failed(String),
+}
+
+/// Which list of which connection.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct List {
+    pub project: String,
+    pub id: String,
+    pub path: Vec<Segment>,
+    pub kind: ObjectKind,
+}
+
+/// What all the views share about the databases.
+#[derive(Default)]
+pub struct Catalogs {
+    pub sessions: HashMap<(String, String), Session>,
+    lists: HashMap<List, Listed>,
+    /// The connections by the number they have in the search index.
+    numbers: Vec<(String, String)>,
+    pub index: Index,
+    tickets: u64,
+}
+
+impl Catalogs {
+    pub fn number(&mut self, project: &str, id: &str) -> ConnectionId {
+        let key = (project.to_owned(), id.to_owned());
+        let at = self
+            .numbers
+            .iter()
+            .position(|n| *n == key)
+            .unwrap_or_else(|| {
+                self.numbers.push(key);
+                self.numbers.len() - 1
+            });
+        ConnectionId(at as u64)
+    }
+
+    /// The node a hit of the search leads to.
+    pub fn node_of(&self, connection: ConnectionId, path: &[Segment]) -> Option<Node> {
+        let (project, id) = self.numbers.get(usize::try_from(connection.0).ok()?)?;
+        Some(object_or_connection(project, id, path))
+    }
+
+    pub fn connected(&self, project: &str, id: &str) -> bool {
+        self.sessions.get(&(project.to_owned(), id.to_owned())) == Some(&Session::Connected)
+    }
+
+    pub fn listed(&self, list: &List) -> Option<&Listed> {
+        self.lists.get(list)
+    }
+
+    /// Marks a list as asked. The ticket goes back into [`Self::answer`].
+    pub fn start(&mut self, list: List) -> (u64, Key) {
+        self.tickets += 1;
+        let key = Key {
+            connection: self.number(&list.project, &list.id),
+            access: "".into(),
+            path: list.path.clone(),
+            request: Request::List(list.kind),
+        };
+        self.lists.insert(list, Listed::Loading(self.tickets));
+        (self.tickets, key)
+    }
+
+    /// Takes an answer. One which was asked before a refresh or a disconnect changes nothing.
+    pub fn answer(&mut self, list: &List, ticket: u64, key: &Key, answer: Answer) {
+        if !matches!(self.lists.get(list), Some(Listed::Loading(t)) if *t == ticket) {
+            return;
+        }
+        self.index.apply(key, &answer);
+        let listed = match answer {
+            Answer::Complete(objects) => Listed::Ready {
+                objects,
+                partial: false,
+            },
+            Answer::Partial(objects) => Listed::Ready {
+                objects,
+                partial: true,
+            },
+            Answer::Denied(error) | Answer::Failed(error) => Listed::Failed(error.report()),
+            Answer::Stale => {
+                self.lists.remove(list);
+                return;
+            }
+        };
+        self.lists.insert(list.clone(), listed);
+    }
+
+    /// Forgets what is under a node, so that it is read again when it is shown.
+    pub fn refresh(&mut self, node: &Node) {
+        let Some((project, id)) = node.connection() else {
+            return;
+        };
+        let under: &[Segment] = match node {
+            Node::Object { path, .. } | Node::Group { path, .. } => path,
+            _ => &[],
+        };
+        let kind = match node {
+            Node::Group { kind, .. } => Some(*kind),
+            _ => None,
+        };
+        let (project, id) = (project.to_owned(), id.to_owned());
+        self.lists.retain(|list, _| {
+            !(list.project == project
+                && list.id == id
+                && list.path.starts_with(under)
+                && kind.is_none_or(|kind| list.path.len() > under.len() || list.kind == kind))
+        });
+        let number = self.number(&project, &id);
+        self.index.remove(number, under);
+    }
+
+    pub fn disconnect(&mut self, project: &str, id: &str) {
+        self.sessions.remove(&(project.to_owned(), id.to_owned()));
+        self.refresh(&Node::Connection {
+            project: project.to_owned(),
+            id: id.to_owned(),
+        });
+    }
+}
+
+/// The kinds which a provider lists under a path, without the rights.
+fn children(provider: &str, path: &[Segment]) -> Vec<ObjectKind> {
+    let kinds = if provider == pg::ID {
+        pg::children(path)
+    } else {
+        generic::children(path)
+    };
+    kinds
+        .iter()
+        .copied()
+        .filter(|kind| *kind != ObjectKind::Privilege)
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Connections,
+    Projects,
+    Files,
+}
+
+/// Why a list under a node shows no objects, or not all of them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Note {
+    Loading,
+    Error(String),
+    Empty,
+    Partial,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    /// The node, or for a note the node it is about.
+    pub node: Node,
+    pub note: Option<Note>,
+    pub depth: usize,
+    pub name: String,
+    /// The type of a column, or the connection of a script.
+    pub detail: String,
+    /// `None` is a leaf.
+    pub expanded: Option<bool>,
+}
+
+/// One view of the tree: what is open, selected and searched.
+#[derive(Default)]
+pub struct Tree {
+    pub expanded: HashSet<Node>,
+    /// The row the keys move.
+    pub cursor: Option<Node>,
+    pub selected: HashSet<Node>,
+    pub filter: String,
+    pub favorites_only: bool,
+}
+
+struct Walk<'a> {
+    tree: &'a Tree,
+    snapshot: &'a Snapshot,
+    catalogs: &'a Catalogs,
+    favorites: &'a BTreeSet<String>,
+    filter: String,
+    rows: Vec<Row>,
+    /// Lists which an open node needs and nobody asked for yet.
+    missing: Vec<List>,
+}
+
+/// A node and its name, before it is known whether it is shown.
+struct Item {
+    node: Node,
+    name: String,
+    detail: String,
+    leaf: bool,
+}
+
+impl Item {
+    fn folder(node: Node, name: impl Into<String>) -> Self {
+        Self {
+            node,
+            name: name.into(),
+            detail: String::new(),
+            leaf: false,
+        }
+    }
+}
+
+/// The name of a group of objects, as a key of the translations.
+pub fn group_key(kind: ObjectKind) -> &'static str {
+    match kind {
+        ObjectKind::Database => "navigator.databases",
+        ObjectKind::Schema => "navigator.schemas",
+        ObjectKind::Table => "navigator.tables",
+        ObjectKind::View => "navigator.views",
+        ObjectKind::Column => "navigator.columns",
+        ObjectKind::Key => "navigator.keys",
+        ObjectKind::Index => "navigator.indexes",
+        ObjectKind::Partition => "navigator.partitions",
+        ObjectKind::Procedure => "navigator.functions",
+        ObjectKind::DataType => "navigator.types",
+        ObjectKind::Sequence => "navigator.sequences",
+        ObjectKind::Trigger => "navigator.triggers",
+        _ => "navigator.roles",
+    }
+}
+
+impl Walk<'_> {
+    fn items(&mut self, parent: Option<&Node>, view: View) -> Vec<Item> {
+        let snapshot = self.snapshot;
+        match parent {
+            None => match (view, snapshot.projects.as_slice()) {
+                // With one project the navigator starts with its connections
+                (View::Connections, [only]) => self.connections(only, ""),
+                _ => snapshot
+                    .projects
+                    .iter()
+                    .map(|p| Item::folder(Node::Project(p.clone()), p))
+                    .collect(),
+            },
+            Some(Node::Project(project)) => match view {
+                View::Connections => self.connections(project, ""),
+                View::Projects => vec![
+                    Item::folder(
+                        Node::Connections(project.clone()),
+                        crate::i18n::tr("navigator.connections"),
+                    ),
+                    Item::folder(
+                        Node::Dir {
+                            project: project.clone(),
+                            path: "Scripts".into(),
+                        },
+                        "Scripts",
+                    ),
+                ],
+                View::Files => {
+                    let mut items: Vec<Item> = FILE_FOLDERS
+                        .iter()
+                        .map(|name| {
+                            Item::folder(
+                                Node::Dir {
+                                    project: project.clone(),
+                                    path: (*name).into(),
+                                },
+                                *name,
+                            )
+                        })
+                        .collect();
+                    items.extend(
+                        self.files(project, "")
+                            .into_iter()
+                            .filter(|item| !FILE_FOLDERS.contains(&item.name.as_str())),
+                    );
+                    items
+                }
+            },
+            Some(Node::Connections(project)) => self.connections(project, ""),
+            Some(Node::ConnectionFolder { project, folder }) => self.connections(project, folder),
+            Some(Node::Dir { project, path }) => self.files(project, path),
+            Some(node @ Node::Connection { project, id }) => {
+                if !self.catalogs.connected(project, id) {
+                    return Vec::new();
+                }
+                self.objects_under(node, project, id, &[])
+            }
+            Some(node @ Node::Object { project, id, path }) => {
+                self.objects_under(node, project, id, path)
+            }
+            Some(Node::Group {
+                project,
+                id,
+                path,
+                kind,
+            }) => self.listed(
+                List {
+                    project: project.clone(),
+                    id: id.clone(),
+                    path: path.clone(),
+                    kind: *kind,
+                },
+                parent.expect("a group"),
+            ),
+            Some(Node::File { .. }) => Vec::new(),
+        }
+    }
+
+    fn connections(&self, project: &str, folder: &str) -> Vec<Item> {
+        let profiles = || {
+            self.snapshot
+                .profiles
+                .iter()
+                .filter(|p| p.project == project)
+        };
+        // The direct subfolders of this folder
+        let folders: BTreeSet<&str> = profiles()
+            .filter_map(|p| {
+                let rest = if folder.is_empty() {
+                    p.folder.as_str()
+                } else {
+                    p.folder.strip_prefix(folder)?.strip_prefix('/')?
+                };
+                rest.split('/').next().filter(|name| !name.is_empty())
+            })
+            .collect();
+        let mut items: Vec<Item> = folders
+            .into_iter()
+            .map(|name| {
+                let path = if folder.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{folder}/{name}")
+                };
+                Item::folder(
+                    Node::ConnectionFolder {
+                        project: project.to_owned(),
+                        folder: path,
+                    },
+                    name,
+                )
+            })
+            .collect();
+        items.extend(profiles().filter(|p| p.folder == folder).map(|p| {
+            Item::folder(
+                Node::Connection {
+                    project: project.to_owned(),
+                    id: p.id.clone(),
+                },
+                &p.name,
+            )
+        }));
+        items
+    }
+
+    fn files(&self, project: &str, folder: &str) -> Vec<Item> {
+        let prefix = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        };
+        let mut folders = BTreeSet::new();
+        let mut files = Vec::new();
+        for path in self.snapshot.files.get(project).into_iter().flatten() {
+            let Some(rest) = path.strip_prefix(&prefix) else {
+                continue;
+            };
+            match rest.split_once('/') {
+                Some((name, _)) => {
+                    folders.insert(name);
+                }
+                None => files.push(Item {
+                    node: Node::File {
+                        project: project.to_owned(),
+                        path: path.clone(),
+                    },
+                    name: rest.to_owned(),
+                    detail: self
+                        .snapshot
+                        .links
+                        .get(&(project.to_owned(), path.clone()))
+                        .cloned()
+                        .unwrap_or_default(),
+                    leaf: true,
+                }),
+            }
+        }
+        let mut items: Vec<Item> = folders
+            .into_iter()
+            .map(|name| {
+                Item::folder(
+                    Node::Dir {
+                        project: project.to_owned(),
+                        path: format!("{prefix}{name}"),
+                    },
+                    name,
+                )
+            })
+            .collect();
+        items.extend(files);
+        items
+    }
+
+    fn provider(&self, project: &str, id: &str) -> &str {
+        self.snapshot
+            .profile(project, id)
+            .map_or(generic::ID, |p| p.provider.as_str())
+    }
+
+    /// Schemas are shown directly, every other kind in its group.
+    fn objects_under(
+        &mut self,
+        node: &Node,
+        project: &str,
+        id: &str,
+        path: &[Segment],
+    ) -> Vec<Item> {
+        let kinds = children(self.provider(project, id), path);
+        let mut items = Vec::new();
+        if path.is_empty() && kinds.contains(&ObjectKind::Schema) {
+            items = self.listed(
+                List {
+                    project: project.to_owned(),
+                    id: id.to_owned(),
+                    path: Vec::new(),
+                    kind: ObjectKind::Schema,
+                },
+                node,
+            );
+        }
+        items.extend(
+            kinds
+                .into_iter()
+                .filter(|kind| !path.is_empty() || *kind != ObjectKind::Schema)
+                .map(|kind| {
+                    Item::folder(
+                        Node::Group {
+                            project: project.to_owned(),
+                            id: id.to_owned(),
+                            path: path.to_vec(),
+                            kind,
+                        },
+                        crate::i18n::tr(group_key(kind)),
+                    )
+                }),
+        );
+        items
+    }
+
+    /// The objects of a list. A list which was not asked for is noted as missing.
+    fn listed(&mut self, list: List, _parent: &Node) -> Vec<Item> {
+        let Some(Listed::Ready { objects, .. }) = self.catalogs.listed(&list) else {
+            // While filtering, closed nodes are searched only as far as they are read
+            if self.catalogs.listed(&list).is_none() && self.filter.is_empty() {
+                self.missing.push(list);
+            }
+            return Vec::new();
+        };
+        let provider = self.provider(&list.project, &list.id);
+        objects
+            .iter()
+            .map(|object| {
+                let mut path = list.path.clone();
+                path.push(Segment::new(object.kind, object.name.clone()));
+                let leaf = children(provider, &path).is_empty();
+                Item {
+                    node: Node::Object {
+                        project: list.project.clone(),
+                        id: list.id.clone(),
+                        path,
+                    },
+                    name: object.name.to_string(),
+                    detail: object
+                        .properties
+                        .iter()
+                        .find(|(name, _)| &**name == "type" && object.kind == ObjectKind::Column)
+                        .map_or_else(String::new, |(_, value)| value.to_string()),
+                    leaf,
+                }
+            })
+            .collect()
+    }
+
+    /// What to say under an open node about the list it shows.
+    fn note(&self, node: &Node, shown: usize) -> Option<Note> {
+        let list = match node {
+            Node::Connection { project, id } => {
+                match self.catalogs.sessions.get(&(project.clone(), id.clone())) {
+                    Some(Session::Connecting) => return Some(Note::Loading),
+                    Some(Session::Failed(error)) => return Some(Note::Error(error.clone())),
+                    Some(Session::Connected) => {}
+                    None => return None,
+                }
+                if !children(self.provider(project, id), &[]).contains(&ObjectKind::Schema) {
+                    return None;
+                }
+                List {
+                    project: project.clone(),
+                    id: id.clone(),
+                    path: Vec::new(),
+                    kind: ObjectKind::Schema,
+                }
+            }
+            Node::Group {
+                project,
+                id,
+                path,
+                kind,
+            } => List {
+                project: project.clone(),
+                id: id.clone(),
+                path: path.clone(),
+                kind: *kind,
+            },
+            Node::Object { .. } => return None,
+            _ => return (shown == 0).then_some(Note::Empty),
+        };
+        match self.catalogs.listed(&list) {
+            None | Some(Listed::Loading(_)) => Some(Note::Loading),
+            Some(Listed::Failed(error)) => Some(Note::Error(error.clone())),
+            Some(Listed::Ready { partial: true, .. }) => Some(Note::Partial),
+            Some(Listed::Ready { objects, .. }) => objects.is_empty().then_some(Note::Empty),
+        }
+    }
+
+    /// Appends the rows under `parent`; returns whether one of them matches the filter.
+    fn walk(&mut self, parent: Option<&Node>, view: View, depth: usize, within: bool) -> bool {
+        let searching = !self.filter.is_empty() || self.tree.favorites_only;
+        let mut any = false;
+        for item in self.items(parent, view) {
+            let open = self.tree.expanded.contains(&item.node);
+            let favorite = self.favorites.contains(&item.node.to_json().to_string());
+            let matches = (self.filter.is_empty()
+                || item.name.to_lowercase().contains(&self.filter))
+                && (!self.tree.favorites_only || within || favorite);
+            let at = self.rows.len();
+            self.rows.push(Row {
+                node: item.node.clone(),
+                note: None,
+                depth,
+                name: item.name,
+                detail: item.detail,
+                expanded: (!item.leaf).then_some(open),
+            });
+            let mut below = false;
+            if !item.leaf && (open || searching) {
+                let within = within || (self.tree.favorites_only && favorite);
+                below = self.walk(Some(&item.node), view, depth + 1, within);
+                if searching && below {
+                    self.rows[at].expanded = Some(true);
+                } else if searching && !open {
+                    self.rows.truncate(at + 1);
+                }
+                let shown = self.rows.len() - at - 1;
+                if !searching && let Some(note) = self.note(&item.node, shown) {
+                    self.rows.push(Row {
+                        node: item.node,
+                        note: Some(note),
+                        depth: depth + 1,
+                        name: String::new(),
+                        detail: String::new(),
+                        expanded: None,
+                    });
+                }
+            }
+            if searching && !matches && !below {
+                self.rows.truncate(at);
+            }
+            any |= matches || below;
+        }
+        any
+    }
+}
+
+impl Tree {
+    /// The rows of a view and the lists which have to be asked for.
+    pub fn rows(
+        &self,
+        view: View,
+        snapshot: &Snapshot,
+        catalogs: &Catalogs,
+        favorites: &BTreeSet<String>,
+    ) -> (Vec<Row>, Vec<List>) {
+        let mut walk = Walk {
+            tree: self,
+            snapshot,
+            catalogs,
+            favorites,
+            filter: self.filter.trim().to_lowercase(),
+            rows: Vec::new(),
+            missing: Vec::new(),
+        };
+        walk.walk(None, view, 0, false);
+        (walk.rows, walk.missing)
+    }
+
+    /// Selects one node only.
+    pub fn select(&mut self, node: Node) {
+        self.selected.clear();
+        self.selected.insert(node.clone());
+        self.cursor = Some(node);
+    }
+
+    /// Adds a node to the selection or takes it out.
+    pub fn toggle_selected(&mut self, node: Node) {
+        if !self.selected.remove(&node) {
+            self.selected.insert(node.clone());
+        }
+        self.cursor = Some(node);
+    }
+
+    /// Opens everything above a node and selects it. The filter would hide it, so it goes.
+    pub fn reveal(&mut self, node: Node) {
+        self.filter.clear();
+        self.favorites_only = false;
+        let mut above = node.parent();
+        while let Some(parent) = above {
+            above = parent.parent();
+            self.expanded.insert(parent);
+        }
+        self.select(node);
+    }
+
+    /// The selected files and folders without those inside another selected folder.
+    pub fn selected_files(&self) -> Vec<(String, String)> {
+        let mut paths: Vec<(String, String)> = self
+            .selected
+            .iter()
+            .filter_map(|node| match node {
+                Node::Dir { project, path } | Node::File { project, path } => {
+                    // The top folders of a project stay
+                    (!FILE_FOLDERS.contains(&path.as_str()))
+                        .then(|| (project.clone(), path.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        paths.sort();
+        let mut top: Vec<(String, String)> = Vec::new();
+        for (project, path) in paths {
+            let inside = top
+                .iter()
+                .any(|(p, folder)| *p == project && path.starts_with(&format!("{folder}/")));
+            if !inside {
+                top.push((project, path));
+            }
+        }
+        top
+    }
+
+    /// Moves the keys of expansion, selection and cursor along with a renamed file or folder.
+    pub fn moved(&mut self, project: &str, from: &str, to: &str) {
+        let follow = |node: &Node| moved_node(node, project, from, to);
+        self.expanded = self.expanded.iter().map(follow).collect();
+        self.selected = self.selected.iter().map(follow).collect();
+        self.cursor = self.cursor.as_ref().map(follow);
+    }
+}
+
+/// The new path of a file at or under `from`.
+pub fn moved_path(path: &str, from: &str, to: &str) -> Option<String> {
+    let rest = path.strip_prefix(from)?;
+    (rest.is_empty() || rest.starts_with('/')).then(|| format!("{to}{rest}"))
+}
+
+pub fn moved_node(node: &Node, project: &str, from: &str, to: &str) -> Node {
+    let mut node = node.clone();
+    if let Node::Dir { project: p, path } | Node::File { project: p, path } = &mut node
+        && p == project
+        && let Some(new) = moved_path(path, from, to)
+    {
+        *path = new;
+    }
+    node
+}

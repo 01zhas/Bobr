@@ -27,6 +27,7 @@ use super::status::status_line;
 use super::toolbar::{Session, toolbar};
 use super::value::ValuePanel;
 use crate::i18n::{self, tr};
+use crate::navigator;
 use crate::objects::{self, ObjectPanel, ObjectRef};
 use crate::results::ResultsView;
 use crate::theme;
@@ -200,12 +201,10 @@ impl MainWindow {
 
     fn default_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let viewport = window.viewport_size();
-        let tool =
-            |name, cx: &mut Context<Self>| panel_handle(cx.new(|cx| ToolPanel::new(name, cx)));
         let upper = DockLayout::tabs()
-            .panel_view(tool(NAVIGATOR, cx), cx)
-            .panel_view(tool(PROJECTS, cx), cx);
-        let lower = DockLayout::tabs().panel_view(tool(SCRIPTS, cx), cx);
+            .panel_view(navigator::panel(NAVIGATOR, window, cx), cx)
+            .panel_view(navigator::panel(PROJECTS, window, cx), cx);
+        let lower = DockLayout::tabs().panel_view(navigator::panel(SCRIPTS, window, cx), cx);
         let left = DockLayout::v_split()
             .child(upper, None)
             .child(lower, Some(viewport.height * LOWER_SHARE));

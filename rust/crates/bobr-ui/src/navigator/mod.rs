@@ -1,0 +1,50 @@
+//! The trees on the left: Database Navigator, Projects and Files, and the search for database
+//! objects. [`model`] has no UI, [`backend`] talks to databases, [`view`] draws.
+
+pub mod backend;
+pub mod model;
+mod search;
+mod view;
+
+pub use view::{TreePanel, panel, set_backend};
+
+use gpui_kit::{App, KeyBinding, actions};
+
+actions!(
+    navigator,
+    [
+        SelectUp,
+        SelectDown,
+        CollapseRow,
+        ExpandRow,
+        OpenRow,
+        RenameRow,
+        MoveRow,
+        DeleteRows,
+        RefreshRow,
+        ToggleFavorite,
+        DisconnectRow,
+        CopyName,
+        SearchObjects,
+    ]
+);
+
+/// Key context of the trees.
+pub const CONTEXT: &str = "Navigator";
+
+pub(crate) fn init(cx: &mut App) {
+    let context = Some(CONTEXT);
+    let window = Some(crate::layout::commands::CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("up", SelectUp, context),
+        KeyBinding::new("down", SelectDown, context),
+        KeyBinding::new("left", CollapseRow, context),
+        KeyBinding::new("right", ExpandRow, context),
+        KeyBinding::new("enter", OpenRow, context),
+        KeyBinding::new("f2", RenameRow, context),
+        KeyBinding::new("delete", DeleteRows, context),
+        KeyBinding::new("f5", RefreshRow, context),
+        KeyBinding::new(crate::primary!("shift-d"), SearchObjects, window),
+    ]);
+    cx.on_action(|_: &SearchObjects, cx| search::open(cx));
+}

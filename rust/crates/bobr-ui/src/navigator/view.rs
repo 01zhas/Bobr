@@ -1,0 +1,1006 @@
+//! One panel per view. All panels share the [`Hub`]: the answers of the databases and the
+//! favorites. What is open and selected belongs to the panel.
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+use std::sync::Arc;
+
+use bobr_catalog::{Answer, ConnectionId};
+use bobr_core::{Error, ErrorCode};
+use bobr_providers::Password;
+use bobr_workspace::write_atomic;
+use futures_channel::oneshot;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dock::{BasePanel, BasePanelView, Panel, PanelEvent, panel_handle};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, Global, MouseButton, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, WeakEntity, Window, div, px, uniform_list,
+};
+use serde_json::Value;
+
+use super::backend::{Backend, Login, WorkerBackend};
+use super::model::{
+    Catalogs, FILE_FOLDERS, List, Node, Note, Profile, Row, Session, Snapshot, Tree, View,
+    moved_node,
+};
+use super::{
+    CONTEXT, CollapseRow, CopyName, DeleteRows, DisconnectRow, ExpandRow, MoveRow, OpenRow,
+    RefreshRow, RenameRow, SearchObjects, SelectDown, SelectUp, ToggleFavorite,
+};
+use crate::components::icon;
+use crate::connection::Java;
+use crate::i18n::tr;
+use crate::layout::panels::{self, Request, Shared, Source};
+
+const FAVORITES: &str = "favorites.json";
+
+/// What all the trees share.
+pub(crate) struct Hub {
+    pub catalogs: Catalogs,
+    backend: Arc<dyn Backend>,
+    pub favorites: BTreeSet<String>,
+    pub panels: Vec<WeakEntity<TreePanel>>,
+}
+
+struct HubHandle(Entity<Hub>);
+
+impl Global for HubHandle {}
+
+/// Replaces how databases are reached. Call before the window is made.
+pub fn set_backend(backend: Arc<dyn Backend>, cx: &mut App) {
+    let hub = cx.new(|_| Hub {
+        catalogs: Catalogs::default(),
+        backend,
+        favorites: BTreeSet::new(),
+        panels: Vec::new(),
+    });
+    cx.set_global(HubHandle(hub));
+}
+
+pub(crate) fn hub(cx: &mut App) -> Entity<Hub> {
+    if !cx.has_global::<HubHandle>() {
+        let java = Java::from_environment(data(cx).root());
+        set_backend(Arc::new(WorkerBackend::new(java)), cx);
+    }
+    cx.global::<HubHandle>().0.clone()
+}
+
+impl Hub {
+    /// Reads the lists which open nodes need.
+    fn load(&mut self, lists: Vec<List>, snapshot: &Snapshot, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        for list in lists {
+            if self.catalogs.listed(&list).is_some()
+                || !self.catalogs.connected(&list.project, &list.id)
+            {
+                continue;
+            }
+            let provider = snapshot
+                .profile(&list.project, &list.id)
+                .map(|p| p.provider.clone())
+                .unwrap_or_default();
+            let (ticket, key) = self.catalogs.start(list.clone());
+            let (sender, receiver) = oneshot::channel();
+            backend.load(
+                provider,
+                key.clone(),
+                Box::new(move |answer| _ = sender.send(answer)),
+            );
+            cx.spawn(async move |hub, cx| {
+                let answer = receiver.await.unwrap_or_else(|_| {
+                    Answer::Failed(Error::new(ErrorCode::Internal, "The load was abandoned"))
+                });
+                _ = hub.update(cx, |hub, cx| {
+                    hub.catalogs.answer(&list, ticket, &key, answer);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn connect(&mut self, profile: Profile, login: Login, cx: &mut Context<Self>) {
+        let key = (profile.project.clone(), profile.id.clone());
+        let number: ConnectionId = self.catalogs.number(&key.0, &key.1);
+        self.catalogs
+            .sessions
+            .insert(key.clone(), Session::Connecting);
+        let backend = self.backend.clone();
+        let (sender, receiver) = oneshot::channel();
+        backend.connect(
+            number,
+            profile,
+            login,
+            Box::new(move |result| _ = sender.send(result)),
+        );
+        cx.spawn(async move |hub, cx| {
+            let result = receiver
+                .await
+                .unwrap_or_else(|_| Err("The connection was abandoned".to_owned()));
+            _ = hub.update(cx, |hub, cx| {
+                // A disconnect asked meanwhile wins
+                if hub.catalogs.sessions.get(&key) == Some(&Session::Connecting) {
+                    let session = match result {
+                        Ok(()) => Session::Connected,
+                        Err(error) => Session::Failed(error),
+                    };
+                    hub.catalogs.sessions.insert(key, session);
+                } else if result.is_ok() {
+                    backend.disconnect(number);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn disconnect(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        let number = self.catalogs.number(project, id);
+        self.backend.disconnect(number);
+        self.catalogs.disconnect(project, id);
+        cx.notify();
+    }
+}
+
+/// The panel of one of the three views, by its name in the layout file.
+pub fn panel(name: &'static str, window: &mut Window, cx: &mut App) -> Arc<dyn BasePanelView> {
+    panel_handle(cx.new(|cx| TreePanel::new(name, window, cx)))
+}
+
+pub struct TreePanel {
+    name: &'static str,
+    view: View,
+    pub(crate) tree: Tree,
+    hub: Entity<Hub>,
+    /// The rows of the last drawing, which the keys move over.
+    rows: Vec<Row>,
+    snapshot: Snapshot,
+    filter: Entity<InputState>,
+    scroll: UniformListScrollHandle,
+    focus: FocusHandle,
+    /// Follow the active editor.
+    linked: bool,
+    last_linked: Option<Source>,
+    _subscriptions: Vec<Subscription>,
+}
+
+fn data(cx: &App) -> std::rc::Rc<crate::layout::data::Data> {
+    cx.global::<Shared>().data.clone()
+}
+
+impl TreePanel {
+    /// The panel of a view, if the window has one.
+    pub fn of(view: View, cx: &mut App) -> Option<Entity<TreePanel>> {
+        let hub = hub(cx);
+        hub.read(cx)
+            .panels
+            .iter()
+            .rev()
+            .filter_map(WeakEntity::upgrade)
+            .find(|panel| panel.read(cx).view == view)
+    }
+
+    fn new(name: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let view = match name {
+            panels::NAVIGATOR => View::Connections,
+            panels::PROJECTS => View::Projects,
+            _ => View::Files,
+        };
+        let hub = hub(cx);
+        let this = cx.weak_entity();
+        let stored = data(cx)
+            .read_json(FAVORITES)
+            .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
+        hub.update(cx, |hub, _| {
+            hub.panels.retain(|panel| panel.upgrade().is_some());
+            hub.panels.push(this);
+            hub.favorites.extend(stored.into_iter().flatten());
+        });
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(tr("navigator.filter")));
+        let subscriptions = vec![
+            cx.observe(&hub, |_, _, cx| cx.notify()),
+            cx.subscribe(&filter, |this, filter, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.tree.filter = filter.read(cx).value().to_string();
+                    cx.notify();
+                }
+            }),
+            cx.observe_global_in::<Shared>(window, |this, window, cx| {
+                this.follow_editor(cx);
+                window.refresh();
+                cx.notify();
+            }),
+        ];
+        let mut this = Self {
+            name,
+            view,
+            tree: Tree::default(),
+            hub,
+            rows: Vec::new(),
+            snapshot: Snapshot::default(),
+            filter,
+            scroll: UniformListScrollHandle::new(),
+            focus: cx.focus_handle(),
+            linked: false,
+            last_linked: None,
+            _subscriptions: subscriptions,
+        };
+        // Projects and their script folders start open
+        for project in data(cx).projects() {
+            this.tree.expanded.insert(Node::Project(project.clone()));
+            if view == View::Files {
+                this.tree.expanded.insert(Node::Dir {
+                    project,
+                    path: "Scripts".into(),
+                });
+            }
+        }
+        this.update_rows(cx);
+        this
+    }
+
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    /// Reads the disk and lays out the rows; asks for the lists which are missing.
+    pub fn update_rows(&mut self, cx: &mut Context<Self>) {
+        self.snapshot = Snapshot::read(&data(cx));
+        let hub = self.hub.read(cx);
+        let (rows, missing) =
+            self.tree
+                .rows(self.view, &self.snapshot, &hub.catalogs, &hub.favorites);
+        self.rows = rows;
+        let wanted = missing
+            .iter()
+            .any(|list| hub.catalogs.connected(&list.project, &list.id));
+        if wanted {
+            let hub = self.hub.clone();
+            let snapshot = Snapshot::read(&data(cx));
+            cx.defer(move |cx| hub.update(cx, |hub, cx| hub.load(missing, &snapshot, cx)));
+        }
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.update_rows(cx);
+        cx.notify();
+    }
+
+    fn position(&self, node: &Node) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| row.note.is_none() && row.node == *node)
+    }
+
+    fn scroll_to(&self, node: &Node) {
+        if let Some(at) = self.position(node) {
+            self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+        }
+    }
+
+    /// Opens everything above a node, selects it and brings it into view.
+    pub fn reveal(&mut self, node: Node, cx: &mut Context<Self>) {
+        self.tree.reveal(node.clone());
+        self.changed(cx);
+        self.scroll_to(&node);
+    }
+
+    fn follow_editor(&mut self, cx: &mut Context<Self>) {
+        if !self.linked || self.view != View::Files {
+            return;
+        }
+        let source = cx
+            .global::<Shared>()
+            .active
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .map(|editor| editor.read(cx).source().clone());
+        // Only a change of the editor moves the selection, not a refresh of the tree
+        if source == self.last_linked {
+            return;
+        }
+        self.last_linked = source.clone();
+        if let Some(Source::Script { project, path }) = source {
+            self.reveal(Node::File { project, path }, cx);
+        }
+    }
+
+    pub fn set_linked(&mut self, linked: bool, cx: &mut Context<Self>) {
+        self.linked = linked;
+        self.last_linked = None;
+        self.follow_editor(cx);
+        cx.notify();
+    }
+
+    fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        let nodes: Vec<&Node> = self
+            .rows
+            .iter()
+            .filter(|row| row.note.is_none())
+            .map(|row| &row.node)
+            .collect();
+        if nodes.is_empty() {
+            return;
+        }
+        let at = self
+            .tree
+            .cursor
+            .as_ref()
+            .and_then(|cursor| nodes.iter().position(|node| *node == cursor));
+        let next = match at {
+            Some(at) => at.saturating_add_signed(by).min(nodes.len() - 1),
+            None => 0,
+        };
+        let next = nodes[next].clone();
+        self.tree.select(next.clone());
+        self.scroll_to(&next);
+        cx.notify();
+    }
+
+    pub fn set_expanded(
+        &mut self,
+        node: &Node,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !open {
+            self.tree.expanded.remove(node);
+            self.changed(cx);
+            return;
+        }
+        self.tree.expanded.insert(node.clone());
+        // Opening again reads what failed before
+        let catalogs = &self.hub.read(cx).catalogs;
+        match node {
+            Node::Connection { project, id } if !catalogs.connected(project, id) => {
+                let connecting = catalogs.sessions.get(&(project.clone(), id.clone()))
+                    == Some(&Session::Connecting);
+                if !connecting {
+                    self.ask_login(project, id, window, cx);
+                }
+            }
+            _ => {}
+        }
+        self.changed(cx);
+    }
+
+    /// Connects with what the login dialog gave.
+    pub fn connect(&mut self, project: &str, id: &str, login: Login, cx: &mut Context<Self>) {
+        let Some(profile) = self.snapshot.profile(project, id).cloned() else {
+            return;
+        };
+        self.tree.expanded.insert(Node::Connection {
+            project: project.to_owned(),
+            id: id.to_owned(),
+        });
+        self.hub
+            .update(cx, |hub, cx| hub.connect(profile, login, cx));
+        self.changed(cx);
+    }
+
+    fn ask_login(&mut self, project: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(profile) = self.snapshot.profile(project, id) else {
+            return;
+        };
+        let name = profile.name.clone();
+        let user = profile.configuration["user"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let user = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(user)
+                .placeholder(tr("navigator.user"))
+        });
+        let password = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder(tr("navigator.password"))
+        });
+        let this = cx.weak_entity();
+        let (project, id) = (project.to_owned(), id.to_owned());
+        user.focus_handle(cx).focus(window, cx);
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (this, project, id) = (this.clone(), project.clone(), id.clone());
+            let (user_input, password_input) = (user.clone(), password.clone());
+            dialog
+                .title(SharedString::from(name.clone()))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(Input::new(&user))
+                        .child(Input::new(&password)),
+                )
+                .footer(
+                    h_flex().justify_end().child(
+                        Button::new("connect")
+                            .label(tr("navigator.connect"))
+                            .primary()
+                            .on_click(move |_, window, cx| {
+                                let login = Login {
+                                    user: user_input.read(cx).value().to_string(),
+                                    password: Password(password_input.read(cx).value().to_string()),
+                                };
+                                window.close_dialog(cx);
+                                _ = this
+                                    .update(cx, |this, cx| this.connect(&project, &id, login, cx));
+                            }),
+                    ),
+                )
+        });
+    }
+
+    /// What a double click or Enter does.
+    pub fn open(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+        match node {
+            Node::File { project, path } => {
+                let source = Source::Script {
+                    project: project.clone(),
+                    path: path.clone(),
+                };
+                panels::request(Request::Open(source), window, cx);
+            }
+            _ => {
+                let open = self.tree.expanded.contains(node);
+                let leaf = self
+                    .position(node)
+                    .is_some_and(|at| self.rows[at].expanded.is_none());
+                if !leaf {
+                    self.set_expanded(node, !open, window, cx);
+                }
+            }
+        }
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let nodes: Vec<Node> = self.tree.cursor.iter().cloned().collect();
+        let all = nodes.iter().all(|node| node.connection().is_none());
+        let connections: Vec<Node> = if all {
+            self.snapshot
+                .profiles
+                .iter()
+                .map(|p| Node::Connection {
+                    project: p.project.clone(),
+                    id: p.id.clone(),
+                })
+                .collect()
+        } else {
+            nodes
+        };
+        self.hub.update(cx, |hub, cx| {
+            for node in &connections {
+                hub.catalogs.refresh(node);
+            }
+            cx.notify();
+        });
+        self.changed(cx);
+    }
+
+    pub fn toggle_favorite(&mut self, cx: &mut Context<Self>) {
+        let keys: Vec<String> = self
+            .tree
+            .selected
+            .iter()
+            .map(Node::to_json)
+            .filter(|key| *key != Value::Null)
+            .map(|key| key.to_string())
+            .collect();
+        self.hub.update(cx, |hub, cx| {
+            for key in keys {
+                if !hub.favorites.remove(&key) {
+                    hub.favorites.insert(key);
+                }
+            }
+            cx.notify();
+        });
+        self.save_favorites(cx);
+        self.changed(cx);
+    }
+
+    fn save_favorites(&mut self, cx: &mut Context<Self>) {
+        let favorites: Vec<String> = self.hub.read(cx).favorites.iter().cloned().collect();
+        let path = data(cx).root().join(FAVORITES);
+        let text = serde_json::to_string(&favorites).unwrap_or_default();
+        if let Err(error) = write_atomic(&path, text.as_bytes()) {
+            cx.global_mut::<Shared>().log.push(error.to_string());
+        }
+    }
+
+    /// Renames or moves a file or a folder to a path inside its project. Open editors, links
+    /// and favorites go with it.
+    pub fn move_file(
+        &mut self,
+        project: &str,
+        from: &str,
+        to: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if from == to {
+            return Ok(());
+        }
+        data(cx)
+            .store
+            .rename(project, from, to)
+            .map_err(|error| error.to_string())?;
+        let editors: Vec<_> = cx.global::<Shared>().editors.clone();
+        for editor in editors.iter().filter_map(WeakEntity::upgrade) {
+            editor.update(cx, |editor, cx| editor.moved(project, from, to, cx));
+        }
+        self.hub.update(cx, |hub, _| {
+            hub.favorites = hub
+                .favorites
+                .iter()
+                .map(|key| {
+                    serde_json::from_str(key)
+                        .ok()
+                        .and_then(|value| Node::from_json(&value))
+                        .map_or_else(
+                            || key.clone(),
+                            |node| moved_node(&node, project, from, to).to_json().to_string(),
+                        )
+                })
+                .collect();
+        });
+        self.save_favorites(cx);
+        self.tree.moved(project, from, to);
+        // Other trees draw the new name at once
+        self.hub.update(cx, |_, cx| cx.notify());
+        self.changed(cx);
+        Ok(())
+    }
+
+    /// The files which deleting the selection takes, for the preview.
+    pub fn delete_preview(&self) -> Vec<String> {
+        let mut preview = Vec::new();
+        for (project, path) in self.tree.selected_files() {
+            let folder = format!("{path}/");
+            let inside: Vec<String> = self
+                .snapshot
+                .files
+                .get(&project)
+                .into_iter()
+                .flatten()
+                .filter(|file| **file == path || file.starts_with(&folder))
+                .map(|file| format!("{project}/{file}"))
+                .collect();
+            preview.extend(inside);
+        }
+        preview
+    }
+
+    /// Moves the selected files and folders into the trash of the workspace.
+    pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        for (project, path) in self.tree.selected_files() {
+            if let Err(error) = data(cx).store.delete(&project, &path, true) {
+                cx.global_mut::<Shared>().log.push(error.to_string());
+            }
+        }
+        self.tree.selected.clear();
+        self.tree.cursor = None;
+        self.hub.update(cx, |_, cx| cx.notify());
+        self.changed(cx);
+    }
+
+    fn selected_file(&self) -> Option<(String, String)> {
+        match self.tree.cursor.as_ref()? {
+            Node::Dir { project, path } | Node::File { project, path }
+                if !FILE_FOLDERS.contains(&path.as_str()) =>
+            {
+                Some((project.clone(), path.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Asks for the new name, or for the new folder.
+    fn ask_path(&mut self, moving: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((project, from)) = self.selected_file() else {
+            return;
+        };
+        let (folder, name) = from.rsplit_once('/').unwrap_or(("", &from));
+        let (folder, name) = (folder.to_owned(), name.to_owned());
+        let value = if moving { folder.clone() } else { name.clone() };
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+        input.focus_handle(cx).focus(window, cx);
+        let this = cx.weak_entity();
+        let title = tr(if moving {
+            "navigator.move"
+        } else {
+            "menu.rename"
+        });
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (this, input_value) = (this.clone(), input.clone());
+            let (project, from) = (project.clone(), from.clone());
+            let (folder, name) = (folder.clone(), name.clone());
+            dialog
+                .title(SharedString::from(title.clone()))
+                .child(Input::new(&input))
+                .footer(h_flex().justify_end().child(
+                    Button::new("ok").label(tr("button.ok")).primary().on_click(
+                        move |_, window, cx| {
+                            let typed = input_value.read(cx).value().trim().to_owned();
+                            let to = match (moving, typed.as_str()) {
+                                (true, "") => name.clone(),
+                                (true, folder) => {
+                                    format!("{}/{name}", folder.trim_end_matches('/'))
+                                }
+                                (false, "") => return,
+                                (false, new) if new.contains('/') => return,
+                                (false, new) if folder.is_empty() => new.to_owned(),
+                                (false, new) => format!("{folder}/{new}"),
+                            };
+                            window.close_dialog(cx);
+                            let result = this
+                                .update(cx, |this, cx| this.move_file(&project, &from, &to, cx));
+                            if let Ok(Err(error)) = result {
+                                window.push_notification(error, cx);
+                            }
+                        },
+                    ),
+                ))
+        });
+    }
+
+    fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tree.selected_files().is_empty() {
+            return;
+        }
+        let preview = self.delete_preview();
+        let this = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let this = this.clone();
+            let mut list = v_flex()
+                .id("delete-preview")
+                .max_h(px(240.))
+                .overflow_y_scroll()
+                .child(tr("navigator.delete_text"));
+            list = list.children(preview.iter().cloned());
+            alert
+                .title(tr("menu.delete"))
+                .child(list)
+                .ok_text(tr("menu.delete"))
+                .show_cancel(true)
+                .on_ok(move |_, _, cx| {
+                    _ = this.update(cx, |this, cx| this.delete_selected(cx));
+                    true
+                })
+        });
+    }
+
+    fn click(
+        &mut self,
+        node: Node,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus.focus(window, cx);
+        if event.modifiers().secondary(cx) {
+            self.tree.toggle_selected(node);
+            cx.notify();
+            return;
+        }
+        self.tree.select(node.clone());
+        if event.click_count() == 2 {
+            self.open(&node, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn connection_color(&self, node: &Node, cx: &App) -> Option<gpui_kit::Hsla> {
+        let Node::Connection { project, id } = node else {
+            return None;
+        };
+        let profile = self.snapshot.profile(project, id)?;
+        match profile.configuration["type"].as_str()? {
+            "prod" => Some(cx.theme().danger),
+            "test" => Some(cx.theme().success),
+            _ => None,
+        }
+    }
+
+    fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let row = &self.rows[at];
+        let pad = px(4. + 14. * row.depth as f32);
+        let muted = cx.theme().muted_foreground;
+        if let Some(note) = &row.note {
+            let (text, color) = match note {
+                Note::Loading => (tr("navigator.loading"), muted),
+                Note::Empty => (tr("navigator.empty"), muted),
+                Note::Partial => (tr("navigator.partial"), cx.theme().warning),
+                Note::Error(error) => (error.clone(), cx.theme().danger),
+            };
+            return h_flex()
+                .id(at)
+                .w_full()
+                .pl(pad + px(18.))
+                .text_color(color)
+                .whitespace_nowrap()
+                .child(text)
+                .into_any_element();
+        }
+        let node = row.node.clone();
+        let connected = node
+            .connection()
+            .is_some_and(|(p, i)| self.hub.read(cx).catalogs.connected(p, i));
+        let image = match &node {
+            Node::Connection { .. } => "database",
+            Node::Object { path, .. } => match path.last().map(|s| s.kind) {
+                Some(bobr_catalog::ObjectKind::Table) => "table",
+                Some(bobr_catalog::ObjectKind::View) => "view",
+                Some(bobr_catalog::ObjectKind::Column) => "column",
+                Some(bobr_catalog::ObjectKind::Database) => "database",
+                _ => "folder",
+            },
+            Node::File { .. } => "script",
+            _ => "folder",
+        };
+        let selected = self.tree.selected.contains(&node);
+        let open = row.expanded;
+        let chevron = div().w(px(16.)).flex_none().when_some(open, |this, open| {
+            let node = node.clone();
+            this.child(
+                Button::new("chevron")
+                    .icon(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .ghost()
+                    .xsmall()
+                    .accessibility_label(row.name.clone())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.set_expanded(&node, !open, window, cx);
+                    })),
+            )
+        });
+        let right = node.clone();
+        let hover = cx.theme().list_hover;
+        h_flex()
+            .id(at)
+            .w_full()
+            .gap_1()
+            .pl(pad)
+            .pr_2()
+            .whitespace_nowrap()
+            .when(selected, |this| this.bg(cx.theme().list_active))
+            .when(!selected, |this| this.hover(move |this| this.bg(hover)))
+            .child(chevron)
+            .when_some(self.connection_color(&node, cx), |this, color| {
+                this.child(div().size_2().flex_none().bg(color))
+            })
+            .child(icon(image))
+            .child(row.name.clone())
+            .when(
+                connected && matches!(node, Node::Connection { .. }),
+                |this| this.child(Icon::new(IconName::Check).xsmall()),
+            )
+            .child(div().flex_1())
+            .child(div().text_color(muted).child(row.detail.clone()))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    this.focus.focus(window, cx);
+                    if !this.tree.selected.contains(&right) {
+                        this.tree.select(right.clone());
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(move |this, event, window, cx| {
+                this.click(node.clone(), event, window, cx)
+            }))
+            .into_any_element()
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let button = |id: &'static str, image: IconName, label: &str| {
+            Button::new(id)
+                .icon(image)
+                .ghost()
+                .xsmall()
+                .tooltip(tr(label))
+                .accessibility_label(tr(label))
+        };
+        h_flex()
+            .gap_1()
+            .px_1()
+            .child(div().flex_1().child(Input::new(&self.filter).xsmall()))
+            .child(
+                button("refresh", IconName::Redo, "menu.refresh")
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+            )
+            .child(
+                button("collapse", IconName::Minus, "navigator.collapse").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.tree.expanded.clear();
+                        this.changed(cx);
+                    },
+                )),
+            )
+            .when(self.view == View::Files, |this| {
+                this.child(
+                    button("link", IconName::ArrowLeft, "navigator.link")
+                        .selected(self.linked)
+                        .on_click(cx.listener(|this, _, _, cx| this.set_linked(!this.linked, cx))),
+                )
+            })
+            .child(
+                button("favorites", IconName::Star, "navigator.favorites")
+                    .selected(self.tree.favorites_only)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tree.favorites_only = !this.tree.favorites_only;
+                        this.changed(cx);
+                    })),
+            )
+            .child(
+                button("search", IconName::Search, "navigator.search")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(SearchObjects), cx)),
+            )
+            .child(
+                button("menu", IconName::Ellipsis, "button.menu")
+                    .dropdown_menu(|menu, _, _| commands(menu)),
+            )
+            .into_any_element()
+    }
+}
+
+/// The context menu and the menu of the toolbar.
+fn commands(menu: PopupMenu) -> PopupMenu {
+    menu.menu(tr("navigator.open"), Box::new(OpenRow))
+        .menu(tr("menu.refresh"), Box::new(RefreshRow))
+        .menu(tr("menu.copy"), Box::new(CopyName))
+        .menu(tr("navigator.favorite"), Box::new(ToggleFavorite))
+        .separator()
+        .menu(tr("menu.rename"), Box::new(RenameRow))
+        .menu(tr("navigator.move"), Box::new(MoveRow))
+        .menu(tr("menu.delete"), Box::new(DeleteRows))
+        .separator()
+        .menu(tr("navigator.disconnect"), Box::new(DisconnectRow))
+}
+
+impl BasePanel for TreePanel {
+    fn panel_name(&self) -> &'static str {
+        self.name
+    }
+
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+}
+
+impl Panel for TreePanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        tr(match self.view {
+            View::Connections => "panel.navigator",
+            View::Projects => "panel.projects",
+            View::Files => "panel.scripts",
+        })
+    }
+}
+
+impl EventEmitter<PanelEvent> for TreePanel {}
+
+impl Focusable for TreePanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for TreePanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.update_rows(cx);
+        let toolbar = self.toolbar(cx);
+        v_flex()
+            .id(self.name)
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .size_full()
+            .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.move_cursor(-1, cx)))
+            .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.move_cursor(1, cx)))
+            .on_action(cx.listener(|this, _: &ExpandRow, window, cx| {
+                if let Some(node) = this.tree.cursor.clone() {
+                    this.set_expanded(&node, true, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CollapseRow, window, cx| {
+                let Some(node) = this.tree.cursor.clone() else {
+                    return;
+                };
+                if this.tree.expanded.contains(&node) {
+                    this.set_expanded(&node, false, window, cx);
+                } else if let Some(parent) = node.parent()
+                    && this.position(&parent).is_some()
+                {
+                    this.tree.select(parent);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenRow, window, cx| {
+                if let Some(node) = this.tree.cursor.clone() {
+                    this.open(&node, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RefreshRow, _, cx| this.refresh(cx)))
+            .on_action(cx.listener(|this, _: &ToggleFavorite, _, cx| this.toggle_favorite(cx)))
+            .on_action(
+                cx.listener(|this, _: &RenameRow, window, cx| this.ask_path(false, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &MoveRow, window, cx| this.ask_path(true, window, cx)))
+            .on_action(cx.listener(|this, _: &DeleteRows, window, cx| this.ask_delete(window, cx)))
+            .on_action(cx.listener(|this, _: &DisconnectRow, _, cx| {
+                let Some((project, id)) = this.tree.cursor.as_ref().and_then(Node::connection)
+                else {
+                    return;
+                };
+                let (project, id) = (project.to_owned(), id.to_owned());
+                this.tree.expanded.remove(&Node::Connection {
+                    project: project.clone(),
+                    id: id.clone(),
+                });
+                this.hub
+                    .update(cx, |hub, cx| hub.disconnect(&project, &id, cx));
+                this.changed(cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyName, _, cx| {
+                let name = this
+                    .tree
+                    .cursor
+                    .as_ref()
+                    .and_then(|node| this.position(node))
+                    .map(|at| this.rows[at].name.clone());
+                if let Some(name) = name {
+                    cx.write_to_clipboard(ClipboardItem::new_string(name));
+                }
+            }))
+            .child(toolbar)
+            .when(self.view == View::Files, |this| {
+                this.child(
+                    h_flex()
+                        .px_2()
+                        .justify_between()
+                        .text_color(cx.theme().muted_foreground)
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(tr("navigator.name"))
+                        .child(tr("navigator.datasource")),
+                )
+            })
+            .child(
+                div()
+                    .id("tree-rows")
+                    .flex_1()
+                    .min_h_0()
+                    .context_menu(|menu, _, _| commands(menu))
+                    .child(
+                        uniform_list(
+                            "rows",
+                            self.rows.len(),
+                            cx.processor(|this: &mut Self, range: Range<usize>, _, cx| {
+                                range
+                                    .filter(|at| *at < this.rows.len())
+                                    .map(|at| this.row(at, cx))
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&self.scroll)
+                        .size_full(),
+                    ),
+            )
+    }
+}

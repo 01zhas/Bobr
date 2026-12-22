@@ -39,7 +39,7 @@ command.preferences: Preferences
 command.palette: Find actions
 panel.navigator: Database Navigator
 panel.projects: Projects
-panel.scripts: Project Explorer
+panel.scripts: Files
 panel.log: Log
 panel.value: Value
 editor.new: Script
@@ -80,3 +80,37 @@ toolbar.no_connection: "<none>"
 toolbar.schema: "Active schema"
 status.writable: "Writable"
 status.insert: "Insert"
+navigator.filter: "Filter"
+navigator.connections: "Connections"
+navigator.databases: "Databases"
+navigator.schemas: "Schemas"
+navigator.tables: "Tables"
+navigator.views: "Views"
+navigator.columns: "Columns"
+navigator.keys: "Keys"
+navigator.indexes: "Indexes"
+navigator.partitions: "Partitions"
+navigator.functions: "Functions"
+navigator.types: "Data types"
+navigator.sequences: "Sequences"
+navigator.triggers: "Triggers"
+navigator.roles: "Roles"
+navigator.loading: "Loading…"
+navigator.empty: "Nothing here"
+navigator.partial: "The list is not complete"
+navigator.open: "Open"
+navigator.move: "Move to folder"
+navigator.favorite: "Add to or remove from favorites"
+navigator.favorites: "Favorites only"
+navigator.disconnect: "Disconnect"
+navigator.connect: "Connect"
+navigator.user: "User name"
+navigator.password: "Password"
+navigator.collapse: "Collapse all"
+navigator.link: "Link with editor"
+navigator.search: "Search database objects"
+navigator.found: "Found"
+navigator.unread: "Places not read"
+navigator.delete_text: "These files go to the trash of the workspace:"
+navigator.name: "Name"
+navigator.datasource: "Data source"

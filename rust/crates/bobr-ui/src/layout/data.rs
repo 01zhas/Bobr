@@ -66,7 +66,7 @@ impl Data {
             .map(|data| data.join("bobr"))
     }
 
-    fn read_json(&self, name: &str) -> Option<Value> {
+    pub(crate) fn read_json(&self, name: &str) -> Option<Value> {
         serde_json::from_slice(&fs::read(self.root.join(name)).ok()?).ok()
     }
 

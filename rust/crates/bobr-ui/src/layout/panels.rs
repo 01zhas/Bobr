@@ -1,4 +1,4 @@
-//! The panels of the dock: the two trees on the left, the log and the script editors.
+//! The panels of the dock: the log and the script editors. The trees are those of [`crate::navigator`].
 //!
 //! A panel is a [`gpui_kit::component::dock::Panel`] with a name which never changes, because it
 //! is written into the layout file, and a builder registered in [`register`].
@@ -15,11 +15,11 @@ use gpui_kit::component::dock::{
     BasePanel, Panel, PanelEvent, PanelInfo, PanelState, panel_handle, register_panel,
 };
 use gpui_kit::component::input::{EditorState, InputEvent, Position};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, MouseButton,
-    Subscription, Task, WeakEntity, Window, div,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, MouseButton, Subscription,
+    Task, WeakEntity, Window, div,
 };
 use serde_json::{Value, json};
 
@@ -63,18 +63,21 @@ pub(crate) struct Requests(pub Handler);
 
 impl Global for Requests {}
 
-fn request(request: Request, window: &mut Window, cx: &mut App) {
+pub(crate) fn request(request: Request, window: &mut Window, cx: &mut App) {
     if let Some(requests) = cx.try_global::<Requests>() {
         requests.0.clone()(request, window, cx);
     }
 }
 
 pub(crate) fn register(cx: &mut App) {
-    for name in [NAVIGATOR, PROJECTS, SCRIPTS, LOG] {
-        register_panel(cx, name, move |_, _, cx| {
-            panel_handle(cx.new(|cx| ToolPanel::new(name, cx)))
+    for name in [NAVIGATOR, PROJECTS, SCRIPTS] {
+        register_panel(cx, name, move |_, window, cx| {
+            crate::navigator::panel(name, window, cx)
         });
     }
+    register_panel(cx, LOG, |_, _, cx| {
+        panel_handle(cx.new(|cx| ToolPanel::new(LOG, cx)))
+    });
     register_panel(cx, results::PANEL, |_, window, cx| {
         panel_handle(cx.new(|cx| ResultsView::new(window, cx)))
     });
@@ -87,7 +90,7 @@ pub(crate) fn register(cx: &mut App) {
     });
 }
 
-/// A panel around the editors. The navigator and the trees are plain lists until BOBR-103.
+/// The log of this run.
 pub struct ToolPanel {
     name: &'static str,
     focus: FocusHandle,
@@ -98,73 +101,6 @@ impl ToolPanel {
         Self {
             name,
             focus: cx.focus_handle(),
-        }
-    }
-
-    fn row(
-        id: usize,
-        image: &str,
-        depth: usize,
-        text: String,
-    ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        h_flex()
-            .id(id)
-            .w_full()
-            .gap_1()
-            .pl(gpui_kit::px(8. + 16. * depth as f32))
-            .child(icon(image))
-            .child(text)
-    }
-
-    fn rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(shared) = cx.try_global::<Shared>() else {
-            return Vec::new();
-        };
-        if self.name == LOG {
-            return shared
-                .log
-                .iter()
-                .map(|line| div().pl_2().child(line.clone()).into_any_element())
-                .collect();
-        }
-        let data = shared.data.clone();
-        let hover = cx.theme().list_hover;
-        let mut rows = Vec::new();
-        for project in data.projects() {
-            let id = rows.len();
-            rows.push(Self::row(id, "folder", 0, project.clone()).into_any_element());
-            if self.name == NAVIGATOR {
-                for name in data.connections(&project) {
-                    let id = rows.len();
-                    rows.push(Self::row(id, "database", 1, name).into_any_element());
-                }
-            } else if self.name == SCRIPTS {
-                for path in data.scripts(&project) {
-                    let id = rows.len();
-                    let source = Source::Script {
-                        project: project.clone(),
-                        path: path.clone(),
-                    };
-                    rows.push(
-                        Self::row(id, "script", 1, path)
-                            .hover(move |row| row.bg(hover))
-                            .on_click(move |_, window, cx| {
-                                request(Request::Open(source.clone()), window, cx)
-                            })
-                            .into_any_element(),
-                    );
-                }
-            }
-        }
-        rows
-    }
-
-    fn title_key(&self) -> &'static str {
-        match self.name {
-            NAVIGATOR => "panel.navigator",
-            PROJECTS => "panel.projects",
-            SCRIPTS => "panel.scripts",
-            _ => "panel.log",
         }
     }
 }
@@ -181,7 +117,7 @@ impl BasePanel for ToolPanel {
 
 impl Panel for ToolPanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        tr(self.title_key())
+        tr("panel.log")
     }
 }
 
@@ -195,13 +131,16 @@ impl Focusable for ToolPanel {
 
 impl Render for ToolPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.rows(cx);
+        let lines = cx
+            .try_global::<Shared>()
+            .map(|shared| shared.log.clone())
+            .unwrap_or_default();
         v_flex()
             .id(self.name)
             .track_focus(&self.focus)
             .size_full()
             .overflow_y_scroll()
-            .children(rows)
+            .children(lines.into_iter().map(|line| div().pl_2().child(line)))
     }
 }
 
@@ -407,6 +346,23 @@ impl EditorPanel {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             _ = this.update(cx, |this, cx| this.flush(cx));
         }));
+        cx.notify();
+    }
+
+    /// Follows a rename or a move of its script or of a folder above it.
+    pub(crate) fn moved(&mut self, project: &str, from: &str, to: &str, cx: &mut Context<Self>) {
+        let Source::Script { project: own, path } = &mut self.source else {
+            return;
+        };
+        if own != project {
+            return;
+        }
+        let Some(new) = crate::navigator::model::moved_path(path, from, to) else {
+            return;
+        };
+        *path = new;
+        self.flush(cx);
+        cx.emit(PanelEvent::LayoutChanged);
         cx.notify();
     }
 

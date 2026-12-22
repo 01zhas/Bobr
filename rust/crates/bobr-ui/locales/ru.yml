@@ -38,7 +38,7 @@ command.preferences: Настройки
 command.palette: Поиск действий
 panel.navigator: Навигатор БД
 panel.projects: Проекты
-panel.scripts: Обозреватель проектов
+panel.scripts: Файлы
 panel.log: Журнал
 panel.value: Значение
 editor.new: Скрипт
@@ -79,3 +79,37 @@ toolbar.no_connection: "<нет>"
 toolbar.schema: "Текущая схема"
 status.writable: "Запись"
 status.insert: "Вставка"
+navigator.filter: "Фильтр"
+navigator.connections: "Соединения"
+navigator.databases: "Базы данных"
+navigator.schemas: "Схемы"
+navigator.tables: "Таблицы"
+navigator.views: "Представления"
+navigator.columns: "Колонки"
+navigator.keys: "Ключи"
+navigator.indexes: "Индексы"
+navigator.partitions: "Разделы"
+navigator.functions: "Функции"
+navigator.types: "Типы данных"
+navigator.sequences: "Последовательности"
+navigator.triggers: "Триггеры"
+navigator.roles: "Роли"
+navigator.loading: "Загрузка…"
+navigator.empty: "Пусто"
+navigator.partial: "Список неполный"
+navigator.open: "Открыть"
+navigator.move: "Переместить в папку"
+navigator.favorite: "Добавить в избранное или убрать"
+navigator.favorites: "Только избранное"
+navigator.disconnect: "Отключить"
+navigator.connect: "Подключить"
+navigator.user: "Имя пользователя"
+navigator.password: "Пароль"
+navigator.collapse: "Свернуть всё"
+navigator.link: "Связать с редактором"
+navigator.search: "Поиск объектов базы"
+navigator.found: "Найдено"
+navigator.unread: "Непрочитанных мест"
+navigator.delete_text: "Эти файлы будут перемещены в корзину рабочей области:"
+navigator.name: "Имя"
+navigator.datasource: "Соединение"
