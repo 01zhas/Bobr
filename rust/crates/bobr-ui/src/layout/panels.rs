@@ -228,6 +228,11 @@ impl EditorPanel {
         &self.source
     }
 
+    /// The place of the caret in the text, in bytes.
+    pub fn cursor(&self, cx: &App) -> usize {
+        self.state.read(cx).cursor()
+    }
+
     pub fn text(&self, cx: &App) -> String {
         self.state.read(cx).value().to_string()
     }

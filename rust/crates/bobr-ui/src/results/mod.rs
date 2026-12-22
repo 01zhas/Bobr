@@ -52,6 +52,8 @@ pub fn current(cx: &App) -> Option<Entity<ResultsView>> {
 }
 
 pub struct ResultsView {
+    /// 0 for the tab which is always there, else the number of the tab.
+    pub number: usize,
     grid: Option<Entity<GridView>>,
     /// The condition which the database applies.
     condition: Entity<InputState>,
@@ -98,6 +100,7 @@ impl ResultsView {
         let this = cx.weak_entity();
         cx.set_global(Current(this));
         Self {
+            number: 0,
             grid: None,
             condition,
             local,
@@ -369,13 +372,21 @@ impl BasePanel for ResultsView {
         PANEL
     }
 
-    fn closable(&self, _: &App) -> bool {
-        false
+    /// A tab of its own closes, unless it has changes which would be lost with it.
+    fn closable(&self, cx: &App) -> bool {
+        let dirty = self.grid.as_ref().is_some_and(|grid| {
+            let delegate = grid.read(cx).state.read(cx).delegate();
+            delegate.grid.table.is_dirty()
+        });
+        self.number > 0 && !dirty
     }
 }
 
 impl Panel for ResultsView {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        tr("results.title")
+        match self.number {
+            0 => tr("results.title"),
+            n => format!("{} {}", tr("results.title"), n + 1),
+        }
     }
 }

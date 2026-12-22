@@ -16,7 +16,9 @@ use bobr_sql::analysis::Grammar;
 use bobr_sql::script::{Finish, Host, Outcome, Risk, Runner, Status, Stop, Target, Variables};
 use bobr_sql::{Options, Splitter};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::dialog::Dialog;
+use gpui_kit::component::dock::{DockPlacement, panel_handle};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -24,7 +26,7 @@ use gpui_kit::{App, Context, Entity, WeakEntity, Window};
 
 use super::super::commands::*;
 use super::super::toolbar::Session;
-use super::{MainWindow, Source, save};
+use super::{EditorPanel, MainWindow, Shared, Source, history, save};
 use crate::connection::{self, Active, Java, Profile};
 use crate::grid::{Grid, GridEvent, GridView};
 use crate::i18n::tr;
@@ -34,6 +36,8 @@ use crate::results::{self, ResultsEvent, ResultsView};
 const TRANSACTION_WAIT: Duration = Duration::from_secs(60);
 /// Bytes of loaded pages of one result, BOBR-81.
 const TABLE_LIMIT: usize = 256 << 20;
+/// Results of one script shown in tabs.
+const TABS: usize = 10;
 /// More columns than a key of PostgreSQL can have, which is 32.
 const KEY_ROWS: u64 = 64;
 
@@ -47,16 +51,10 @@ pub(super) struct Console {
     pending: usize,
     /// Raised to cancel the running work; `None` when nothing runs.
     running: Option<Arc<AtomicBool>>,
-    /// The result which still has rows, and its statement.
-    open: Option<Execution>,
-    /// The statement of the shown result, without the filter.
-    shown: Option<String>,
-    /// The statement which stays [`Console::shown`] while its filtered form runs.
-    base: Option<String>,
-    /// Name and type of each column of the shown result.
-    columns: Vec<(String, String)>,
-    grid: WeakEntity<GridView>,
-    results: Option<WeakEntity<ResultsView>>,
+    /// The tabs of results, the first one is always there.
+    tabs: Vec<Tab>,
+    /// The result which still has rows, and the number of its tab.
+    open: Option<(usize, Execution)>,
     variables: Variables,
 }
 
@@ -69,12 +67,8 @@ impl Console {
             auto_commit: true,
             pending: 0,
             running: None,
+            tabs: Vec::new(),
             open: None,
-            shown: None,
-            base: None,
-            columns: Vec::new(),
-            grid: WeakEntity::new_invalid(),
-            results: None,
             variables: Variables::default(),
         }
     }
@@ -83,13 +77,41 @@ impl Console {
         self.pending
     }
 
-    /// Whether the result has changes which were not written.
+    /// Whether a result has changes which were not written.
     pub(super) fn unsaved(&self, cx: &App) -> bool {
-        self.grid.upgrade().is_some_and(|grid| {
-            let delegate = grid.read(cx).state.read(cx).delegate();
-            delegate.grid.table.is_dirty()
+        self.tabs.iter().any(|tab| {
+            tab.grid.upgrade().is_some_and(|grid| {
+                let delegate = grid.read(cx).state.read(cx).delegate();
+                delegate.grid.table.is_dirty()
+            })
         })
     }
+
+    fn tab(&self, number: usize) -> Option<&Tab> {
+        self.tabs.iter().find(|tab| tab.number == number)
+    }
+}
+
+/// What one tab of results shows.
+struct Tab {
+    number: usize,
+    view: WeakEntity<ResultsView>,
+    grid: WeakEntity<GridView>,
+    /// The statement of the shown result, without the filter.
+    sql: Option<String>,
+    /// Name and type of each column.
+    columns: Vec<(String, String)>,
+}
+
+/// Where the results of a run go.
+#[derive(Clone)]
+enum Into {
+    /// From the first tab on; the other tabs are closed.
+    Replace,
+    /// A tab more.
+    NewTab,
+    /// The tab itself, which shows the same statement under a condition.
+    Again(usize, String),
 }
 
 fn password_dialog(
@@ -152,12 +174,25 @@ struct Shown {
 #[derive(Default)]
 struct Ran {
     /// Names and rows of the last statement which gave a result, and that statement.
-    result: Option<Shown>,
+    results: Vec<Shown>,
+    history: Vec<history::Entry>,
+    /// Where in the script the failed statement is wrong, in UTF-16 code units.
+    error_at: Option<usize>,
     open: Option<Execution>,
     messages: Vec<String>,
     /// Statements which reached the database.
     sent: usize,
     operation: u64,
+}
+
+/// A run which the user asked for.
+#[derive(Clone)]
+struct Request {
+    text: String,
+    target: Target,
+    into: Into,
+    /// The editor of the text, to put the cursor where it is wrong.
+    source: Option<WeakEntity<EditorPanel>>,
 }
 
 /// What a run is asked to do.
@@ -206,14 +241,25 @@ impl Host for Sender<'_> {
                             names = Some(columns.collect());
                         }
                         Event::Rows(page) => rows.extend(page),
-                        Event::Warnings(warnings) => messages.extend(warnings.0),
+                        Event::Warnings(warnings) => {
+                            let output = tr("console.server");
+                            let lines = warnings.0.into_iter();
+                            messages.extend(lines.map(|line| format!("{output}: {line}")));
+                        }
                         _ => {}
                     },
                 );
         self.ran.sent += 1;
         self.ran.open = open;
+        self.ran.history.push(history::Entry {
+            sql: sql.to_owned(),
+            connection: String::new(),
+        });
         if let Some(names) = names {
-            self.ran.result = Some(Shown {
+            if self.ran.results.len() == TABS {
+                self.ran.results.remove(0);
+            }
+            self.ran.results.push(Shown {
                 columns: names,
                 rows,
                 sql: sql.to_owned(),
@@ -261,6 +307,9 @@ fn run(active: &Active, job: &Job, variables: &mut Variables, cancel: &AtomicBoo
     }
     host.ran.operation = host.statements.operation;
     let mut ran = host.ran;
+    for entry in &mut ran.history {
+        entry.connection.clone_from(&active.name);
+    }
     for step in &report.steps {
         match &step.status {
             Status::Completed {
@@ -268,7 +317,10 @@ fn run(active: &Active, job: &Job, variables: &mut Variables, cancel: &AtomicBoo
             } => ran
                 .messages
                 .push(format!("{}: {count}", tr("console.updated"))),
-            Status::Failed(failure) => ran.messages.push(failure.message.clone()),
+            Status::Failed(failure) => {
+                ran.error_at = Some(failure.position.unwrap_or(step.at.start));
+                ran.messages.push(failure.message.clone());
+            }
             Status::Unknown(message) => ran
                 .messages
                 .push(format!("{} {message}", tr("console.unknown"))),
@@ -300,6 +352,21 @@ impl MainWindow {
             };
         }
         session
+    }
+
+    /// The tabs of results which are open, the first one first.
+    pub fn result_views(&self) -> Vec<Entity<ResultsView>> {
+        let views = self
+            .console
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.view.upgrade());
+        views.collect()
+    }
+
+    /// What the log panel shows.
+    pub fn messages(cx: &App) -> Vec<String> {
+        cx.global::<Shared>().log.clone()
     }
 
     /// The connection the active script is linked to.
@@ -373,7 +440,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.drop_result();
+        self.drop_result(cx);
         self.console.generation += 1;
         let generation = self.console.generation;
         let java = self.console.java.clone();
@@ -411,7 +478,7 @@ impl MainWindow {
         if self.busy(window, cx) || self.held(window, cx) {
             return;
         }
-        self.drop_result();
+        self.drop_result(cx);
         self.console.generation += 1;
         connection::global(cx).update(cx, |all, cx| all.set(None, cx));
         self.session.connected = false;
@@ -423,9 +490,14 @@ impl MainWindow {
     }
 
     /// Forgets the rows which were not read; the shown ones stay.
-    fn drop_result(&mut self) {
-        if let Some(mut open) = self.console.open.take() {
+    fn drop_result(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, mut open)) = self.console.open.take() {
             open.close();
+        }
+        for tab in &self.console.tabs {
+            if let Some(grid) = tab.grid.upgrade() {
+                grid.update(cx, |grid, cx| grid.update(cx, |d| d.more = false));
+            }
         }
     }
 
@@ -470,19 +542,32 @@ impl MainWindow {
         } else {
             Target::Current(units(state.cursor()))
         };
-        self.console.base = None;
-        self.send(text, target, false, window, cx);
+        let source = Some(editor.downgrade());
+        self.send(
+            Request {
+                text,
+                target,
+                into: Into::Replace,
+                source,
+            },
+            false,
+            window,
+            cx,
+        );
     }
 
     fn send(
         &mut self,
-        text: String,
-        target: Target,
+        request: Request,
         approved: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy(window, cx) || self.unsaved_rows(window, cx) {
+        if self.busy(window, cx) {
+            return;
+        }
+        // A new tab leaves the others as they are
+        if !matches!(request.into, Into::NewTab) && self.unsaved_rows(window, cx) {
             return;
         }
         let shown = self.session_shown(cx);
@@ -490,12 +575,12 @@ impl MainWindow {
             self.connect(&Connect, window, cx);
             return;
         };
-        self.drop_result();
-        let results = self.results_view(window, cx);
+        self.drop_result(cx);
+        let results = self.main_results(window, cx);
         let page_rows = results.read(cx).fetch_size(cx) as u64;
         let job = Job {
-            text,
-            target,
+            text: request.text.clone(),
+            target: request.target.clone(),
             approved,
             page_rows,
             operation: self.console.operation,
@@ -503,7 +588,6 @@ impl MainWindow {
         let mut variables = self.console.variables.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         self.console.running = Some(cancel.clone());
-        let again = (job.text.clone(), job.target.clone());
         let started = Instant::now();
         let task = cx.background_spawn(async move {
             let ran = run(&active, &job, &mut variables, &cancel);
@@ -516,9 +600,9 @@ impl MainWindow {
                 match ran {
                     Some(ran) => {
                         this.console.variables = variables;
-                        this.finished(ran, started.elapsed(), window, cx);
+                        this.finished(ran, request, started.elapsed(), window, cx);
                     }
-                    None => this.confirm_dangerous(again, window, cx),
+                    None => this.confirm_dangerous(request, window, cx),
                 }
                 cx.notify();
             });
@@ -527,25 +611,19 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn confirm_dangerous(
-        &mut self,
-        (text, target): (String, Target),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn confirm_dangerous(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, _| {
-            let (this, text, target) = (this.clone(), text.clone(), target.clone());
+            let (this, request) = (this.clone(), request.clone());
             alert
                 .title(tr("console.danger_title"))
                 .description(tr("console.danger_text"))
                 .ok_text(tr("command.execute"))
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
-                    let (text, target) = (text.clone(), target.clone());
-                    let this = this.clone();
+                    let (this, request) = (this.clone(), request.clone());
                     window.defer(cx, move |window, cx| {
-                        _ = this.update(cx, |this, cx| this.send(text, target, true, window, cx));
+                        _ = this.update(cx, |this, cx| this.send(request, true, window, cx));
                     });
                     true
                 })
@@ -554,7 +632,8 @@ impl MainWindow {
 
     fn finished(
         &mut self,
-        ran: Ran,
+        mut ran: Ran,
+        request: Request,
         elapsed: Duration,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -563,43 +642,92 @@ impl MainWindow {
         if !self.console.auto_commit {
             self.console.pending += ran.sent;
         }
-        self.console.open = ran.open;
+        self.remember(std::mem::take(&mut ran.history), cx);
+        if let Some(at) = ran.error_at {
+            self.jump(&request, at, window, cx);
+        }
         // the last message is shown, all are kept in the log
         let last = ran.messages.last().cloned();
         for message in ran.messages {
             self.log(message, cx);
         }
-        let Some(Shown { columns, rows, sql }) = ran.result else {
+        if ran.results.is_empty() {
+            if let Some(mut open) = ran.open.take() {
+                open.close();
+            }
             if let Some(last) = last {
                 window.push_notification(last, cx);
             }
             return;
+        }
+        if let Some(last) = last.filter(|_| ran.error_at.is_some()) {
+            window.push_notification(last, cx);
+        }
+        let count = ran.results.len();
+        for (index, result) in ran.results.into_iter().enumerate() {
+            let number = match &request.into {
+                Into::Replace => self.tab_at(index, window, cx),
+                Into::NewTab => self.new_tab(window, cx),
+                Into::Again(number, _) => *number,
+            };
+            // Only the last statement may have rows left to read
+            let open = (index + 1 == count).then(|| ran.open.take()).flatten();
+            self.show_in(number, result, &request.into, open, elapsed, window, cx);
+        }
+        if matches!(request.into, Into::Replace) {
+            self.close_tabs_from(count.max(1), window, cx);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_in(
+        &mut self,
+        number: usize,
+        result: Shown,
+        into: &Into,
+        open: Option<Execution>,
+        elapsed: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Shown { columns, rows, sql } = result;
+        let Some(view) = self.console.tab(number).and_then(|tab| tab.view.upgrade()) else {
+            return;
         };
         let mut table = Table::new(columns.len(), TABLE_LIMIT);
         if table.append(rows).is_err() {
-            self.drop_result();
             self.report(tr("console.too_large"), window, cx);
             return;
         }
-        if self.console.open.is_none() {
+        if open.is_none() {
             table.finish();
         }
-        let sql = self.console.base.take().unwrap_or(sql);
+        let sql = match into {
+            Into::Again(_, base) => base.clone(),
+            _ => sql,
+        };
         let writable = save::source_table(&sql).is_some();
         let names = columns.iter().map(|(name, _)| name.clone()).collect();
-        self.console.columns = columns;
-        self.console.shown = Some(sql);
-        let more = self.console.open.is_some();
-        let results = self.results_view(window, cx);
-        let grid = results.update(cx, |view, cx| {
+        let more = open.is_some();
+        let grid = view.update(cx, |view, cx| {
             view.show(Grid::new(table, names), elapsed, !writable, window, cx)
         });
         grid.update(cx, |grid, cx| grid.update(cx, |d| d.more = more));
-        self.console.grid = grid.downgrade();
+        if let Some(open) = open {
+            self.console.open = Some((number, open));
+        }
+        if let Some(tab) = self.console.tabs.iter_mut().find(|t| t.number == number) {
+            tab.grid = grid.downgrade();
+            tab.sql = Some(sql);
+            tab.columns = columns;
+        }
     }
 
-    /// The result panel, opened if it was closed, and heard once.
-    fn results_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<ResultsView> {
+    /// The first tab of results, opened with the lower area if it was closed.
+    fn main_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<ResultsView> {
+        if let Some(view) = self.console.tabs.first().and_then(|tab| tab.view.upgrade()) {
+            return view;
+        }
         let view = match results::current(cx) {
             Some(view) => view,
             None => {
@@ -607,14 +735,205 @@ impl MainWindow {
                 results::current(cx).expect("the lower area holds the results")
             }
         };
-        if self.console.results.as_ref() != Some(&view.downgrade()) {
-            cx.subscribe_in(&view, window, |this, _, event, window, cx| {
-                this.result_event(event, window, cx)
-            })
-            .detach();
-            self.console.results = Some(view.downgrade());
-        }
+        // A lower area which was made anew has none of the other tabs
+        self.console.tabs.clear();
+        self.hear(0, &view, window, cx);
         view
+    }
+
+    fn hear(
+        &mut self,
+        number: usize,
+        view: &Entity<ResultsView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.subscribe_in(view, window, move |this, _, event, window, cx| {
+            this.result_event(number, event, window, cx)
+        })
+        .detach();
+        self.console.tabs.push(Tab {
+            number,
+            view: view.downgrade(),
+            grid: WeakEntity::new_invalid(),
+            sql: None,
+            columns: Vec::new(),
+        });
+    }
+
+    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        self.main_results(window, cx);
+        self.console.tabs.retain(|tab| tab.view.upgrade().is_some());
+        let used = |n: &usize| self.console.tab(*n).is_some();
+        let number = (1..).find(|n| !used(n)).expect("a free number");
+        let view = cx.new(|cx| ResultsView::new(window, cx));
+        view.update(cx, |view, _| view.number = number);
+        self.hear(number, &view, window, cx);
+        let handle = panel_handle(view);
+        let id = handle.panel_id(cx);
+        self.area.update(cx, |area, cx| {
+            area.add_panel_view(handle, DockPlacement::Bottom, None, window, cx);
+            area.select_panel(id, window, cx);
+        });
+        number
+    }
+
+    /// The number of the tab at the place, a new one if there are not so many.
+    fn tab_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        self.main_results(window, cx);
+        self.console.tabs.retain(|tab| tab.view.upgrade().is_some());
+        match self.console.tabs.get(index) {
+            Some(tab) => tab.number,
+            None => self.new_tab(window, cx),
+        }
+    }
+
+    fn close_tabs_from(&mut self, kept: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let kept = kept.min(self.console.tabs.len());
+        for tab in self.console.tabs.split_off(kept) {
+            if let Some(view) = tab.view.upgrade() {
+                self.area
+                    .update(cx, |area, cx| area.remove_panel(view, window, cx));
+            }
+        }
+    }
+
+    /// Puts the cursor where the statement is wrong, if the script is still the same.
+    fn jump(&mut self, request: &Request, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = request.source.as_ref().and_then(WeakEntity::upgrade) else {
+            return;
+        };
+        let state = editor.read(cx).state.clone();
+        if state.read(cx).value().as_ref() != request.text {
+            return;
+        }
+        let mut units = 0;
+        let found = request.text.char_indices().find(|(_, c)| {
+            let here = units >= at;
+            units += c.len_utf16();
+            here
+        });
+        let offset = found.map_or(request.text.len(), |(offset, _)| offset);
+        state.update(cx, |state, cx| {
+            state.set_selected_range(offset..offset, cx);
+            state.focus(window, cx);
+        });
+    }
+
+    fn remember(&mut self, entries: Vec<history::Entry>, cx: &mut Context<Self>) {
+        if let Err(error) = history::append(Self::data(cx).root(), &entries) {
+            self.log(error, cx);
+        }
+    }
+
+    pub(super) fn query_history(
+        &mut self,
+        _: &QueryHistory,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = Arc::new(history::load(Self::data(cx).root()));
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        let this = cx.weak_entity();
+        let palette = state.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (this, entries) = (this.clone(), entries.clone());
+            let items = entries.iter().map(|entry| {
+                let line = entry.sql.split_whitespace().collect::<Vec<_>>().join(" ");
+                CommandItem::new().label(format!("{line}  ·  {}", entry.connection))
+            });
+            dialog.close_button(false).child(
+                Command::new(&state)
+                    .placeholder(tr("command.history"))
+                    .items(items)
+                    .on_confirm(move |index, window, cx| {
+                        window.close_dialog(cx);
+                        if let Some(entry) = entries.get(index.row) {
+                            let sql = entry.sql.clone();
+                            _ = this.update(cx, |this, cx| this.open_sql(sql, window, cx));
+                        }
+                    }),
+            )
+        });
+        palette.update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    /// A new script with the statement; nothing is run.
+    fn open_sql(&mut self, sql: String, window: &mut Window, cx: &mut Context<Self>) {
+        let number = self.next_number(cx);
+        self.open(Source::New(number), window, cx);
+        if let Some(editor) = Self::active_editor(cx) {
+            let state = editor.read(cx).state.clone();
+            state.update(cx, |state, cx| state.set_value(sql, window, cx));
+        }
+    }
+
+    /// The one statement under the cursor or selected.
+    fn statement(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let editor = Self::active_editor(cx)?;
+        let state = editor.read(cx).state.read(cx);
+        let text = state.value().to_string();
+        let dialect = bobr_sql::Dialect::PostgreSql;
+        let splitter = Splitter::new(dialect, Options::default());
+        let selected = state.selected_range();
+        if !selected.is_empty() {
+            let mut found = splitter.split(&text[selected]).into_iter();
+            return match (found.next(), found.next()) {
+                (Some(one), None) => Some(one.text),
+                _ => None,
+            };
+        }
+        let units = text.get(..state.cursor())?.encode_utf16().count();
+        let script = bobr_sql::Script::new(&text);
+        splitter
+            .statement_at(&script, units)
+            .map(|element| element.text)
+    }
+
+    pub(super) fn explain_plan(
+        &mut self,
+        _: &ExplainPlan,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(statement) = self.statement(cx) else {
+            self.report(tr("console.one_statement"), window, cx);
+            return;
+        };
+        // With the options given, what follows has to be a statement: `ANALYZE`, which would
+        // run it, is a syntax error there
+        let text = format!("EXPLAIN (VERBOSE false) {statement}");
+        let end = text.encode_utf16().count();
+        let request = Request {
+            text,
+            target: Target::Selection(0..end),
+            into: Into::Replace,
+            source: None,
+        };
+        // Nothing is run, so nothing is asked about. A semicolon could start a second
+        // statement, which the usual question then covers.
+        let approved = !statement.contains(';');
+        self.send(request, approved, window, cx);
+    }
+
+    pub(super) fn execute_new_tab(
+        &mut self,
+        _: &ExecuteNewTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(statement) = self.statement(cx) else {
+            self.report(tr("console.one_statement"), window, cx);
+            return;
+        };
+        let end = statement.encode_utf16().count();
+        let request = Request {
+            text: statement,
+            target: Target::Selection(0..end),
+            into: Into::NewTab,
+            source: None,
+        };
+        self.send(request, false, window, cx);
     }
 
     fn unsaved_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -625,15 +944,23 @@ impl MainWindow {
         unsaved
     }
 
-    fn result_event(&mut self, event: &ResultsEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn result_event(
+        &mut self,
+        number: usize,
+        event: &ResultsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             ResultsEvent::FetchMore | ResultsEvent::Grid(GridEvent::NeedRows) => {
-                self.fetch(false, window, cx)
+                self.fetch(number, false, window, cx)
             }
-            ResultsEvent::FetchAll => self.fetch(true, window, cx),
-            ResultsEvent::Refresh => self.query_again(String::new(), window, cx),
-            ResultsEvent::Filter(condition) => self.query_again(condition.clone(), window, cx),
-            ResultsEvent::Save => self.save_rows(window, cx),
+            ResultsEvent::FetchAll => self.fetch(number, true, window, cx),
+            ResultsEvent::Refresh => self.query_again(number, String::new(), window, cx),
+            ResultsEvent::Filter(condition) => {
+                self.query_again(number, condition.clone(), window, cx)
+            }
+            ResultsEvent::Save => self.save_rows(number, window, cx),
             ResultsEvent::Grid(GridEvent::EditRefused(message)) => {
                 self.report(message.clone(), window, cx)
             }
@@ -642,7 +969,7 @@ impl MainWindow {
     }
 
     /// Finds the table of the result and shows the statements before any of them is sent.
-    fn save_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_rows(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy(window, cx) {
             return;
         }
@@ -651,15 +978,17 @@ impl MainWindow {
             self.report(tr("console.no_profile"), window, cx);
             return;
         };
-        let table = self.console.shown.as_deref().and_then(save::source_table);
-        let (Some(table), Some(grid)) = (table, self.console.grid.upgrade()) else {
+        let Some(tab) = self.console.tab(number) else {
             return;
         };
+        let table = tab.sql.as_deref().and_then(save::source_table);
+        let (Some(table), Some(grid)) = (table, tab.grid.upgrade()) else {
+            return;
+        };
+        let columns = tab.columns.clone();
         grid.update(cx, |grid, cx| grid.finish_edit(true, cx));
         // The key is asked for on the same session, so the open result is closed first
-        self.drop_result();
-        grid.update(cx, |grid, cx| grid.update(cx, |d| d.more = false));
-        let columns = self.console.columns.clone();
+        self.drop_result(cx);
         let operation = self.console.operation + 1;
         self.console.operation = operation;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -679,7 +1008,8 @@ impl MainWindow {
                 this.console.running = None;
                 // the query of the key took the next number
                 this.console.operation += 1;
-                let Some(grid) = this.console.grid.upgrade() else {
+                let grid = this.console.tab(number).and_then(|tab| tab.grid.upgrade());
+                let Some(grid) = grid else {
                     return;
                 };
                 let planned = match target {
@@ -691,7 +1021,7 @@ impl MainWindow {
                     Err(message) => Err(message),
                 };
                 match planned {
-                    Ok(statements) => this.confirm_save(statements, window, cx),
+                    Ok(statements) => this.confirm_save(number, statements, window, cx),
                     Err(message) => this.report(message, window, cx),
                 }
                 cx.notify();
@@ -701,7 +1031,13 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn confirm_save(&mut self, planned: Vec<Dml>, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_save(
+        &mut self,
+        number: usize,
+        planned: Vec<Dml>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let script: Vec<&str> = planned.iter().map(|dml| dml.sql.as_str()).collect();
         let script = script.join(";\n");
         let planned = Arc::new(planned);
@@ -716,14 +1052,21 @@ impl MainWindow {
                 .on_ok(move |_, window, cx| {
                     let (this, planned) = (this.clone(), planned.clone());
                     window.defer(cx, move |window, cx| {
-                        _ = this.update(cx, |this, cx| this.write_rows(planned, window, cx));
+                        _ = this
+                            .update(cx, |this, cx| this.write_rows(number, planned, window, cx));
                     });
                     true
                 })
         });
     }
 
-    fn write_rows(&mut self, planned: Arc<Vec<Dml>>, window: &mut Window, cx: &mut Context<Self>) {
+    fn write_rows(
+        &mut self,
+        number: usize,
+        planned: Arc<Vec<Dml>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy(window, cx) {
             return;
         }
@@ -755,11 +1098,12 @@ impl MainWindow {
                 match written {
                     Ok(()) => {
                         // What the database holds now is read again
-                        if let Some(grid) = this.console.grid.upgrade() {
+                        let grid = this.console.tab(number).and_then(|tab| tab.grid.upgrade());
+                        if let Some(grid) = grid {
                             grid.update(cx, |grid, cx| grid.change(cx, Grid::revert));
                         }
                         this.log(tr("console.saved"), cx);
-                        this.query_again(String::new(), window, cx);
+                        this.query_again(number, String::new(), window, cx);
                     }
                     Err(message) => this.report(message, window, cx),
                 }
@@ -771,8 +1115,14 @@ impl MainWindow {
     }
 
     /// Runs the statement of the shown result again, under an SQL condition on its rows.
-    fn query_again(&mut self, condition: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sql) = self.console.shown.clone() else {
+    fn query_again(
+        &mut self,
+        number: usize,
+        condition: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sql) = self.console.tab(number).and_then(|tab| tab.sql.clone()) else {
             return;
         };
         let text = if condition.trim().is_empty() {
@@ -782,17 +1132,31 @@ impl MainWindow {
             format!("SELECT * FROM (\n{sql}\n) AS bobr_filter WHERE (\n{condition}\n)")
         };
         let end = text.encode_utf16().count();
-        // Refreshing again filters the statement itself, not the filtered one
-        self.console.base = Some(sql);
-        // As one statement: a selection of the whole text
-        self.send(text, Target::Selection(0..end), false, window, cx);
+        // As one statement: a selection of the whole text. Refreshing again filters the statement
+        // itself, not the filtered one.
+        let request = Request {
+            text,
+            target: Target::Selection(0..end),
+            into: Into::Again(number, sql),
+            source: None,
+        };
+        self.send(request, false, window, cx);
     }
 
-    fn fetch(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn fetch(&mut self, number: usize, all: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.console.running.is_some() {
             return;
         }
-        let (Some(open), Some(sql)) = (self.console.open.take(), self.console.shown.clone()) else {
+        if self
+            .console
+            .open
+            .as_ref()
+            .is_none_or(|(tab, _)| *tab != number)
+        {
+            return;
+        }
+        let sql = self.console.tab(number).and_then(|tab| tab.sql.clone());
+        let (Some((_, open)), Some(sql)) = (self.console.open.take(), sql) else {
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
@@ -818,10 +1182,11 @@ impl MainWindow {
             let (rows, open, outcome) = task.await;
             _ = this.update_in(cx, |this, window, cx| {
                 this.console.running = None;
-                this.console.open = open;
-                let more = this.console.open.is_some();
+                let more = open.is_some();
+                this.console.open = open.map(|open| (number, open));
                 let mut refused = false;
-                if let Some(grid) = this.console.grid.upgrade() {
+                let grid = this.console.tab(number).and_then(|tab| tab.grid.upgrade());
+                if let Some(grid) = grid {
                     grid.update(cx, |grid, cx| {
                         grid.update(cx, |delegate| {
                             delegate.more = more;
@@ -830,7 +1195,7 @@ impl MainWindow {
                     });
                 }
                 if refused {
-                    this.drop_result();
+                    this.drop_result(cx);
                     this.report(tr("console.too_large"), window, cx);
                 }
                 match outcome {
@@ -884,10 +1249,7 @@ impl MainWindow {
             return;
         };
         // The database closes its cursors with the transaction
-        self.drop_result();
-        if let Some(grid) = self.console.grid.upgrade() {
-            grid.update(cx, |grid, cx| grid.update(cx, |d| d.more = false));
-        }
+        self.drop_result(cx);
         self.console.running = Some(Arc::default());
         let task = cx.background_spawn(async move {
             transaction(&active.worker, active.session, action, TRANSACTION_WAIT)

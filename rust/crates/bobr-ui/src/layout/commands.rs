@@ -39,6 +39,9 @@ actions!(
         Execute,
         ExecuteScript,
         CancelQuery,
+        ExecuteNewTab,
+        ExplainPlan,
+        QueryHistory,
     ]
 );
 
@@ -56,6 +59,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-enter", Execute, context),
             KeyBinding::new("alt-x", ExecuteScript, context),
             KeyBinding::new("ctrl-.", CancelQuery, context),
+            KeyBinding::new("ctrl-\\", ExecuteNewTab, context),
+            KeyBinding::new("ctrl-shift-e", ExplainPlan, context),
+            KeyBinding::new("ctrl-alt-h", QueryHistory, context),
             KeyBinding::new("f7", ToggleValue, context),
             KeyBinding::new(primary!("]"), NewScript, context),
             KeyBinding::new(primary!("o"), OpenFile, context),
@@ -120,6 +126,9 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
                 entry("command.execute", Execute),
                 entry("command.execute_script", ExecuteScript),
                 entry("command.cancel_query", CancelQuery),
+                entry("command.execute_new_tab", ExecuteNewTab),
+                entry("command.explain", ExplainPlan),
+                entry("command.history", QueryHistory),
                 None,
                 entry("command.commit", Commit),
                 entry("command.rollback", Rollback),

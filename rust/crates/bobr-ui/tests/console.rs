@@ -35,9 +35,10 @@ fn script(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
     dispatch(cx, window, commands::ExecuteScript);
 }
 
-fn rows(cx: &mut TestAppContext) -> Vec<Vec<String>> {
+/// The rows of the last tab of results.
+fn rows(cx: &mut TestAppContext, main: &Entity<MainWindow>) -> Vec<Vec<String>> {
     cx.update(|cx| {
-        let view = results::current(cx).expect("the results");
+        let view = main.read(cx).result_views().pop().expect("the results");
         let grid = view.read(cx).grid().expect("a result").clone();
         let grid = &grid.read(cx).state.read(cx).delegate().grid;
         (0..grid.rows())
@@ -110,7 +111,7 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
          insert into t values (1, 'a'), (2, 'b');\n\
          select * from t order by id;",
     );
-    assert_eq!(rows(cx).len(), 2);
+    assert_eq!(rows(cx, &main).len(), 2);
     assert_eq!(pending(cx, &main), (true, 0));
 
     dispatch(cx, window, commands::ManualCommit);
@@ -119,26 +120,26 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     dispatch(cx, window, commands::Rollback);
     assert_eq!(pending(cx, &main), (true, 0));
     script(cx, window, "select count(*) from t");
-    assert_eq!(rows(cx), [["Int(2)"]]);
+    assert_eq!(rows(cx, &main), [["Int(2)"]]);
     dispatch(cx, window, commands::Commit);
 
     // A page of 200 rows, then the rest on request
     script(cx, window, "select * from generate_series(1, 450)");
-    assert_eq!(rows(cx).len(), 200);
+    assert_eq!(rows(cx, &main).len(), 200);
     cx.update(|cx| {
-        let view = results::current(cx).unwrap();
+        let view = main.read(cx).result_views().remove(0);
         view.update(cx, |_, cx| cx.emit(results::ResultsEvent::FetchAll));
     });
     cx.run_until_parked();
-    assert_eq!(rows(cx).len(), 450);
+    assert_eq!(rows(cx, &main).len(), 450);
     dispatch(cx, window, commands::Rollback);
 
     cx.update(|cx| {
-        let view = results::current(cx).unwrap();
+        let view = main.read(cx).result_views().remove(0);
         view.update(cx, |view, cx| view.apply("generate_series < 4".into(), cx));
     });
     cx.run_until_parked();
-    assert_eq!(rows(cx).len(), 3);
+    assert_eq!(rows(cx, &main).len(), 3);
 
     dispatch(cx, window, commands::Rollback);
 
@@ -146,7 +147,7 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     dispatch(cx, window, commands::AutoCommit);
     script(cx, window, "select * from t order by id");
     cx.update(|cx| {
-        let view = results::current(cx).unwrap();
+        let view = main.read(cx).result_views().remove(0);
         let grid = view.read(cx).grid().unwrap().clone();
         grid.update(cx, |grid, cx| {
             grid.update(cx, |d| {
@@ -170,7 +171,7 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
     cx.run_until_parked();
-    assert_eq!(rows(cx)[0], ["Int(1)", "Text(\"it's\")"]);
+    assert_eq!(rows(cx, &main)[0], ["Int(1)", "Text(\"it's\")"]);
     dispatch(cx, window, commands::ManualCommit);
 
     // Deleting every row is asked about first: nothing is sent without a yes
@@ -187,6 +188,47 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     dispatch(cx, window, commands::Disconnect);
     assert_eq!(pending(cx, &main), (true, 1));
     dispatch(cx, window, commands::Rollback);
+    dispatch(cx, window, commands::AutoCommit);
+
+    // Each statement with rows has a tab of its own, notices are kept as server output
+    script(
+        cx,
+        window,
+        "select 1;\ndo $$begin raise notice 'hello'; end$$;\nselect 2, 3;",
+    );
+    assert_eq!(rows(cx, &main), [["Int(2)", "Int(3)"]]);
+    assert_eq!(cx.update(|cx| main.read(cx).result_views().len()), 2);
+    let messages = cx.update(|cx| MainWindow::messages(cx));
+    assert!(messages.iter().any(|m| m.contains("hello")), "{messages:?}");
+
+    // The cursor goes to where the database says the script is wrong
+    let wrong = "select 1;\nselect nothing;";
+    script(cx, window, wrong);
+    let cursor = cx.update(|cx| {
+        let editor = MainWindow::active_editor(cx).unwrap();
+        editor.read(cx).cursor(cx)
+    });
+    assert_eq!(cursor, wrong.find("nothing").unwrap());
+
+    // The plan of a statement, which is not run
+    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_input(window, "delete from t");
+    dispatch(cx, window, commands::ExplainPlan);
+    assert!(
+        rows(cx, &main)[0][0].contains("Delete on t"),
+        "{:?}",
+        rows(cx, &main)
+    );
+    script(cx, window, "select count(*) from t");
+    assert_eq!(rows(cx, &main), [["Int(2)"]]);
+
+    let history = fs::read_to_string(root.join("history.jsonl")).unwrap();
+    assert!(history.contains("select nothing"), "{history}");
+    dispatch(cx, window, commands::QueryHistory);
+    press(cx, window, "enter");
+    let opened = cx.update(|cx| MainWindow::active_editor(cx).unwrap().read(cx).text(cx));
+    assert_eq!(opened, "select count(*) from t");
+
     dispatch(cx, window, commands::Disconnect);
     assert_eq!(pending(cx, &main), (false, 0));
 }

@@ -18,6 +18,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 mod console;
+mod history;
 mod save;
 
 use super::commands::*;
@@ -859,6 +860,9 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::execute_statement))
             .on_action(cx.listener(Self::execute_script))
             .on_action(cx.listener(Self::cancel_query))
+            .on_action(cx.listener(Self::execute_new_tab))
+            .on_action(cx.listener(Self::explain_plan))
+            .on_action(cx.listener(Self::query_history))
             .on_action(cx.listener(Self::commit))
             .on_action(cx.listener(Self::rollback))
             .on_action(cx.listener(Self::auto_commit))
