@@ -146,7 +146,7 @@ Work only on a Linear issue that you have claimed. One issue has one agent, one 
 1. Pick an issue in `Todo` with no open "blocked by" issue. Take the highest priority, then the lowest number. If Olzhas named an issue, take that one. A blocking issue is closed when it is `Done`, or `In Review` with its required checks passed and a `HANDOFF` comment. It stays open if checks failed or were not run, or if its result is a decision that Olzhas has not made yet.
 2. Compare its "Затрагивает" (files touched) list with every issue in `In Progress`. If any file overlaps, pick another issue.
 3. Comment on the issue: `CLAIM: <agent> <session link or branch name>`, for example `CLAIM: codex agent/BOBR-12-csv-tests`. All agents may share one Linear account, so the assignee field does not identify you.
-4. Read the comments again. If an earlier claim by another agent is still active, comment `RELEASE: <agent> <same reference>` and pick another issue.
+4. Wait at least one minute (`sleep 60`), then read the comments again. Two agents can claim within seconds, and each sees only its own claim if it reads too early. The earliest claim that is still active keeps the issue, by comment time. If yours is not the earliest, comment `RELEASE: <agent> <same reference>` and pick another issue. Do not edit files before this check.
 5. Move the issue to `In Progress`, then start editing.
 
 A claim ends with `RELEASE`, `HANDOFF`, `TAKEOVER` or `Done`. You may comment `TAKEOVER: <agent> <reference>` only if the claim had no comments for 24 hours and its session is not running, or if Olzhas asks you to.
