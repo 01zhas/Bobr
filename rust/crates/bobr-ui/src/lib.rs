@@ -3,6 +3,7 @@
 rust_i18n::i18n!("locales", fallback = "en");
 
 pub mod components;
+pub mod grid;
 pub mod i18n;
 pub mod theme;
 
@@ -12,4 +13,5 @@ use gpui_kit::App;
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     theme::init(cx);
+    grid::init(cx);
 }

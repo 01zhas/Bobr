@@ -1,0 +1,396 @@
+//! What the grid shows and what is selected, without a window.
+//!
+//! The rows and their order are those of [`bobr_data::Table`], which sorts and filters the loaded
+//! rows only. Nothing here reaches a database.
+
+use std::collections::HashSet;
+use std::ops::RangeInclusive;
+
+use bobr_data::{Filter, RowId, SortKey, SortRule, Table, Value};
+
+/// What a NULL cell shows, `DBConstants.NULL_VALUE_LABEL`. An empty text shows nothing.
+pub const NULL_LABEL: &str = "[NULL]";
+
+/// The columns as the user arranged them. Columns are numbered as in the table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Columns {
+    pub names: Vec<String>,
+    /// All columns, in the order of the screen.
+    order: Vec<usize>,
+    hidden: HashSet<usize>,
+    /// This many of the first visible columns do not scroll.
+    pinned: usize,
+}
+
+impl Columns {
+    pub fn new(names: Vec<String>) -> Self {
+        Self {
+            order: (0..names.len()).collect(),
+            names,
+            hidden: HashSet::new(),
+            pinned: 0,
+        }
+    }
+
+    pub fn visible(&self) -> Vec<usize> {
+        let shown = self.order.iter().filter(|c| !self.hidden.contains(c));
+        shown.copied().collect()
+    }
+
+    pub fn pinned(&self) -> usize {
+        self.pinned
+    }
+
+    pub fn pin(&mut self, count: usize) {
+        self.pinned = count.min(self.names.len());
+    }
+
+    pub fn hide(&mut self, column: usize) {
+        self.hidden.insert(column);
+    }
+
+    pub fn show_all(&mut self) {
+        self.hidden.clear();
+    }
+
+    /// Moves a visible column, both places counted among the visible ones.
+    pub fn move_visible(&mut self, from: usize, to: usize) {
+        let visible = self.visible();
+        let (Some(&column), Some(&target)) = (visible.get(from), visible.get(to)) else {
+            return;
+        };
+        let at = self.order.iter().position(|&c| c == target).unwrap_or(0);
+        self.order.retain(|&c| c != column);
+        self.order.insert(at.min(self.order.len()), column);
+    }
+}
+
+/// A cell by its place on the screen: the row in [`Table::order`], the column among the visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub row: usize,
+    pub column: usize,
+}
+
+#[derive(Debug, Clone)]
+enum Rows {
+    Range,
+    /// The rows of a range whose order changed: they stay selected, wherever they went.
+    Set(HashSet<RowId>),
+}
+
+/// A rectangle from the anchor to the cursor. After sorting or filtering it keeps its rows and
+/// columns, not its rectangle.
+#[derive(Debug, Clone)]
+pub struct Selection {
+    anchor: Place,
+    pub cursor: Place,
+    rows: Rows,
+    /// Table columns, fixed when the selection was made.
+    columns: Vec<usize>,
+}
+
+impl Selection {
+    pub fn new(anchor: Place, cursor: Place, columns: &Columns) -> Self {
+        let visible = columns.visible();
+        let span = span(anchor.column, cursor.column);
+        Self {
+            anchor,
+            cursor,
+            rows: Rows::Range,
+            columns: visible
+                .get(*span.start()..=(*span.end()).min(visible.len().saturating_sub(1)))
+                .unwrap_or_default()
+                .to_vec(),
+        }
+    }
+
+    pub fn anchor(&self) -> Place {
+        self.anchor
+    }
+
+    pub fn contains(&self, row: usize, id: RowId, column: usize) -> bool {
+        self.columns.contains(&column) && self.has_row(row, id)
+    }
+
+    fn has_row(&self, row: usize, id: RowId) -> bool {
+        match &self.rows {
+            Rows::Range => span(self.anchor.row, self.cursor.row).contains(&row),
+            Rows::Set(ids) => ids.contains(&id),
+        }
+    }
+
+    /// The selected rows which are shown, in the order of the screen.
+    pub fn row_ids<'a>(&'a self, table: &'a Table) -> impl Iterator<Item = RowId> + 'a {
+        let order = table.order();
+        order
+            .iter()
+            .enumerate()
+            .filter(|(row, id)| self.has_row(*row, **id))
+            .map(|(_, id)| *id)
+    }
+
+    /// Call before the order or the filter of the table changes.
+    fn keep_rows(&mut self, table: &Table) {
+        if matches!(self.rows, Rows::Range) {
+            self.rows = Rows::Set(self.row_ids(table).collect());
+        }
+    }
+}
+
+fn span(a: usize, b: usize) -> RangeInclusive<usize> {
+    a.min(b)..=a.max(b)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CopyFormat {
+    /// Cells separated by tabs, rows by line feeds, nothing quoted.
+    #[default]
+    Tabs,
+    /// Comma separated, quoted where a comma, a quote or a line break needs it.
+    Csv,
+}
+
+/// Why a copy would not hold what the user selected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopyRefused {
+    /// The pages of these rows were unloaded and have to be read again.
+    Unloaded(Vec<RowId>),
+    /// A large value of which only the beginning is here.
+    Partial { row: RowId, column: usize },
+}
+
+/// The visible columns, rows of one table and the selection in them.
+pub struct Grid {
+    pub table: Table,
+    pub columns: Columns,
+    pub selection: Option<Selection>,
+}
+
+impl Grid {
+    pub fn new(table: Table, names: Vec<String>) -> Self {
+        Self {
+            table,
+            columns: Columns::new(names),
+            selection: None,
+        }
+    }
+
+    pub fn rows(&self) -> usize {
+        self.table.order().len()
+    }
+
+    fn clamp(&self, place: Place) -> Option<Place> {
+        let columns = self.columns.visible().len();
+        (self.rows() > 0 && columns > 0).then(|| Place {
+            row: place.row.min(self.rows() - 1),
+            column: place.column.min(columns - 1),
+        })
+    }
+
+    /// Selects one cell.
+    pub fn select(&mut self, place: Place) {
+        self.selection = self
+            .clamp(place)
+            .map(|place| Selection::new(place, place, &self.columns));
+    }
+
+    /// Stretches the rectangle from its anchor, as Shift does.
+    pub fn extend(&mut self, to: Place) {
+        let Some(anchor) = self.selection.as_ref().map(Selection::anchor) else {
+            return self.select(to);
+        };
+        if let (Some(anchor), Some(to)) = (self.clamp(anchor), self.clamp(to)) {
+            self.selection = Some(Selection::new(anchor, to, &self.columns));
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        let last = Place {
+            row: usize::MAX,
+            column: usize::MAX,
+        };
+        self.select(Place { row: 0, column: 0 });
+        self.extend(last);
+    }
+
+    /// The place the keyboard moves to from the cursor, by rows and columns.
+    pub fn neighbor(&self, rows: isize, columns: isize) -> Place {
+        let cursor = self
+            .selection
+            .as_ref()
+            .map_or(Place { row: 0, column: 0 }, |s| s.cursor);
+        let place = Place {
+            row: cursor.row.saturating_add_signed(rows),
+            column: cursor.column.saturating_add_signed(columns),
+        };
+        self.clamp(place).unwrap_or(cursor)
+    }
+
+    pub fn is_selected(&self, row: usize, column: usize) -> bool {
+        let (Some(selection), Some(&id)) = (&self.selection, self.table.order().get(row)) else {
+            return false;
+        };
+        selection.contains(row, id, column)
+    }
+
+    /// Sorts the loaded rows; see [`Table::sort`].
+    pub fn sort(&mut self, keys: &[SortKey], rule: SortRule) -> Result<(), bobr_core::Error> {
+        if let Some(selection) = &mut self.selection {
+            selection.keep_rows(&self.table);
+        }
+        self.table.sort(keys, rule, || false).map(drop)
+    }
+
+    /// Filters the loaded rows; see [`Table::set_filter`].
+    pub fn filter(&mut self, filter: Option<Filter>) -> Result<(), bobr_core::Error> {
+        if let Some(selection) = &mut self.selection {
+            selection.keep_rows(&self.table);
+        }
+        self.table.set_filter(filter, || false).map(drop)
+    }
+
+    /// The text of the selected cells. NULL is copied as nothing.
+    pub fn copy(&self, format: CopyFormat, header: bool) -> Result<String, CopyRefused> {
+        let Some(selection) = &self.selection else {
+            return Ok(String::new());
+        };
+        // In the order of the screen, which may differ from the order at selection
+        let columns: Vec<usize> = self
+            .columns
+            .visible()
+            .into_iter()
+            .filter(|c| selection.columns.contains(c))
+            .collect();
+        let (separator, quote) = match format {
+            CopyFormat::Tabs => ("\t", false),
+            CopyFormat::Csv => (",", true),
+        };
+        let field = |text: String| {
+            if quote && text.contains([',', '"', '\n', '\r']) {
+                format!("\"{}\"", text.replace('"', "\"\""))
+            } else {
+                text
+            }
+        };
+        let mut lines = Vec::new();
+        if header {
+            let names = columns
+                .iter()
+                .map(|&c| field(self.columns.names[c].clone()));
+            lines.push(names.collect::<Vec<_>>().join(separator));
+        }
+        let mut unloaded = Vec::new();
+        for id in selection.row_ids(&self.table) {
+            let Some(row) = self.table.row(id) else {
+                unloaded.push(id);
+                continue;
+            };
+            let mut cells = Vec::with_capacity(columns.len());
+            for &column in &columns {
+                if matches!(row[column], Value::Lob(_)) {
+                    return Err(CopyRefused::Partial { row: id, column });
+                }
+                cells.push(field(row[column].text().unwrap_or_default()));
+            }
+            lines.push(cells.join(separator));
+        }
+        if unloaded.is_empty() {
+            Ok(lines.join("\n"))
+        } else {
+            Err(CopyRefused::Unloaded(unloaded))
+        }
+    }
+
+    /// The next cell after the cursor whose text matches, row by row and around the end. Looks
+    /// at loaded rows only.
+    pub fn find(&self, filter: &Filter) -> Option<Place> {
+        let visible = self.columns.visible();
+        let cells = self.rows() * visible.len();
+        let after = self
+            .selection
+            .as_ref()
+            .map_or(0, |s| s.cursor.row * visible.len() + s.cursor.column + 1);
+        let mut row = None;
+        (0..cells).find_map(|step| {
+            let at = (after + step) % cells;
+            let place = Place {
+                row: at / visible.len(),
+                column: at % visible.len(),
+            };
+            if row.as_ref().is_none_or(|(of, _)| *of != place.row) {
+                row = Some((place.row, self.table.row(self.table.order()[place.row])));
+            }
+            let text = row.as_ref()?.1.as_ref()?[visible[place.column]].text()?;
+            filter.matches(&text).then_some(place)
+        })
+    }
+
+    /// The record view of one row: each visible column with its value.
+    pub fn record(&self, row: usize) -> Vec<(&str, Option<String>)> {
+        let Some(values) = self
+            .table
+            .order()
+            .get(row)
+            .and_then(|&id| self.table.row(id))
+        else {
+            return Vec::new();
+        };
+        let visible = self.columns.visible();
+        visible
+            .into_iter()
+            .map(|c| (self.columns.names[c].as_str(), values[c].text()))
+            .collect()
+    }
+
+    /// The text view of some rows: a table of characters, as the plain text presentation of CE.
+    /// Widths count characters, so wide glyphs do not line up.
+    pub fn text_view(&self, rows: std::ops::Range<usize>) -> String {
+        let visible = self.columns.visible();
+        let mut table: Vec<Vec<String>> = vec![
+            visible
+                .iter()
+                .map(|&c| self.columns.names[c].clone())
+                .collect(),
+        ];
+        let order = self.table.order();
+        for &id in order
+            .get(rows.start..rows.end.min(order.len()))
+            .unwrap_or_default()
+        {
+            let Some(values) = self.table.row(id) else {
+                continue;
+            };
+            table.push(visible.iter().map(|&c| one_line(&values[c])).collect());
+        }
+        let widths: Vec<usize> = (0..visible.len())
+            .map(|c| {
+                table
+                    .iter()
+                    .map(|r| r[c].chars().count())
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect();
+        let line = |cells: &[String]| {
+            cells
+                .iter()
+                .zip(&widths)
+                .map(|(cell, width)| format!("{cell:<width$}|"))
+                .collect::<String>()
+        };
+        let mut lines = vec![line(&table[0])];
+        lines.push(widths.iter().map(|w| "-".repeat(*w) + "|").collect());
+        lines.extend(table[1..].iter().map(|r| line(r)));
+        lines.join("\n")
+    }
+}
+
+/// The text of a cell as one line, for drawing.
+pub fn one_line(value: &Value) -> String {
+    match value.text() {
+        Some(text) if text.contains(['\n', '\r']) => text.replace(['\n', '\r'], " "),
+        Some(text) => text,
+        None => NULL_LABEL.to_owned(),
+    }
+}

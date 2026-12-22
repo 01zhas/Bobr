@@ -1,0 +1,223 @@
+//! The grid: its rows, selection and copy without a window, and what a headless window builds.
+
+use bobr_data::{Filter, Lob, LobPreview, SortKey, SortRule, Table, Value};
+use bobr_ui::grid::{CopyFormat, CopyRefused, Grid, GridEvent, GridView, Place};
+use bobr_ui::primary;
+use gpui_kit::prelude::*;
+use gpui_kit::{Focusable as _, TestAppContext, px, size};
+
+fn place(row: usize, column: usize) -> Place {
+    Place { row, column }
+}
+
+/// `rows` rows of `columns` columns, in pages of 500: an id, then texts.
+fn table(rows: usize, columns: usize) -> Grid {
+    let mut table = Table::new(columns, usize::MAX);
+    for first in (0..rows).step_by(500) {
+        let page = (first..rows.min(first + 500))
+            .map(|row| {
+                (0..columns)
+                    .map(|column| match column {
+                        0 => Value::Int(row as i64),
+                        _ => Value::Text(format!("r{row}c{column}")),
+                    })
+                    .collect()
+            })
+            .collect();
+        assert!(table.append(page).is_ok());
+    }
+    table.finish();
+    Grid::new(table, (0..columns).map(|c| format!("col{c}")).collect())
+}
+
+fn small() -> Grid {
+    let mut table = Table::new(3, usize::MAX);
+    let rows = [
+        [Value::Int(2), Value::Text("b,\"q\"".into()), Value::Null],
+        [Value::Int(1), Value::Text(String::new()), Value::Int(7)],
+        [
+            Value::Int(3),
+            Value::Text("two\nlines".into()),
+            Value::Int(8),
+        ],
+    ];
+    assert!(table.append(rows.map(Vec::from).into()).is_ok());
+    Grid::new(table, vec!["id".into(), "name".into(), "n".into()])
+}
+
+const BY_ID: [SortKey; 1] = [SortKey {
+    column: 0,
+    descending: false,
+}];
+
+#[test]
+fn a_rectangle_is_copied_with_and_without_headers() {
+    let mut grid = small();
+    assert_eq!(grid.copy(CopyFormat::Tabs, true), Ok(String::new()));
+    grid.select(place(0, 1));
+    grid.extend(place(1, 2));
+    assert_eq!(
+        grid.copy(CopyFormat::Tabs, false).unwrap(),
+        "b,\"q\"\t\n\t7"
+    );
+    assert_eq!(
+        grid.copy(CopyFormat::Csv, true).unwrap(),
+        "name,n\n\"b,\"\"q\"\"\",\n,7"
+    );
+}
+
+#[test]
+fn null_is_not_an_empty_text() {
+    let grid = small();
+    assert_eq!(grid.record(0)[2], ("n", None));
+    assert_eq!(grid.record(1)[1], ("name", Some(String::new())));
+    let view = grid.text_view(0..2);
+    assert_eq!(
+        view,
+        "id|name |n     |\n--|-----|------|\n2 |b,\"q\"|[NULL]|\n1 |     |7     |"
+    );
+}
+
+#[test]
+fn sorting_and_filtering_keep_the_selected_rows() {
+    let mut grid = small();
+    grid.select(place(0, 0));
+    grid.extend(place(1, 0));
+    grid.sort(&BY_ID, SortRule::Default).unwrap();
+    // The rows 2 and 1 are now second and first
+    assert!(grid.is_selected(0, 0) && grid.is_selected(1, 0) && !grid.is_selected(2, 0));
+    assert_eq!(grid.copy(CopyFormat::Tabs, false).unwrap(), "1\n2");
+    // Only what is shown is copied
+    grid.filter(Some(Filter::new("b", false, false, false).unwrap()))
+        .unwrap();
+    assert_eq!(grid.copy(CopyFormat::Tabs, false).unwrap(), "2");
+    grid.filter(None).unwrap();
+    assert_eq!(grid.copy(CopyFormat::Tabs, false).unwrap(), "1\n2");
+}
+
+#[test]
+fn columns_move_hide_and_pin() {
+    let mut grid = small();
+    grid.columns.move_visible(2, 0);
+    assert_eq!(grid.columns.visible(), [2, 0, 1]);
+    grid.columns.hide(0);
+    assert_eq!(grid.columns.visible(), [2, 1]);
+    grid.columns.move_visible(1, 0);
+    assert_eq!(grid.columns.visible(), [1, 2]);
+    grid.columns.show_all();
+    // Showing all does not put them back in the order of the query
+    assert_eq!(grid.columns.visible(), [1, 2, 0]);
+    grid.columns.pin(9);
+    assert_eq!(grid.columns.pinned(), 3);
+    grid.select_all();
+    grid.columns.hide(1);
+    assert_eq!(
+        grid.copy(CopyFormat::Tabs, false).unwrap(),
+        "\t2\n7\t1\n8\t3"
+    );
+}
+
+#[test]
+fn an_unloaded_page_or_a_preview_is_never_copied_as_the_value() {
+    let mut grid = table(1500, 2);
+    grid.select_all();
+    grid.table.unload(1);
+    let Err(CopyRefused::Unloaded(rows)) = grid.copy(CopyFormat::Tabs, false) else {
+        panic!("copied unloaded rows");
+    };
+    assert_eq!(rows.len(), 500);
+    assert!(grid.record(500).is_empty());
+
+    let mut large = Table::new(1, usize::MAX);
+    let lob = Value::Lob(Lob {
+        id: 1,
+        length: Some(10),
+        preview: LobPreview::Text("ab".into()),
+    });
+    assert!(large.append(vec![vec![lob]]).is_ok());
+    let mut grid = Grid::new(large, vec!["doc".into()]);
+    grid.select(place(0, 0));
+    assert!(matches!(
+        grid.copy(CopyFormat::Tabs, false),
+        Err(CopyRefused::Partial { column: 0, .. })
+    ));
+}
+
+#[test]
+fn find_goes_from_the_cursor_around_the_end() {
+    let mut grid = table(20, 3);
+    let filter = Filter::new("r1c", false, false, false).unwrap();
+    assert_eq!(grid.find(&filter), Some(place(1, 1)));
+    grid.select(place(1, 1));
+    assert_eq!(grid.find(&filter), Some(place(1, 2)));
+    grid.select(place(19, 2));
+    assert_eq!(grid.find(&filter), Some(place(1, 1)));
+    let none = Filter::new("absent", false, false, false).unwrap();
+    assert_eq!(grid.find(&none), None);
+}
+
+#[gpui_kit::test]
+fn only_the_cells_in_the_window_are_built(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let mut view = None;
+    let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+        let grid = cx.new(|cx| GridView::new(table(100_000, 40), window, cx));
+        view = Some(grid.clone());
+        gpui_kit::base::Root::new(grid, window, cx)
+    });
+    let window = window.into();
+    let view = view.unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        view.read(cx).focus_handle(cx).focus(window, cx);
+    })
+    .unwrap();
+    let built =
+        |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).state.read(cx).delegate().built);
+    let first = built(cx);
+    assert!(first > 0 && first < 2_000, "{first} cells for one screen");
+
+    cx.simulate_keystrokes(window, "down shift-right shift-down");
+    cx.simulate_keystrokes(window, primary!("c"));
+    cx.run_until_parked();
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("1\tr1c1\n2\tr2c1"));
+
+    cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.update(cx, |delegate| delegate.grid.select(place(99_999, 39)));
+        });
+    });
+    cx.simulate_keystrokes(window, "up down");
+    cx.run_until_parked();
+    let total = built(cx);
+    assert!(total < 40_000, "{total} cells after jumping to the end");
+    cx.update(|cx| {
+        let grid = &view.read(cx).state.read(cx).delegate().grid;
+        assert!(grid.is_selected(99_999, 39));
+    });
+}
+
+#[gpui_kit::test]
+fn the_end_of_a_longer_result_asks_for_rows(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let mut view = None;
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = asked.clone();
+    cx.open_window(size(px(800.), px(600.)), |window, cx| {
+        let grid = cx.new(|cx| GridView::new(table(10, 2), window, cx));
+        cx.subscribe(&grid, move |_, _, event: &GridEvent, _| {
+            assert_eq!(*event, GridEvent::NeedRows);
+            counted.set(counted.get() + 1);
+        })
+        .detach();
+        view = Some(grid.clone());
+        gpui_kit::base::Root::new(grid, window, cx)
+    });
+    let view = view.unwrap();
+    cx.run_until_parked();
+    assert_eq!(asked.get(), 0, "a complete result asks for nothing");
+    cx.update(|cx| view.update(cx, |view, cx| view.update(cx, |d| d.more = true)));
+    cx.run_until_parked();
+    assert!(asked.get() > 0);
+}
