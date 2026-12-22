@@ -379,8 +379,9 @@ final class Session {
             return;
         }
         boolean lost = lost(e);
-        worker.reply(request.id, Worker.failed(request.id, lost ? Worker.CONNECTION_LOST : Worker.QUERY_FAILED,
-            lost ? Worker.UNKNOWN : Worker.NOT_APPLIED, e.getSQLState(), e.getErrorCode(), Worker.text(e)));
+        worker.reply(request.id, message(FAILED, request.id, lost ? Worker.CONNECTION_LOST : Worker.QUERY_FAILED,
+            lost ? Worker.UNKNOWN : Worker.NOT_APPLIED, e.getSQLState(), (long) e.getErrorCode(), Worker.text(e),
+            Worker.position(e)));
     }
 
     private boolean lost(@NotNull SQLException e) {

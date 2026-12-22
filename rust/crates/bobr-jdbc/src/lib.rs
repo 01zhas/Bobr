@@ -5,4 +5,5 @@
 
 pub mod execution;
 pub mod protocol;
+pub mod script;
 pub mod supervisor;

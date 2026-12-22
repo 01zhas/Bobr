@@ -10,6 +10,7 @@ pub mod completion;
 pub mod format;
 mod profile;
 mod scanner;
+pub mod script;
 mod splitter;
 
 /// The tree types of [`analysis::Analysis::tree`].
@@ -189,6 +190,19 @@ impl Splitter {
 
     pub fn split(&self, text: &str) -> Vec<Element> {
         self.statements(&Script::new(text)).collect()
+    }
+
+    /// Fills the parameters of an element that [`Splitter::statement_at`] found.
+    fn parameters(&self, script: &Script, element: &mut Element) {
+        if let Kind::Query { parameters, .. } = &mut element.kind {
+            *parameters = splitter::parse_parameters(
+                &mut Scanner::new(&self.rules, &script.units),
+                &self.rules,
+                self.options.anonymous_parameters,
+                element.offset,
+                element.length,
+            );
+        }
     }
 
     /// The statement the editor runs with the cursor at `cursor`, in UTF-16 code units.

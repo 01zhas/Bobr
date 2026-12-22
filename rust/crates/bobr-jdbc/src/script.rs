@@ -1,0 +1,106 @@
+//! One statement of a script on a connection of the worker: what a [`Host`] of the script runner
+//! does in its `execute`.
+//!
+//! [`Host`]: bobr_sql::script::Host
+
+use std::time::Duration;
+
+use bobr_sql::analysis::Grammar;
+use bobr_sql::script::{Failure, Outcome};
+
+use crate::execution::{End, Event, Execution, Problem, Statement};
+use crate::protocol::Hidden;
+use crate::supervisor::{Session, Supervisor};
+
+/// How often a cancel is looked for while the statement runs.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
+
+/// Where the statements of a script go.
+pub struct Connection<'a> {
+    pub worker: &'a Supervisor,
+    pub session: Session,
+    pub generation: u64,
+    /// The number of the last statement; it grows with each one.
+    pub operation: u64,
+    pub grammar: Grammar,
+    /// Rows read of one result. A script does not keep a longer one open.
+    pub page_rows: u64,
+}
+
+impl Connection<'_> {
+    /// Sends the statement and waits for its end. `events` gets the columns, the first page of
+    /// rows and the warnings.
+    ///
+    /// The script runner has already asked about a dangerous statement, so it is sent as confirmed.
+    pub fn execute(
+        &mut self,
+        sql: &str,
+        cancelled: &dyn Fn() -> bool,
+        events: &mut dyn FnMut(Event),
+    ) -> Outcome {
+        self.operation += 1;
+        let statement = Statement {
+            sql: Hidden(sql.to_owned()),
+            grammar: self.grammar,
+            page_rows: self.page_rows,
+            confirmed: true,
+        };
+        let started = Execution::start(
+            self.worker,
+            self.session,
+            self.generation,
+            self.operation,
+            statement,
+        );
+        let Ok((mut execution, mut pending)) = started else {
+            // only an unconfirmed statement is refused
+            return Outcome::Canceled;
+        };
+        let mut updated = None;
+        let mut cancel_sent = false;
+        loop {
+            for event in pending.drain(..) {
+                match event {
+                    Event::Ended { end, error } => return outcome(sql, end, error, updated),
+                    Event::Updated(count) => {
+                        updated = Some(count);
+                        events(Event::Updated(count));
+                    }
+                    Event::More => {
+                        execution.close();
+                        return Outcome::Completed { updated };
+                    }
+                    other => events(other),
+                }
+            }
+            if !cancel_sent && cancelled() {
+                cancel_sent = true;
+                pending = execution.cancel();
+                continue;
+            }
+            pending = execution.poll(CANCEL_POLL);
+        }
+    }
+}
+
+fn outcome(sql: &str, end: End, error: Option<Problem>, updated: Option<u64>) -> Outcome {
+    let (message, position) = match error {
+        Some(Problem::Database(failure)) => (
+            failure.message.0,
+            // the database counts characters from 1, the runner UTF-16 code units from 0
+            failure.position.and_then(|p| {
+                let before = usize::try_from(p.checked_sub(1)?).ok()?;
+                Some(sql.chars().take(before).map(char::len_utf16).sum())
+            }),
+        ),
+        Some(Problem::Worker(gone)) => (gone.error.to_string(), None),
+        None => (String::new(), None),
+    };
+    match end {
+        // a cancel which came too late: the statement is done
+        End::Completed | End::Canceled { applied: true } => Outcome::Completed { updated },
+        End::Canceled { applied: false } => Outcome::Canceled,
+        End::Failed => Outcome::Failed(Failure { message, position }),
+        End::Unknown => Outcome::Unknown(message),
+    }
+}

@@ -263,6 +263,23 @@ public final class Worker {
         return message(FAILED, request, kind, outcome, state, code, text, null);
     }
 
+    /**
+     * The character of the statement, counted from 1, where PostgreSQL says it failed. The worker is built
+     * without the driver, so it asks by name; other drivers give nothing.
+     */
+    @Nullable
+    static Long position(@NotNull SQLException e) {
+        try {
+            Object server = e.getClass().getMethod("getServerErrorMessage").invoke(e);
+            if (server != null && server.getClass().getMethod("getPosition").invoke(server) instanceof Integer p && p > 0) {
+                return p.longValue();
+            }
+        } catch (ReflectiveOperationException ignored) {
+            // not a driver which tells the place
+        }
+        return null;
+    }
+
     @Nullable
     static String state(@NotNull Throwable e) {
         return e instanceof SQLException s ? s.getSQLState() : null;
