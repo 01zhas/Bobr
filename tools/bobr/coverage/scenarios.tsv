@@ -81,3 +81,4 @@ BOBR-191	Перенести пароли из хранилища DBeaver и по
 BOBR-192	Перенести отчёт сравнения свойств объектов (cmp.simple)
 BOBR-193	Перенести виртуальные файловые системы (model.nio)
 BOBR-194	Решить, переносить ли серверные API model.event и model.sm
+BOBR-196	Windows: SSH-агент (OpenSSH и Pageant) в bobr-network

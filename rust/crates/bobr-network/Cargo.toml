@@ -23,7 +23,8 @@ russh = { version = "0.66", default-features = false, features = [
     "hash-sha1",
     "flate2",
 ] }
-tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "fs"] }
+russh-sftp = "4"
 tokio-socks = "0.5"
 
 [lints.rust]
