@@ -1,0 +1,68 @@
+//! The Bobr client. `bobr [--data <directory>] [--import <DBeaver workspace>] [file…]`
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use bobr_ui::components::assets::Assets;
+use bobr_ui::layout::{self, MainWindow, data::Data};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, WindowBounds, WindowOptions};
+
+fn main() -> ExitCode {
+    let (mut root, mut import, mut files) = (None, None, Vec::new());
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--data") => root = args.next().map(PathBuf::from),
+            Some("--import") => import = args.next().map(PathBuf::from),
+            _ => files.push(PathBuf::from(arg)),
+        }
+    }
+    let Some(root) = root.or_else(Data::default_root) else {
+        eprintln!("bobr: no home directory, pass --data <directory>");
+        return ExitCode::FAILURE;
+    };
+    let data = match Data::open(root) {
+        Ok(data) => data,
+        Err(error) => {
+            eprintln!("bobr: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(workspace) = import {
+        match data.store.import(&workspace) {
+            Ok(imported) => {
+                for problem in imported.problems {
+                    eprintln!("bobr: {problem}");
+                }
+            }
+            Err(error) => {
+                eprintln!("bobr: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    gpui_kit::application()
+        .with_assets(Assets)
+        .run(move |cx: &mut App| {
+            bobr_ui::init(cx);
+            layout::init(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(MainWindow::saved_bounds(&data, cx))),
+                ..Default::default()
+            };
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                window.set_window_title("Bobr");
+                cx.new(|cx| {
+                    let mut main = MainWindow::new(data, window, cx);
+                    for file in files {
+                        main.open_file(file, window, cx);
+                    }
+                    main
+                })
+            })
+            .detach_and_log_err(cx);
+        });
+    ExitCode::SUCCESS
+}
