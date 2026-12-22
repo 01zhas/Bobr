@@ -1,0 +1,30 @@
+[package]
+name = "bobr-network"
+description = "SSH tunnels, SOCKS proxy and TLS settings of database connections"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bobr-core = { path = "../bobr-core" }
+# ring instead of the default aws-lc: no C build tools beyond a compiler, no extra licenses
+russh = { version = "0.66", default-features = false, features = [
+    "ring",
+    "rsa",
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-ecdh",
+    "kex-dh",
+    "key-ecdsa",
+    "key-encryption",
+    "hash-sha1",
+    "flate2",
+] }
+tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync", "macros"] }
+tokio-socks = "0.5"
+
+[lints.rust]
+unsafe_code = "forbid"
