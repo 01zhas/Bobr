@@ -1,0 +1,58 @@
+{
+  "name": "Bobr",
+  "themes": [
+    {
+      "name": "DBeaver CE Light",
+      "mode": "light",
+      "font.family": "Inter",
+      "font.size": 13,
+      "mono_font.size": 13,
+      "radius": 0,
+      "radius.lg": 0,
+      "shadow": false,
+      "colors": {
+        "accent.background": "#E8F2FE",
+        "accent.foreground": "#000000",
+        "background": "#FFFFFF",
+        "border": "#DADADA",
+        "caret": "#000000",
+        "foreground": "#1E1E1E",
+        "list.active.background": "#3584E4",
+        "list.active.border": "#3584E4",
+        "list.hover.background": "#F2F2F2",
+        "muted.foreground": "#8A8A8A",
+        "primary.background": "#3584E4",
+        "primary.foreground": "#FFFFFF",
+        "secondary.background": "#F8F8F8",
+        "secondary.foreground": "#1E1E1E",
+        "selection.background": "#3584E455",
+        "status_bar.background": "#F8F8F8",
+        "tab.active.background": "#FFFFFF",
+        "tab.background": "#F8F8F8",
+        "tab_bar.background": "#F8F8F8",
+        "table.active.background": "#B8DBFF",
+        "table.active.border": "#000000",
+        "table.background": "#FFFFFF",
+        "table.even.background": "#E3F1FF",
+        "table.head.background": "#FBFBFB",
+        "table.head.foreground": "#1E1E1E",
+        "table.hover.background": "#D5E9FF",
+        "table.row.border": "#E4E4E4"
+      },
+      "highlight": {
+        "editor.background": "#FFFFFF",
+        "editor.foreground": "#000000",
+        "editor.active_line.background": "#E8F2FE",
+        "syntax": {
+          "comment": { "color": "#808080" },
+          "keyword": { "color": "#800000", "font_weight": 700 },
+          "number": { "color": "#0000FF" },
+          "string": { "color": "#008000" },
+          "type": { "color": "#8E00C6" },
+          "variable": { "color": "#006464" },
+          "property": { "color": "#006464" }
+        }
+      }
+    }
+  ]
+}
