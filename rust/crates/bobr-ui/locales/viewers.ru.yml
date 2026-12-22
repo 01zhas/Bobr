@@ -1,0 +1,19 @@
+_version: 1
+viewer.text: Текст
+viewer.hex: Двоичный
+viewer.tree: Дерево
+viewer.image: Изображение
+viewer.formatted: С отступами (только чтение)
+viewer.revert: Отменить правки
+viewer.export: Сохранить в файл
+viewer.find: Найти байты или текст, Enter ищет дальше
+viewer.not_found: Не найдено
+viewer.not_text: Значение не является текстом UTF-8. Откройте вкладку «Двоичный».
+viewer.no_structure: Дерево есть только у JSON и XML
+viewer.no_image: Значение не является изображением
+viewer.image_large: Изображение слишком велико для показа
+viewer.image_damaged: Изображение повреждено
+viewer.truncated: Загружено только начало значения, править его нельзя
+viewer.offset: Смещение
+viewer.selected: Выбрано
+viewer.bytes: Байт

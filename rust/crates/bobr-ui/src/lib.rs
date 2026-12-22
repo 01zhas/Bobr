@@ -5,6 +5,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 pub mod components;
 pub mod i18n;
 pub mod theme;
+pub mod viewers;
 
 use gpui_kit::App;
 
