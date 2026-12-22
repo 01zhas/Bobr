@@ -4,13 +4,15 @@
 //! runs a query. When the user scrolls to the end of a result which has more rows, it says
 //! [`GridEvent::NeedRows`].
 
+mod edit;
 mod model;
 
 pub use model::{Columns, CopyFormat, CopyRefused, Grid, NULL_LABEL, Place, Selection, one_line};
 
-use bobr_data::{SortKey, SortRule, Value};
+use bobr_data::{RowId, SortKey, SortRule, Value};
 use gpui_kit::component::{
     ActiveTheme as _,
+    input::{Input, InputEvent, InputState},
     table::{Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState},
 };
 use gpui_kit::prelude::*;
@@ -42,7 +44,15 @@ actions!(
         ExtendRowEnd,
         SelectAll,
         Copy,
-        CopyWithHeader
+        CopyWithHeader,
+        EditCell,
+        CancelEdit,
+        AddRow,
+        DuplicateRow,
+        DeleteRows,
+        ResetCells,
+        Undo,
+        Revert
     ]
 );
 
@@ -77,6 +87,15 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(primary!("a"), SelectAll, context),
         KeyBinding::new(primary!("c"), Copy, context),
         KeyBinding::new(primary!("shift-c"), CopyWithHeader, context),
+        // The keys of `plugin.xml` of the result viewer
+        KeyBinding::new("enter", EditCell, context),
+        KeyBinding::new("alt-insert", AddRow, context),
+        KeyBinding::new(primary!("alt-insert"), DuplicateRow, context),
+        KeyBinding::new("alt-delete", DeleteRows, context),
+        KeyBinding::new("escape", ResetCells, context),
+        KeyBinding::new(primary!("z"), Undo, context),
+        KeyBinding::new(primary!("r"), Revert, context),
+        KeyBinding::new("escape", CancelEdit, Some("Grid > DataTable > Input")),
     ]);
 }
 
@@ -86,6 +105,11 @@ pub enum GridEvent {
     NeedRows,
     /// Nothing was copied.
     CopyRefused(CopyRefused),
+    /// The value of this cell is not edited as text; it needs a value editor.
+    OpenValue { row: RowId, column: usize },
+    /// The typed text is no value of the column, or the row cannot be changed. The message is in
+    /// English.
+    EditRefused(String),
 }
 
 pub struct GridDelegate {
@@ -100,6 +124,8 @@ pub struct GridDelegate {
     /// Cells built so far, to check that only those in the window are.
     pub built: usize,
     need_rows: bool,
+    /// The cell under edit, named by row id so that it follows its row.
+    editor: Option<(RowId, usize, Entity<InputState>)>,
 }
 
 impl GridDelegate {
@@ -184,6 +210,14 @@ impl TableDelegate for GridDelegate {
             value,
             Some(Value::Int(_) | Value::Decimal(_) | Value::Float(_) | Value::Double(_))
         );
+        if let (Some(id), Some((row, edited, input))) = (id, &self.editor)
+            && (*row, *edited) == (id, column)
+        {
+            return cell.child(Input::new(input));
+        }
+        let removed = id.is_some_and(|id| self.grid.table.is_removed(id));
+        let added = id.is_some_and(|id| self.grid.table.is_added(id));
+        let edited = id.is_some_and(|id| self.grid.table.is_edited(id, column));
         cell.px_2()
             .flex()
             .items_center()
@@ -193,14 +227,26 @@ impl TableDelegate for GridDelegate {
             .when(value.as_ref().is_some_and(Value::is_null), |cell| {
                 cell.text_color(cx.theme().muted_foreground)
             })
+            .when(edited, |cell| cell.bg(cx.theme().warning.opacity(0.35)))
+            .when(added, |cell| cell.bg(cx.theme().success.opacity(0.25)))
+            .when(removed, |cell| {
+                cell.bg(cx.theme().danger.opacity(0.25)).line_through()
+            })
             .when(self.grid.is_selected(row_ix, place.column), |cell| {
-                cell.bg(cx.theme().table_active)
+                cell.border_1()
+                    .border_color(cx.theme().primary)
+                    .when(!edited && !added && !removed, |cell| {
+                        cell.bg(cx.theme().table_active)
+                    })
             })
             .child(value.map_or_else(|| "…".to_owned(), |value| one_line(&value)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |table, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |table, event: &MouseDownEvent, window, cx| {
                     table.delegate_mut().click(place, event.modifiers.shift);
+                    if event.click_count == 2 {
+                        window.dispatch_action(Box::new(EditCell), cx);
+                    }
                     cx.notify();
                 }),
             )
@@ -278,6 +324,7 @@ impl GridView {
             sorted: None,
             built: 0,
             need_rows: false,
+            editor: None,
         };
         let state = cx.new(|cx| {
             TableState::new(delegate, window, cx)
@@ -340,6 +387,56 @@ impl GridView {
         });
     }
 
+    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Grid)) {
+        self.update(cx, |delegate| {
+            delegate.editor = None;
+            change(&mut delegate.grid);
+        });
+    }
+
+    fn edit_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The field passes Enter on: it ends the edit
+        if self.state.read(cx).delegate().editor.is_some() {
+            self.finish_edit(true, cx);
+            self.state.focus_handle(cx).focus(window, cx);
+            return;
+        }
+        let grid = &self.state.read(cx).delegate().grid;
+        let Some((row, column)) = grid.selection.as_ref().and_then(|s| grid.cell(s.cursor)) else {
+            return;
+        };
+        let Some(text) = grid.editable(row, column) else {
+            cx.emit(GridEvent::OpenValue { row, column });
+            return;
+        };
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
+        cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
+            let delegate = this.state.read(cx).delegate();
+            let current = delegate.editor.as_ref().is_some_and(|e| e.2 == input);
+            if current && matches!(event, InputEvent::Blur) {
+                this.finish_edit(true, cx);
+            }
+        })
+        .detach();
+        // Typing replaces the value
+        input.update(cx, |input, cx| input.select_all(window, cx));
+        input.focus_handle(cx).focus(window, cx);
+        self.update(cx, |delegate| delegate.editor = Some((row, column, input)));
+    }
+
+    /// Closes the editor of a cell, taking its text or not.
+    pub fn finish_edit(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let editor = self.update(cx, |delegate| delegate.editor.take());
+        let Some((row, column, input)) = editor.filter(|_| keep) else {
+            return;
+        };
+        let text = input.read(cx).value().to_string();
+        let set = self.update(cx, |delegate| delegate.grid.set_text(row, column, text));
+        if let Err(error) = set {
+            cx.emit(GridEvent::EditRefused(error.to_string()));
+        }
+    }
+
     fn copy(&mut self, header: bool, cx: &mut Context<Self>) {
         let copied = self
             .state
@@ -397,6 +494,24 @@ impl Render for GridView {
         }))
         .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(false, cx)))
         .on_action(cx.listener(|this, _: &CopyWithHeader, _, cx| this.copy(true, cx)))
+        .on_action(cx.listener(|this, _: &EditCell, window, cx| this.edit_cell(window, cx)))
+        .on_action(cx.listener(|this, _: &CancelEdit, window, cx| {
+            this.finish_edit(false, cx);
+            this.state.focus_handle(cx).focus(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &AddRow, _, cx| {
+            // A place under the cursor and a value for each column are always right
+            this.change(cx, |grid| drop(grid.add_row(false)));
+        }))
+        .on_action(cx.listener(|this, _: &DuplicateRow, _, cx| {
+            this.change(cx, |grid| drop(grid.add_row(true)));
+        }))
+        .on_action(cx.listener(|this, _: &DeleteRows, _, cx| this.change(cx, Grid::delete_rows)))
+        .on_action(cx.listener(|this, _: &ResetCells, _, cx| {
+            this.change(cx, Grid::reset_selected);
+        }))
+        .on_action(cx.listener(|this, _: &Undo, _, cx| this.change(cx, Grid::undo)))
+        .on_action(cx.listener(|this, _: &Revert, _, cx| this.change(cx, Grid::revert)))
         .child(DataTable::new(&self.state).stripe(true))
     }
 }

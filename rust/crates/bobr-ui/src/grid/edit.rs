@@ -1,0 +1,276 @@
+//! Changing rows of the grid: the journal of [`bobr_data::Table`] with an undo on top.
+//!
+//! Rows are named by their id, so a change stays with its row through sorting and filtering.
+//! Nothing here reaches a database.
+
+use bobr_core::{Error, ErrorCode};
+use bobr_data::{NumberKind, RowId, Value};
+
+use super::{Grid, Place};
+
+#[derive(Debug)]
+pub(super) enum Step {
+    Cell {
+        row: RowId,
+        column: usize,
+        before: Value,
+    },
+    Added(RowId),
+    /// A received row which was marked as removed.
+    Removed(RowId),
+    /// A new row which was removed, so it has to be made again.
+    Dropped {
+        row: RowId,
+        position: usize,
+        values: Vec<Value>,
+    },
+    /// One action of the user.
+    Group(Vec<Step>),
+}
+
+impl Step {
+    /// A row which was made again has a new id; the older steps must name it.
+    fn rename(&mut self, from: RowId, to: RowId) {
+        match self {
+            Self::Cell { row, .. }
+            | Self::Dropped { row, .. }
+            | Self::Added(row)
+            | Self::Removed(row) => {
+                if *row == from {
+                    *row = to;
+                }
+            }
+            Self::Group(steps) => steps.iter_mut().for_each(|s| s.rename(from, to)),
+        }
+    }
+}
+
+/// The value of typed text, by the kind of the value which was there. Text which replaces a date
+/// and the like stays text: the database reads it when it is saved.
+fn typed(before: &Value, text: String) -> Result<Value, Error> {
+    let number = |kind| Value::parse_number(&text, kind);
+    match before {
+        Value::Int(_) => number(NumberKind::Integer),
+        Value::Decimal(_) => number(NumberKind::Decimal),
+        Value::Float(_) => number(NumberKind::Float),
+        Value::Double(_) => number(NumberKind::Double),
+        Value::Bool(_) if text.eq_ignore_ascii_case("true") => Ok(Value::Bool(true)),
+        Value::Bool(_) if text.eq_ignore_ascii_case("false") => Ok(Value::Bool(false)),
+        Value::Bool(_) if !text.is_empty() => Err(Error::new(
+            ErrorCode::InvalidArgument,
+            "A boolean is true or false",
+        )),
+        Value::Text(_) => Ok(Value::Text(text)),
+        _ if text.is_empty() => Ok(Value::Null),
+        _ => Ok(Value::Text(text)),
+    }
+}
+
+/// Whether a value can be replaced by typed text.
+fn typable(value: &Value) -> bool {
+    !matches!(
+        value,
+        Value::Bytes(_) | Value::Array(_) | Value::Struct { .. } | Value::Opaque(_) | Value::Lob(_)
+    )
+}
+
+impl Grid {
+    /// The row and table column at a place of the screen.
+    pub fn cell(&self, place: Place) -> Option<(RowId, usize)> {
+        let row = *self.table.order().get(place.row)?;
+        Some((row, *self.columns.visible().get(place.column)?))
+    }
+
+    /// The text an editor of this cell starts with; `None` when text cannot edit it.
+    pub fn editable(&self, row: RowId, column: usize) -> Option<String> {
+        let value = self.table.row(row)?.swap_remove(column);
+        (typable(&value) && !self.table.is_removed(row)).then(|| value.text().unwrap_or_default())
+    }
+
+    fn change(&mut self, row: RowId, column: usize, value: Value) -> Result<Option<Step>, Error> {
+        let Some(before) = self.table.row(row).map(|mut r| r.swap_remove(column)) else {
+            return Ok(None);
+        };
+        Ok(self.table.set(row, column, value)?.then_some(Step::Cell {
+            row,
+            column,
+            before,
+        }))
+    }
+
+    /// Takes the text of the editor of a cell. Unchanged text changes nothing.
+    pub fn set_text(&mut self, row: RowId, column: usize, text: String) -> Result<(), Error> {
+        let Some(shown) = self.table.row(row).map(|mut r| r.swap_remove(column)) else {
+            return Ok(());
+        };
+        if shown.text().unwrap_or_default() == text {
+            return Ok(());
+        }
+        // The text of the received value takes the edit back, whatever its type
+        let original = self.table.original(row).map(|mut r| r.swap_remove(column));
+        let value = match original {
+            Some(original) if original.text().as_deref() == Some(&*text) => original,
+            Some(original) if !original.is_null() => typed(&original, text)?,
+            _ => typed(&shown, text)?,
+        };
+        let step = self.change(row, column, value)?;
+        self.undo.extend(step);
+        Ok(())
+    }
+
+    fn selected_rows(&self) -> Vec<RowId> {
+        let selection = self.selection.as_ref();
+        selection.map_or_else(Vec::new, |s| s.row_ids(&self.table).collect())
+    }
+
+    /// Makes every selected cell NULL. Cells which cannot be changed stay.
+    pub fn set_null(&mut self) {
+        let rows = self.selected_rows();
+        let columns = self.selected_columns();
+        let mut steps = Vec::new();
+        for &row in &rows {
+            for &column in &columns {
+                if let Ok(step) = self.change(row, column, Value::Null) {
+                    steps.extend(step);
+                }
+            }
+        }
+        if !steps.is_empty() {
+            self.undo.push(Step::Group(steps));
+        }
+    }
+
+    /// Adds a row under the cursor, empty or a copy of the row there, and selects it.
+    pub fn add_row(&mut self, duplicate: bool) -> Result<(), Error> {
+        let cursor = self.selection.as_ref().map(|s| s.cursor);
+        let columns = self.columns.names.len();
+        let source = cursor
+            .filter(|_| duplicate)
+            .and_then(|c| self.table.row(*self.table.order().get(c.row)?));
+        let values = source.map_or_else(
+            || vec![Value::Null; columns],
+            // Large values stay with their row
+            |row| {
+                let kept = |v| match v {
+                    Value::Lob(_) => Value::Null,
+                    v => v,
+                };
+                row.into_iter().map(kept).collect()
+            },
+        );
+        let position = cursor.map_or(0, |c| c.row + 1).min(self.rows());
+        let row = self.table.add(position, values)?;
+        self.undo.push(Step::Added(row));
+        self.select(Place {
+            row: position,
+            column: cursor.map_or(0, |c| c.column),
+        });
+        Ok(())
+    }
+
+    /// Marks the selected rows as removed; new ones go away at once.
+    pub fn delete_rows(&mut self) {
+        let Some(cursor) = self.selection.as_ref().map(|s| s.cursor) else {
+            return;
+        };
+        let mut steps = Vec::new();
+        for row in self.selected_rows() {
+            if self.table.is_removed(row) {
+                continue;
+            }
+            let step = if self.table.is_added(row) {
+                let position = self.table.order().iter().position(|&id| id == row);
+                let (Some(position), Some(values)) = (position, self.table.row(row)) else {
+                    continue;
+                };
+                Step::Dropped {
+                    row,
+                    position,
+                    values,
+                }
+            } else {
+                Step::Removed(row)
+            };
+            if self.table.remove(row).is_ok() {
+                steps.push(step);
+            }
+        }
+        if steps.iter().any(|s| matches!(s, Step::Dropped { .. })) {
+            // The rows under the selection moved up
+            self.select(cursor);
+        }
+        if !steps.is_empty() {
+            self.undo.push(Step::Group(steps));
+        }
+    }
+
+    /// Takes back the changes of the selected rows: edited cells and removal marks.
+    pub fn reset_selected(&mut self) {
+        let columns = self.selected_columns();
+        let mut steps = Vec::new();
+        for row in self.selected_rows() {
+            if self.table.is_removed(row) {
+                self.table.restore(row);
+                continue;
+            }
+            for &column in &columns {
+                if self.table.is_edited(row, column) {
+                    let before = self.table.row(row).map(|mut r| r.swap_remove(column));
+                    self.table.reset(row, column);
+                    steps.extend(before.map(|before| Step::Cell {
+                        row,
+                        column,
+                        before,
+                    }));
+                }
+            }
+        }
+        if !steps.is_empty() {
+            self.undo.push(Step::Group(steps));
+        }
+    }
+
+    /// Takes back the last action.
+    pub fn undo(&mut self) {
+        if let Some(step) = self.undo.pop() {
+            self.back(step);
+            if let Some(cursor) = self.selection.as_ref().map(|s| s.cursor) {
+                self.select(cursor);
+            }
+        }
+    }
+
+    fn back(&mut self, step: Step) {
+        match step {
+            Step::Cell {
+                row,
+                column,
+                before,
+            } => {
+                // Fails only for a row which is gone, and then there is nothing to take back
+                let _ = self.table.set(row, column, before);
+            }
+            Step::Added(row) => self.table.reset_row(row),
+            Step::Removed(row) => self.table.restore(row),
+            Step::Dropped {
+                row,
+                position,
+                values,
+            } => {
+                if let Ok(new) = self.table.add(position.min(self.rows()), values) {
+                    self.undo.iter_mut().for_each(|s| s.rename(row, new));
+                }
+            }
+            Step::Group(steps) => steps.into_iter().rev().for_each(|step| self.back(step)),
+        }
+    }
+
+    /// Drops all changes.
+    pub fn revert(&mut self) {
+        self.table.reset_all();
+        self.undo.clear();
+        if let Some(cursor) = self.selection.as_ref().map(|s| s.cursor) {
+            self.select(cursor);
+        }
+    }
+}

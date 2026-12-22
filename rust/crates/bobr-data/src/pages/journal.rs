@@ -136,6 +136,19 @@ impl Table {
         self.removed.contains(&row)
     }
 
+    pub fn is_added(&self, row: RowId) -> bool {
+        self.added.contains_key(&row)
+    }
+
+    pub fn is_edited(&self, row: RowId, column: usize) -> bool {
+        self.edits.contains_key(&(row, column))
+    }
+
+    /// Takes back the mark of a removed row. Its edits stay.
+    pub fn restore(&mut self, row: RowId) {
+        self.removed.remove(&row);
+    }
+
     pub fn is_dirty(&self) -> bool {
         !(self.added.is_empty() && self.removed.is_empty() && self.edits.is_empty())
     }

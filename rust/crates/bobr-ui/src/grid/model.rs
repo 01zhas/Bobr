@@ -8,6 +8,8 @@ use std::ops::RangeInclusive;
 
 use bobr_data::{Filter, RowId, SortKey, SortRule, Table, Value};
 
+use super::edit::Step;
+
 /// What a NULL cell shows, `DBConstants.NULL_VALUE_LABEL`. An empty text shows nothing.
 pub const NULL_LABEL: &str = "[NULL]";
 
@@ -120,6 +122,10 @@ impl Selection {
         }
     }
 
+    pub(super) fn columns(&self) -> &[usize] {
+        &self.columns
+    }
+
     /// The selected rows which are shown, in the order of the screen.
     pub fn row_ids<'a>(&'a self, table: &'a Table) -> impl Iterator<Item = RowId> + 'a {
         let order = table.order();
@@ -165,6 +171,7 @@ pub struct Grid {
     pub table: Table,
     pub columns: Columns,
     pub selection: Option<Selection>,
+    pub(super) undo: Vec<Step>,
 }
 
 impl Grid {
@@ -173,6 +180,7 @@ impl Grid {
             table,
             columns: Columns::new(names),
             selection: None,
+            undo: Vec::new(),
         }
     }
 
@@ -225,6 +233,12 @@ impl Grid {
             column: cursor.column.saturating_add_signed(columns),
         };
         self.clamp(place).unwrap_or(cursor)
+    }
+
+    pub(super) fn selected_columns(&self) -> Vec<usize> {
+        self.selection
+            .as_ref()
+            .map_or_else(Vec::new, |s| s.columns().to_vec())
     }
 
     pub fn is_selected(&self, row: usize, column: usize) -> bool {

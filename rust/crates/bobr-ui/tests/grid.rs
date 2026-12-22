@@ -221,3 +221,98 @@ fn the_end_of_a_longer_result_asks_for_rows(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(asked.get() > 0);
 }
+
+fn shown(grid: &Grid) -> Vec<String> {
+    let rows = grid.table.order().iter();
+    rows.map(|&id| {
+        let values = grid.table.row(id).unwrap();
+        let cells = values
+            .iter()
+            .map(|v| v.text().unwrap_or_else(|| "-".into()));
+        cells.collect::<Vec<_>>().join(" ")
+    })
+    .collect()
+}
+
+#[test]
+fn edits_follow_their_row_and_are_undone() {
+    let mut grid = small();
+    let first = grid.table.order()[0];
+    grid.set_text(first, 0, "20".into()).unwrap();
+    grid.set_text(first, 2, "word".into()).unwrap();
+    assert!(grid.set_text(first, 0, "many".into()).is_err());
+    grid.sort(&BY_ID, SortRule::Default).unwrap();
+    assert_eq!(shown(&grid)[2], "20 b,\"q\" word");
+    // The text of the received value takes the edit back
+    grid.set_text(first, 0, "2".into()).unwrap();
+    assert!(!grid.table.is_edited(first, 0));
+    grid.undo();
+    assert!(grid.table.is_edited(first, 0));
+    grid.revert();
+    assert!(!grid.table.is_dirty());
+}
+
+#[test]
+fn rows_are_added_copied_removed_and_brought_back() {
+    let mut grid = small();
+    let before = shown(&grid);
+    grid.select(place(0, 0));
+    grid.add_row(true).unwrap();
+    assert_eq!(shown(&grid)[1], shown(&grid)[0]);
+    grid.add_row(false).unwrap();
+    assert_eq!(shown(&grid)[2], "- - -");
+    // one received row and the two new ones
+    grid.select(place(0, 0));
+    grid.extend(place(2, 0));
+    grid.delete_rows();
+    assert_eq!(grid.rows(), 3);
+    assert!(grid.table.is_removed(grid.table.order()[0]));
+    grid.undo();
+    assert_eq!(grid.rows(), 5);
+    assert!(!grid.table.is_removed(grid.table.order()[0]));
+    grid.undo();
+    grid.undo();
+    assert_eq!(shown(&grid), before);
+    assert!(!grid.table.is_dirty());
+
+    grid.select(place(0, 1));
+    grid.set_null();
+    assert_eq!(shown(&grid)[0], "2 - -");
+    grid.reset_selected();
+    assert_eq!(shown(&grid), before);
+}
+
+#[gpui_kit::test]
+fn enter_edits_a_cell_and_escape_leaves_it(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let mut view = None;
+    let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+        let grid = cx.new(|cx| GridView::new(small(), window, cx));
+        view = Some(grid.clone());
+        gpui_kit::base::Root::new(grid, window, cx)
+    });
+    let window = window.into();
+    let view = view.unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        view.read(cx).focus_handle(cx).focus(window, cx);
+    })
+    .unwrap();
+    let rows = |cx: &mut TestAppContext| {
+        cx.update(|cx| shown(&view.read(cx).state.read(cx).delegate().grid))
+    };
+    let before = rows(cx);
+    for keys in ["down up enter", "5", "escape"] {
+        cx.simulate_keystrokes(window, keys);
+        cx.run_until_parked();
+    }
+    assert_eq!(rows(cx), before);
+    for keys in ["enter", "5", "enter"] {
+        cx.simulate_keystrokes(window, keys);
+        cx.run_until_parked();
+    }
+    assert_eq!(rows(cx)[0], "5 b,\"q\" -");
+    cx.simulate_keystrokes(window, "escape");
+    cx.run_until_parked();
+    assert_eq!(rows(cx), before, "escape resets the changed cell");
+}
