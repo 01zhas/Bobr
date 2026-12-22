@@ -1,0 +1,46 @@
+_version: 1
+objects.page.properties: Свойства
+objects.page.columns: Колонки
+objects.page.keys: Ограничения
+objects.page.indexes: Индексы
+objects.page.partitions: Партиции
+objects.page.triggers: Триггеры
+objects.page.dependencies: Зависимости
+objects.page.privileges: Права
+objects.page.ddl: DDL
+objects.refresh: Обновить
+objects.loading: Загрузка...
+objects.empty: Ничего нет
+objects.partial: Список неполный
+objects.denied: Нет доступа
+objects.failed: Не удалось прочитать
+objects.unsupported: Эта версия ещё не читает зависимости.
+objects.property.name: Имя
+objects.property.property: Свойство
+objects.property.value: Значение
+objects.property.type: Тип
+objects.property.owner: Владелец
+objects.property.comment: Комментарий
+objects.property.position: "№"
+objects.property.nullable: Допускает NULL
+objects.property.default: По умолчанию
+objects.property.identity: Identity
+objects.property.generated: Вычисляемая
+objects.property.definition: Определение
+objects.property.unique: Уникальный
+objects.property.primary: Первичный
+objects.property.valid: Действителен
+objects.property.bound: Границы партиции
+objects.property.schema: Схема
+objects.property.enabled: Включён
+objects.property.grantee: Кому выдано
+objects.property.privilege: Право
+objects.property.grantable: Можно передавать
+objects.property.grantor: Кто выдал
+objects.property.column: Колонка
+objects.property.kind: Вид
+objects.property.arguments: Аргументы
+objects.property.signature: Сигнатура
+objects.property.language: Язык
+objects.title: Объект
+objects.disconnected: Подключитесь к базе и откройте объект заново.

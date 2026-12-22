@@ -1,0 +1,223 @@
+//! What the pages of an object show, without a window.
+
+use bobr_catalog::{Answer, Object, ObjectKind, Request, Segment};
+
+/// A table, view, function or schema, by the exact names of the database.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ObjectRef {
+    pub schema: String,
+    pub name: String,
+    pub kind: ObjectKind,
+}
+
+impl ObjectRef {
+    pub fn new(kind: ObjectKind, schema: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            schema: schema.into(),
+            name: name.into(),
+            kind,
+        }
+    }
+
+    /// The path of the schema the object is in.
+    fn parent(&self) -> Vec<Segment> {
+        vec![Segment::new(ObjectKind::Schema, self.schema.as_str())]
+    }
+
+    fn path(&self) -> Vec<Segment> {
+        let mut path = self.parent();
+        path.push(Segment::new(self.kind, self.name.as_str()));
+        path
+    }
+}
+
+/// The tabs of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Page {
+    Properties,
+    Columns,
+    Keys,
+    Indexes,
+    Partitions,
+    Triggers,
+    Dependencies,
+    Privileges,
+    Ddl,
+}
+
+impl Page {
+    /// The pages of an object of `kind`, in the order of DBeaver.
+    pub fn of(kind: ObjectKind) -> &'static [Page] {
+        use Page::*;
+        match kind {
+            ObjectKind::Table => &[
+                Properties,
+                Columns,
+                Keys,
+                Indexes,
+                Partitions,
+                Triggers,
+                Dependencies,
+                Privileges,
+                Ddl,
+            ],
+            ObjectKind::View => &[Properties, Columns, Triggers, Dependencies, Privileges, Ddl],
+            ObjectKind::Procedure => &[Properties, Dependencies, Privileges, Ddl],
+            _ => &[Properties],
+        }
+    }
+
+    /// The key of the title in the string catalog.
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::Properties => "objects.page.properties",
+            Page::Columns => "objects.page.columns",
+            Page::Keys => "objects.page.keys",
+            Page::Indexes => "objects.page.indexes",
+            Page::Partitions => "objects.page.partitions",
+            Page::Triggers => "objects.page.triggers",
+            Page::Dependencies => "objects.page.dependencies",
+            Page::Privileges => "objects.page.privileges",
+            Page::Ddl => "objects.page.ddl",
+        }
+    }
+
+    /// The request of the catalog which fills the page. `None` for a page which is not a list.
+    pub fn request(self, object: &ObjectRef) -> Option<(Vec<Segment>, Request)> {
+        let list = |kind| Some((object.path(), Request::List(kind)));
+        match self {
+            Page::Properties => {
+                let named = Request::Named(object.kind, object.name.as_str().into());
+                let path = match object.kind {
+                    ObjectKind::Schema => Vec::new(),
+                    _ => object.parent(),
+                };
+                Some((path, named))
+            }
+            Page::Columns => list(ObjectKind::Column),
+            Page::Keys => list(ObjectKind::Key),
+            Page::Indexes => list(ObjectKind::Index),
+            Page::Partitions => list(ObjectKind::Partition),
+            Page::Triggers => list(ObjectKind::Trigger),
+            Page::Privileges => list(ObjectKind::Privilege),
+            Page::Dependencies | Page::Ddl => None,
+        }
+    }
+}
+
+/// Rows of a list: the names of the objects and their properties.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Sheet {
+    /// The names of the properties, `name` first, in the order the provider gave them.
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+impl Sheet {
+    pub fn new(objects: &[Object]) -> Self {
+        let mut columns = vec!["name".to_owned()];
+        for (property, _) in objects.iter().flat_map(|object| &object.properties) {
+            if !columns.iter().any(|column| **column == **property) {
+                columns.push(property.to_string());
+            }
+        }
+        let rows = objects
+            .iter()
+            .map(|object| {
+                let mut row = vec![String::new(); columns.len()];
+                row[0] = object.name.to_string();
+                for (property, value) in &object.properties {
+                    if let Some(at) = columns.iter().position(|column| **column == **property) {
+                        row[at] = value.to_string();
+                    }
+                }
+                row
+            })
+            .collect();
+        Self { columns, rows }
+    }
+
+    /// One object as pairs of property and value.
+    pub fn form(object: &Object) -> Self {
+        let mut rows = vec![vec!["name".to_owned(), object.name.to_string()]];
+        rows.extend(
+            object
+                .properties
+                .iter()
+                .map(|(property, value)| vec![property.to_string(), value.to_string()]),
+        );
+        Self {
+            columns: vec!["property".to_owned(), "value".to_owned()],
+            rows,
+        }
+    }
+}
+
+/// What is under the tab. A refusal, an empty list and a partial one stay different.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    Loading,
+    Rows { sheet: Sheet, partial: bool },
+    Script(String),
+    Empty,
+    Denied(String),
+    Failed(String),
+    Unsupported,
+}
+
+impl Content {
+    pub fn of(page: Page, answer: Answer) -> Self {
+        let (objects, partial) = match answer {
+            Answer::Complete(objects) => (objects, false),
+            Answer::Partial(objects) => (objects, true),
+            Answer::Denied(error) => return Content::Denied(error.to_string()),
+            Answer::Failed(error) => return Content::Failed(error.to_string()),
+            // only a cache gives this, and the window has none
+            Answer::Stale => return Content::Loading,
+        };
+        if objects.is_empty() && !partial {
+            return Content::Empty;
+        }
+        let sheet = match (page, objects.as_slice()) {
+            (Page::Properties, [object]) => Sheet::form(object),
+            _ => {
+                let mut sheet = Sheet::new(&objects);
+                // the provider names a right after the role which has it
+                if page == Page::Privileges {
+                    sheet.columns[0] = "grantee".to_owned();
+                }
+                sheet
+            }
+        };
+        Content::Rows { sheet, partial }
+    }
+}
+
+/// The columns of a `PRIMARY KEY (a, "B c")` definition as PostgreSQL writes it.
+pub fn key_columns(definition: &str) -> Vec<String> {
+    let Some(list) = definition.strip_prefix("PRIMARY KEY (") else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    let mut name = String::new();
+    let mut quoted = false;
+    let mut chars = list.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                name.push('"');
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            ',' | ')' if !quoted => {
+                names.push(std::mem::take(&mut name));
+                if c == ')' {
+                    break;
+                }
+            }
+            ' ' if !quoted => {}
+            c => name.push(c),
+        }
+    }
+    names
+}

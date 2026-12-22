@@ -1,0 +1,46 @@
+_version: 1
+objects.page.properties: Properties
+objects.page.columns: Columns
+objects.page.keys: Constraints
+objects.page.indexes: Indexes
+objects.page.partitions: Partitions
+objects.page.triggers: Triggers
+objects.page.dependencies: Dependencies
+objects.page.privileges: Permissions
+objects.page.ddl: DDL
+objects.refresh: Refresh
+objects.loading: Loading...
+objects.empty: There are none
+objects.partial: The list is not complete
+objects.denied: No access
+objects.failed: Could not be read
+objects.unsupported: Dependencies are not read by this version yet.
+objects.property.name: Name
+objects.property.property: Property
+objects.property.value: Value
+objects.property.type: Type
+objects.property.owner: Owner
+objects.property.comment: Comment
+objects.property.position: "#"
+objects.property.nullable: Nullable
+objects.property.default: Default
+objects.property.identity: Identity
+objects.property.generated: Generated
+objects.property.definition: Definition
+objects.property.unique: Unique
+objects.property.primary: Primary
+objects.property.valid: Valid
+objects.property.bound: Partition bound
+objects.property.schema: Schema
+objects.property.enabled: Enabled
+objects.property.grantee: Grantee
+objects.property.privilege: Privilege
+objects.property.grantable: With grant option
+objects.property.grantor: Grantor
+objects.property.column: Column
+objects.property.kind: Kind
+objects.property.arguments: Arguments
+objects.property.signature: Signature
+objects.property.language: Language
+objects.title: Object
+objects.disconnected: Connect to the database and open the object again.

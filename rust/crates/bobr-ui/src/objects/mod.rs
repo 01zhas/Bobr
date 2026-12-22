@@ -1,0 +1,23 @@
+//! The properties window of a database object, as the object editor of DBeaver: its
+//! properties, columns, keys, indexes, partitions, triggers, rights and DDL. It only reads.
+
+mod model;
+mod panel;
+pub mod pg;
+mod view;
+
+use bobr_catalog::{Answer, Request, Segment};
+use bobr_core::Error;
+
+pub use model::{Content, ObjectRef, Page, Sheet, key_columns};
+pub use panel::ObjectPanel;
+pub(crate) use panel::register;
+pub use view::ObjectView;
+
+/// Where the window reads from. The calls block and come from a background thread.
+pub trait Source: Send + Sync + 'static {
+    fn load(&self, path: Vec<Segment>, request: Request) -> Answer;
+
+    /// The script which creates the object again.
+    fn ddl(&self, object: &ObjectRef) -> Result<String, Error>;
+}

@@ -10,6 +10,10 @@ on:
       - rust/crates/bobr-core/**
       - rust/crates/bobr-data/**
       - rust/crates/bobr-workspace/**
+      - rust/crates/bobr-catalog/**
+      - rust/crates/bobr-jdbc/**
+      - rust/crates/bobr-providers/**
+      - rust/crates/bobr-sql/**
       - rust-toolchain.toml
       - plugins/org.jkiss.dbeaver.model/icons/**
       - plugins/org.jkiss.dbeaver.ui/icons/**

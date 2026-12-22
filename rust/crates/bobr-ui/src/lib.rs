@@ -8,6 +8,7 @@ pub mod editor;
 pub mod grid;
 pub mod i18n;
 pub mod layout;
+pub mod objects;
 pub mod results;
 pub mod theme;
 pub mod viewers;
