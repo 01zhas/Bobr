@@ -53,6 +53,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAccessor;
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -82,6 +83,7 @@ public class RecordValues {
         numbers(random, count);
         numberParsing(random, count);
         dates(random, count);
+        timestamps(random, count);
         dateParsing(random, count);
         bytes(random);
         nested();
@@ -99,7 +101,7 @@ public class RecordValues {
             new BigDecimal("0.000001"), new BigDecimal("0.0000001"), new BigDecimal("0.5"), new BigDecimal("1.5"), new BigDecimal("2.5"),
             new BigDecimal("0.0005"), new BigDecimal("0.0015"), new BigDecimal("0.0025"), new BigDecimal("-1.0025"), new BigDecimal("0.125"), 0.0625,
             new BigDecimal("-0.0004"), new BigDecimal("0.00049999"), new BigDecimal("0.00099996"), new BigDecimal("999.9999"), new BigDecimal("-999.99950"),
-            0.0, -0.0, 0.1, 1.0, -1.5, 100.0, 0.001, 0.0001, 9.999E-4, 1.0E7, 9999999.999, 1.2345678123456E7, 1.0E23, 2.0E23, 1.7976931348623157E308,
+            0.0, -0.0, 0.1, 1.0, -1.5, 100.0, 0.001, 0.0001, 9.999E-4, 1.0E7, 9999999.999, 1.2345678123456E7, 1.0E23, 2.0E23, 0x1.0p64, 0x1.0p80, 3.6028797018963976E16, 2.2000000000000004E25, 4.75E21, 1.846846137041766E17, 1.7576392467162462E14, 1.7976931348623157E308,
             4.9E-324, 2.2250738585072014E-308, 1.0E-5, 1.0E-16, 5.0E-17, 1.5E-16, 1.0E-17, 1.0E-20, 9.007199254740993E15, 0.1 + 0.2,
             Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
             0.0f, -0.0f, 0.1f, 1.0E-5f, 1.0E10f, 3.4028235E38f, 1.4E-45f, 16777216f, 1.23456795E9f, Float.NaN, Float.NEGATIVE_INFINITY
@@ -118,11 +120,13 @@ public class RecordValues {
     }
 
     private static Object randomNumber(Random random) {
-        return switch (random.nextInt(6)) {
+        return switch (random.nextInt(7)) {
             case 0 -> random.nextLong() >> random.nextInt(64);
             case 1 -> Double.longBitsToDouble(random.nextLong());
             case 2 -> random.nextGaussian() * Math.pow(10, random.nextInt(24) - 12);
             case 3 -> Float.intBitsToFloat(random.nextInt());
+            // from 2^23 to 2^123, where DecimalFormat does not always print the shortest digits
+            case 5 -> Math.scalb(1 + random.nextDouble(), 23 + random.nextInt(100));
             case 4 -> new BigDecimal(BigInteger.valueOf(random.nextInt(2000) - 1000), random.nextInt(12) - 4);
             default -> new BigDecimal(new BigInteger(random.nextInt(126), random), random.nextInt(50) - 5).multiply(BigDecimal.valueOf(random.nextBoolean() ? 1 : -1));
         };
@@ -229,7 +233,7 @@ public class RecordValues {
     private static void dates(Random random, int count) throws IOException {
         ZoneId newYork = ZoneId.of("America/New_York");
         List<Object> values = List.of(
-            LocalDate.of(2024, 2, 29), LocalDate.of(1, 1, 1), LocalDate.of(9999, 12, 31), LocalTime.of(0, 0), LocalTime.of(23, 59, 59, 999_999_999),
+            LocalDate.of(2024, 2, 29), LocalDate.of(1, 1, 1), LocalDate.of(9999, 12, 31), LocalDate.of(12024, 1, 2), LocalDateTime.of(294276, 12, 31, 23, 59, 59), LocalTime.of(0, 0), LocalTime.of(23, 59, 59, 999_999_999),
             LocalTime.of(1, 2, 3), LocalTime.of(1, 2, 0, 1_000), LocalDateTime.of(2024, 3, 10, 2, 30), LocalDateTime.of(1500, 2, 28, 12, 0, 0, 1),
             LocalDateTime.of(2024, 1, 2, 3, 4, 5, 123_456_789), LocalDateTime.of(2024, 1, 2, 3, 4, 5, 120_000_000), LocalDateTime.of(2024, 1, 2, 3, 4, 0, 999_999_999),
             OffsetTime.of(1, 2, 3, 0, ZoneOffset.ofHoursMinutes(5, 30)), OffsetTime.of(1, 2, 3, 4, ZoneOffset.UTC), OffsetTime.of(1, 2, 3, 4, ZoneOffset.ofHoursMinutes(0, -30)),
@@ -268,14 +272,30 @@ public class RecordValues {
             date(patterns[random.nextInt(patterns.length)], random.nextBoolean() ? "" : zones[random.nextInt(zones.length)], value);
         }
         // java.sql.Timestamp, the most common date class of JDBC drivers, crosses with the offset of the JVM zone
-        for (String text : new String[]{"2024-01-02 03:04:05.123456789", "2024-07-01 00:00:00", "1970-01-01 00:00:00", "2024-11-03 01:30:00", "1500-03-01 10:00:00"}) {
-            Timestamp value = Timestamp.valueOf(text);
+        List<Timestamp> timestamps = new ArrayList<>(List.of(Timestamp.valueOf(LocalDateTime.of(12024, 1, 2, 3, 4, 5))));
+        for (String text : new String[]{"2024-01-02 03:04:05.123456789", "2024-07-01 00:00:00", "1970-01-01 00:00:00", "2024-11-03 01:30:00", "1500-03-01 10:00:00", "9999-12-31 23:59:59.999"}) {
+            timestamps.add(Timestamp.valueOf(text));
+        }
+        for (Timestamp value : timestamps) {
             for (String pattern : new String[]{DATE, TIME, TIMESTAMP, TIMESTAMP_TZ, TIMESTAMP_NANO}) {
                 date(pattern, "", value);
                 if (value.getYear() > 0) {
                     date(pattern, "Asia/Almaty", value);
                 }
             }
+        }
+    }
+
+    /** ExtendedDateFormat inserts the fraction at its place in the pattern, whatever the length of the other fields. */
+    private static void timestamps(Random random, int count) throws IOException {
+        String[] patterns = {
+            DATE, TIME, TIMESTAMP, TIMESTAMP_TZ, TIMESTAMP_NANO, "''" + TIMESTAMP + "''", "d.M.yy H:mm:ss.SSS", "yyyyMMddHHmmssSSSSSS", "SSS s m H", "'It''s \u0433\u043e\u0434' yyyy.SSS",
+            "'TIMESTAMP '''yyyy-MM-dd H:mm:ss.SSSSSS''", "yyyy-MM-dd HH:mm:ss XXX SSS", "XXX SSS", "M/d/y",
+        };
+        for (int i = 0; i < count + 100; i++) {
+            Timestamp value = Timestamp.valueOf(LocalDateTime.of(1 + random.nextInt(random.nextInt(4) == 0 ? 200000 : 3000), 1 + random.nextInt(12), 1 + random.nextInt(28),
+                random.nextInt(24), random.nextInt(60), random.nextInt(60), randomNanos(random)));
+            date(patterns[i % patterns.length], "", value);
         }
     }
 
@@ -305,7 +325,8 @@ public class RecordValues {
         } catch (Exception e) {
             result = ERROR;
         }
-        line("date", pattern, zone, encode(value), result);
+        // Without a zone DateTimeDataFormatter gives a Timestamp to ExtendedDateFormat
+        line(value instanceof Timestamp && zone.isEmpty() ? "sql-timestamp" : "date", pattern, zone, encode(value), result);
     }
 
     private static void dateParsing(Random random, int count) throws IOException {

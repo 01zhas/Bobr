@@ -292,7 +292,12 @@ impl fmt::Display for UtcOffset {
 /// Numeric fields only: `y M d H m s S`, offsets `Z xx xxx XX XXX`, quoted and plain separators.
 /// Names of months, 12-hour time, `n` and optional sections are refused, never skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pattern(Vec<Token>);
+pub struct Pattern {
+    tokens: Vec<Token>,
+    /// Where the fraction goes in the finished text, in UTF-16 units. Only for
+    /// [`Pattern::for_sql_timestamp`].
+    fraction_start: Option<usize>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Token {
@@ -347,7 +352,47 @@ impl Pattern {
         if !literal.is_empty() {
             tokens.push(Token::Literal(literal));
         }
-        Ok(Self(tokens))
+        Ok(Self {
+            tokens,
+            fraction_start: None,
+        })
+    }
+
+    /// The pattern for a `java.sql.Timestamp` when the settings have no time zone.
+    ///
+    /// DBeaver prints these values with its `ExtendedDateFormat`. It puts no `+` before a year
+    /// above 9999. It also inserts the fraction at the place it has in the pattern, so after a
+    /// field that is longer than in the pattern the fraction lands too early: `H:mm:ss.SSS`
+    /// gives `10:00:00123.`. [`Pattern::parse`] does not read such texts.
+    pub fn for_sql_timestamp(pattern: &str) -> Result<Self, Error> {
+        let parsed = Self::new(pattern)?;
+        let count = |wanted: char| {
+            let fields = parsed.tokens.iter();
+            fields
+                .filter(|token| matches!(token, Token::Field(field, _) if *field == wanted))
+                .count()
+        };
+        if count('x') > 0 || count('S') > 1 {
+            return Err(invalid("The date pattern has an unsupported field"));
+        }
+        // Quotes do not reach the text: two of a quoted part, one of a pair of quotes
+        let (mut start, mut quotes, mut quoted_at) = (0, 0, None);
+        for c in pattern.chars() {
+            match (c, quoted_at) {
+                ('\'', None) => quoted_at = Some(start),
+                ('\'', Some(open)) => {
+                    quotes += if start == open + 1 { 1 } else { 2 };
+                    quoted_at = None;
+                }
+                ('S', None) => break,
+                _ => {}
+            }
+            start += c.len_utf16();
+        }
+        Ok(Self {
+            fraction_start: Some(start - quotes),
+            ..parsed
+        })
     }
 
     /// Formats a date or time. `zone` is the zone from the user's settings.
@@ -375,7 +420,8 @@ impl Pattern {
         };
         let missing = || invalid("The value has no field that the date pattern asks for");
         let mut out = String::new();
-        for token in &self.0 {
+        let mut fraction = None;
+        for token in &self.tokens {
             let (field, count) = match token {
                 Token::Literal(text) => {
                     out.push_str(text);
@@ -422,10 +468,26 @@ impl Pattern {
                 }
             };
             // Tells the years 12024 and 1202 with a digit after it apart, and lets `parse` read it
-            if field == 'y' && count >= 4 && number >= 10_u32.pow(count as u32) {
+            if self.fraction_start.is_none()
+                && field == 'y'
+                && count >= 4
+                && number >= 10_u32.pow(count as u32)
+            {
                 out.push('+');
             }
-            out.push_str(&format!("{number:0count$}"));
+            let text = format!("{number:0count$}");
+            if field == 'S' && self.fraction_start.is_some() {
+                fraction = Some(text);
+            } else {
+                out.push_str(&text);
+            }
+        }
+        if let (Some(start), Some(fraction)) = (self.fraction_start, fraction) {
+            let index = (0..=out.len())
+                .filter(|index| out.is_char_boundary(*index))
+                .find(|index| out[..*index].encode_utf16().count() == start)
+                .ok_or_else(|| invalid("The date pattern puts the fraction outside the text"))?;
+            out.insert_str(index, &fraction);
         }
         Ok(out)
     }
@@ -443,7 +505,7 @@ impl Pattern {
     fn read(&self, mut text: &str) -> Option<Value> {
         let (mut year, mut month, mut day, mut hour) = (None, None, None, None);
         let (mut minute, mut second, mut nanosecond, mut offset) = (0, 0, 0, None);
-        for (index, token) in self.0.iter().enumerate() {
+        for (index, token) in self.tokens.iter().enumerate() {
             let (field, count) = match token {
                 Token::Literal(literal) => {
                     text = text.strip_prefix(literal.as_str())?;
@@ -456,7 +518,7 @@ impl Pattern {
                 continue;
             }
             // yyyyMMdd: the fields right after the year keep their digits
-            let reserved: usize = self.0[index + 1..]
+            let reserved: usize = self.tokens[index + 1..]
                 .iter()
                 .map_while(|token| match token {
                     Token::Field('Z' | 'x' | 'X', _) | Token::Literal(_) => None,

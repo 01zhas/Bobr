@@ -99,9 +99,14 @@ fn run(fields: &[String]) -> String {
                 _ => NumberKind::Double,
             },
         )),
-        ["date", pattern, zone, value] => {
+        [kind @ ("date" | "sql-timestamp"), pattern, zone, value] => {
             let zone = (!zone.is_empty()).then(|| TimeZone::named(zone).unwrap());
-            Pattern::new(pattern)
+            let pattern = if kind == "date" {
+                Pattern::new(pattern)
+            } else {
+                Pattern::for_sql_timestamp(pattern)
+            };
+            pattern
                 .unwrap()
                 .format(&decode(value), zone.as_ref())
                 .unwrap_or(ERROR.into())
@@ -128,48 +133,25 @@ fn run(fields: &[String]) -> String {
     }
 }
 
-/// `DecimalFormat` takes the digits of a large `double` or `float` from an old algorithm of the JDK,
-/// which prints `1.0E23` as `99999999999999990000000`. Rust prints the shortest digits. Such a pair
-/// is a known difference only if both texts are the same binary number and Rust is not longer.
-fn same_large_number(fields: &[String], java: &str, rust: &str) -> bool {
-    if fields[..2] != ["native", "plain"] {
-        return false;
-    }
-    let significant = |text: &str| text.trim_end_matches('0').len();
-    let same = match decode(&fields[2]) {
-        Value::Double(value) => [java, rust].iter().all(|text| text.parse() == Ok(value)),
-        Value::Float(value) => [java, rust]
-            .iter()
-            .all(|text| text.parse() == Ok(f64::from(value))),
-        _ => false,
-    };
-    same && significant(rust) <= significant(java)
-}
-
 #[test]
 fn matches_java() {
     let long = std::env::var("BOBR_VALUE_CASES").ok();
     let cases = fs::read_to_string(long.as_deref().unwrap_or(FIXTURE)).unwrap();
     let mut failures = Vec::new();
-    let (mut count, mut known) = (0, 0);
+    let mut count = 0;
     for line in cases.lines() {
         let mut fields: Vec<_> = line.split('\t').map(unescape).collect();
         let expected = fields.pop().unwrap();
         let actual = run(&fields);
         count += 1;
-        if actual != expected && same_large_number(&fields, &expected, &actual) {
-            known += 1;
-        } else if actual != expected {
+        if actual != expected {
             failures.push(format!(
                 "{fields:?}\n  java {expected:?}\n  rust {actual:?}"
             ));
         }
     }
-    println!("{count} cases, {known} known differences");
+    println!("{count} cases");
     assert!(count > 1000, "Only {count} cases");
-    if long.is_none() {
-        assert_eq!(known, 2, "The number of known differences has changed");
-    }
     assert!(
         failures.is_empty(),
         "{} of {count} cases differ:\n{}",
@@ -335,6 +317,9 @@ fn unsupported_patterns_are_refused() {
         "yyyyyyyyyy",
     ] {
         assert!(Pattern::new(pattern).is_err(), "{pattern}");
+    }
+    for pattern in ["MMM", "HH:mm xx", "SSS ss.SSS"] {
+        assert!(Pattern::for_sql_timestamp(pattern).is_err(), "{pattern}");
     }
 }
 

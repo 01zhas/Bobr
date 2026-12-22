@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bobr_core::Error;
+use num_bigint::BigUint;
 
 use crate::{Value, invalid};
 
@@ -86,7 +87,19 @@ impl Value {
         }
         if value.abs() >= 1.0 {
             // At most 17 significant digits, so there is nothing to round
-            return Some(value.to_string());
+            return Some(if value.fract() == 0.0 {
+                decimal_format_integer(value)
+            } else {
+                // The digits closest to the number, the even one on a tie
+                let shortest = value.to_string();
+                let digits = shortest.split_once('.').map_or(0, |(_, f)| f.len());
+                let closest = format!("{value:.digits$}");
+                if closest.parse() == Ok(value) {
+                    closest
+                } else {
+                    shortest
+                }
+            });
         }
         let text = format!("{value:.digits$}");
         Some(text.trim_end_matches('0').trim_end_matches('.').to_owned())
@@ -126,6 +139,48 @@ fn float_digits(value: f32) -> String {
         closest
     } else {
         shortest
+    }
+}
+
+/// A whole number of at least 1 as `DecimalFormat` prints it: not always the shortest digits,
+/// `1e23` is `99999999999999990000000`. The text reads back as the same number.
+///
+/// The rules were found by comparing outputs, see the long check in `README.md`.
+fn decimal_format_integer(value: f64) -> String {
+    let sign = if value < 0.0 { "-" } else { "" };
+    let value = value.abs();
+    // The number is between 2^exponent and 2^(exponent + 1)
+    let exponent = (value.to_bits() >> 52) as u32 - 1023;
+    let ten = BigUint::from(10_u8);
+    if exponent < 63 {
+        // All digits, except the last ones that are far below the precision of the number
+        let number = value as u64;
+        let zeroes = 2_u64.pow(exponent.saturating_sub(54)).ilog10();
+        let unit = 10_u64.pow(zeroes);
+        return format!("{sign}{}", (number + unit / 2) / unit * unit);
+    }
+    // The fewest digits that are strictly closer to the number than half the distance to the next
+    // `double`, or to the previous one for a power of two, where it is nearer
+    let number: BigUint = format!("{value:.0}").parse().expect("Digits are a number");
+    let power_of_two = value.to_bits().trailing_zeros() >= 52;
+    let half = BigUint::from(1_u8) << (exponent - 53 - u32::from(power_of_two));
+    let mut zeroes = number.to_string().len() as u32 - 1;
+    loop {
+        let unit = ten.pow(zeroes);
+        let (kept, rest) = (&number / &unit, &number % &unit);
+        let down = rest < half;
+        let mut up = &rest + &half > unit;
+        // A `long` overflows in the JDK at this one exponent and digit
+        if exponent == 84 && zeroes == 9 {
+            up &= (&rest + &half) * 5_u64.pow(17) < BigUint::from(1_u8) << 71;
+        }
+        if !down && !up {
+            zeroes -= 1;
+            continue;
+        }
+        let twice: BigUint = &rest * 2_u8;
+        let up = up && (!down || twice > unit || twice == unit && kept.bit(0));
+        return format!("{sign}{}", (kept + u8::from(up)) * unit);
     }
 }
 
