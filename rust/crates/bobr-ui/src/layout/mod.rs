@@ -6,6 +6,7 @@ pub mod data;
 pub mod panels;
 pub mod status;
 mod terminal;
+mod titlebar;
 pub mod toolbar;
 pub mod value;
 pub(crate) mod window;

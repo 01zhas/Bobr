@@ -49,6 +49,8 @@ fn main() -> ExitCode {
             layout::init(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(MainWindow::saved_bounds(&data, cx))),
+                // Wayland desktops group windows and find the icon by it
+                app_id: Some("bobr".into()),
                 ..Default::default()
             };
             cx.on_window_closed(|cx, _| cx.quit()).detach();

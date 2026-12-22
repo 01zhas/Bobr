@@ -186,7 +186,7 @@ cargo run --release --locked --example editor -- --measure script.sql   # зад
 
 ## Границы
 
-- Проверяется только Linux. Windows, macOS и вид один в один с CE отложены на последний этап (решение Olzhas 22.12.2026). Wayland, экранный диктор, IME и смена монитора не проверялись (BOBR-187).
+- Проверяется только Linux. Windows, macOS и вид один в один с CE отложены на последний этап (решение Olzhas 22.12.2026). Wayland проверяется сценарием `wayland-check.sh` (результат в `docs/bobr/qa/wayland.md`). Экранный диктор, IME и смена монитора не проверялись (BOBR-187).
 - В тёмной теме фоны, рамки и текст измерены по CE, цвета подсветки SQL взяты из `plugins/org.jkiss.dbeaver.ui.editors.sql/css/e4-dark-sql-editor.css`. Цвет выделения задаёт тема GTK, он не измерен.
 - Масштаб задаётся размером шрифта, значки растут вместе с ним. Размеры, заданные в пикселях, не растут.
 - `.github/workflows/bobr-ui.yml` проверяет crate на Linux.

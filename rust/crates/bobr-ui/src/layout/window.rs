@@ -884,7 +884,8 @@ fn apply(settings: &Settings, window: &mut Window, cx: &mut App) {
 }
 
 impl Render for MainWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let close = cx.listener(|this, _, window, cx| this.quit(&Quit, window, cx));
         v_flex()
             .id("main-window")
             .key_context(CONTEXT)
@@ -925,6 +926,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::auto_commit))
             .on_action(cx.listener(Self::manual_commit))
             .on_action(cx.listener(Self::new_connection))
+            .children(super::titlebar::client(window, close))
             .child(div().h_7().w_full().child(self.menu_bar.clone()))
             .child(toolbar(
                 &self.session_shown(cx),
