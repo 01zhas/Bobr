@@ -1303,6 +1303,7 @@ impl MainWindow {
         if open.is_none() {
             table.finish();
         }
+        let again = matches!(into, Into::Again(..));
         let sql = match into {
             Into::Again(_, base) => base.clone(),
             _ => sql,
@@ -1316,6 +1317,9 @@ impl MainWindow {
         let types = columns.iter().map(|(_, kind)| kind.clone()).collect();
         let more = open.is_some();
         let grid = view.update(cx, |view, cx| {
+            if !again {
+                view.new_statement(window, cx);
+            }
             let grid = view.show(Grid::new(table, names), elapsed, !writable, window, cx);
             view.set_source(sql.clone(), types, cx);
             grid
@@ -1684,7 +1688,15 @@ impl MainWindow {
                 self.fetch(number, false, window, cx)
             }
             ResultsEvent::FetchAll => self.fetch(number, true, window, cx),
-            ResultsEvent::Refresh => self.query_again(number, String::new(), window, cx),
+            ResultsEvent::Refresh => {
+                let condition = self
+                    .console
+                    .tab(number)
+                    .and_then(|tab| tab.view.upgrade())
+                    .map(|view| view.read(cx).condition().to_owned())
+                    .unwrap_or_default();
+                self.query_again(number, condition, window, cx)
+            }
             ResultsEvent::Filter(condition) => {
                 self.query_again(number, condition.clone(), window, cx)
             }
@@ -2033,11 +2045,19 @@ impl MainWindow {
         let (Some(sql), on, owner) = (tab.sql.clone(), tab.generation, tab.owner.clone()) else {
             return;
         };
-        let text = if condition.trim().is_empty() {
-            sql.clone()
-        } else {
-            // On lines of their own, so that a comment at the end of either does not eat the rest
-            format!("SELECT * FROM (\n{sql}\n) AS bobr_filter WHERE (\n{condition}\n)")
+        let order = tab
+            .view
+            .upgrade()
+            .map(|view| view.read(cx).order_by())
+            .unwrap_or_default();
+        // On lines of their own, so that a comment at the end of either does not eat the rest
+        let inner = sql.trim_end_matches(|c: char| c == ';' || c.is_whitespace());
+        let text = match (condition.trim().is_empty(), order.is_empty()) {
+            (true, true) => sql.clone(),
+            (true, false) => format!("SELECT * FROM (\n{inner}\n) AS bobr_filter{order}"),
+            (false, _) => {
+                format!("SELECT * FROM (\n{inner}\n) AS bobr_filter WHERE (\n{condition}\n){order}")
+            }
         };
         let end = text.encode_utf16().count();
         // As one statement: a selection of the whole text. Refreshing again filters the statement

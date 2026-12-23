@@ -161,7 +161,33 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(rows(cx, &main).len(), 3);
+    dispatch(cx, window, commands::Rollback);
 
+    // With rows still to come the database orders them, and the value of a cell filters them
+    script(cx, window, "select * from generate_series(1, 450);");
+    cx.update_window(window, |_, window, cx| {
+        let view = main.read(cx).result_views(cx).remove(0);
+        view.update(cx, |view, cx| {
+            view.toggle_settings(cx);
+            view.set_column(0, true, Some(true), "", window, cx);
+            view.apply_settings(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(rows(cx, &main).len(), 200);
+    assert_eq!(rows(cx, &main)[0], ["Int(450)"]);
+    cx.update_window(window, |_, window, cx| {
+        let view = main.read(cx).result_views(cx).remove(0);
+        let grid = view.read(cx).grid().unwrap().clone();
+        grid.update(cx, |grid, cx| {
+            grid.update(cx, |d| d.grid.select(Place { row: 1, column: 0 }))
+        });
+        view.update(cx, |view, cx| view.filter_by(false, window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(rows(cx, &main), [["Int(449)"]]);
     dispatch(cx, window, commands::Rollback);
 
     // Rows of one table are edited in the grid and written by the primary key

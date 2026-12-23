@@ -120,7 +120,7 @@ pub struct GridDelegate {
     pub rules: Vec<SortRule>,
     widths: Vec<Pixels>,
     /// The column the rows are sorted by, and whether descending.
-    sorted: Option<(usize, bool)>,
+    pub sorted: Option<(usize, bool)>,
     /// Grows with each change of rows or columns.
     pub revision: u64,
     /// Cells built so far, to check that only those in the window are.

@@ -1,6 +1,7 @@
 //! The filter settings of a result, as the dialog of DBeaver: which columns are shown, how the
 //! loaded rows are ordered and a condition per column. Also the hints of the condition field.
 
+use bobr_data::Value;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Window};
@@ -69,6 +70,22 @@ pub fn condition(columns: &[(&str, &str)]) -> String {
         })
         .collect();
     parts.join(" AND ")
+}
+
+/// The condition which keeps the rows with this value of the column, or with `exclude` all
+/// others. `None` for a value which has no text to compare with.
+pub fn value_condition(name: &str, value: &Value, exclude: bool) -> Option<String> {
+    let name = name.replace('"', "\"\"");
+    let test = match value {
+        Value::Null if exclude => "IS NOT NULL".to_owned(),
+        Value::Null => "IS NULL".to_owned(),
+        Value::Bytes(_) => return None,
+        value => {
+            let operator = if exclude { "IS DISTINCT FROM" } else { "=" };
+            format!("{operator} '{}'", value.text()?.replace('\'', "''"))
+        }
+    };
+    Some(format!("(\"{name}\" {test})"))
 }
 
 /// What may follow the last word of `text`: columns and keywords which begin with it. Each hint

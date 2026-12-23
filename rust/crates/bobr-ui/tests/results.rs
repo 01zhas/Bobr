@@ -9,7 +9,7 @@ use bobr_data::{Table, Value};
 use bobr_ui::grid::{Grid, GridView, Place};
 use bobr_ui::layout::value::ValuePanel;
 use bobr_ui::results::panels::{Area, Rows};
-use bobr_ui::results::{ResultsEvent, ResultsView, condition, hints};
+use bobr_ui::results::{ResultsEvent, ResultsView, condition, hints, value_condition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px, size};
 
@@ -290,4 +290,62 @@ fn profile_and_chart_ask_nothing_until_told(cx: &mut TestAppContext) {
             .iter()
             .all(|e| !matches!(e, ResultsEvent::Side { .. }))
     );
+}
+
+#[test]
+fn a_condition_of_the_value_of_a_cell() {
+    let text = Value::Text("it's".to_owned());
+    assert_eq!(
+        value_condition("a\"b", &text, false).unwrap(),
+        "(\"a\"\"b\" = 'it''s')"
+    );
+    assert_eq!(
+        value_condition("n", &Value::Int(2), true).unwrap(),
+        "(\"n\" IS DISTINCT FROM '2')"
+    );
+    assert_eq!(
+        value_condition("n", &Value::Null, false).unwrap(),
+        "(\"n\" IS NULL)"
+    );
+    assert_eq!(
+        value_condition("n", &Value::Null, true).unwrap(),
+        "(\"n\" IS NOT NULL)"
+    );
+}
+
+#[gpui_kit::test]
+fn a_result_which_is_not_all_loaded_is_ordered_by_the_database(cx: &mut TestAppContext) {
+    let (window, results, events) = open(cx);
+    let grid = show(cx, window, &results);
+    cx.update_window(window, |_, _, cx| {
+        grid.update(cx, |view, cx| view.update(cx, |d| d.more = true));
+        results.update(cx, |view, cx| {
+            view.set_source("select n, text from t".to_owned(), Vec::new(), cx)
+        });
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        results.update(cx, |view, cx| {
+            view.toggle_settings(cx);
+            view.set_column(1, true, Some(true), "", window, cx);
+            view.apply_settings(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    // the grid asks for the rows to come on its own
+    let asked: Vec<ResultsEvent> = events
+        .borrow()
+        .iter()
+        .filter(|event| matches!(event, ResultsEvent::Filter(_)))
+        .cloned()
+        .collect();
+    assert_eq!(asked, [ResultsEvent::Filter(String::new())]);
+    cx.update(|cx| assert_eq!(results.read(cx).order_by(), "\nORDER BY 2 DESC"));
+    // another statement starts without the order
+    cx.update_window(window, |_, window, cx| {
+        results.update(cx, |view, cx| view.new_statement(window, cx));
+        assert_eq!(results.read(cx).order_by(), "");
+    })
+    .unwrap();
 }

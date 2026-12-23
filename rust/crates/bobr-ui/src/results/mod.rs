@@ -37,7 +37,7 @@ use crate::transfer::export::repeatable;
 
 use panels::{Area, Rows, SideQuery};
 use settings::Settings;
-pub use settings::{condition, hints};
+pub use settings::{condition, hints, value_condition};
 
 /// The name of the panel in the layout file.
 pub const PANEL: &str = "results";
@@ -79,6 +79,16 @@ fn generate_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    let mut menu = menu;
+    for (key, exclude) in [
+        ("results.filter_value", false),
+        ("results.exclude_value", true),
+    ] {
+        let view = view.clone();
+        menu = menu.item(PopupMenuItem::new(tr(key)).on_click(move |_, window, cx| {
+            _ = view.update(cx, |view, cx| view.filter_by(exclude, window, cx));
+        }));
+    }
     menu.submenu(
         tr("navigator.generate_sql"),
         window,
@@ -123,6 +133,10 @@ pub struct ResultsView {
     /// The query the result came from and the type of each column, as the owner told.
     source: Option<String>,
     types: Vec<String>,
+    /// The columns the database orders the result by.
+    order: Vec<(usize, bool)>,
+    /// The order of the grid as last seen, to tell a click of a header.
+    sorted: Option<(usize, bool)>,
     /// Grows with each result shown, so that panels do not mix two of them.
     serial: u64,
     /// The panels made so far, by id.
@@ -187,6 +201,8 @@ impl ResultsView {
             settings: None,
             source: None,
             types: Vec::new(),
+            order: Vec::new(),
+            sorted: None,
             serial: 0,
             panels: HashMap::new(),
             side: HashMap::new(),
@@ -217,6 +233,13 @@ impl ResultsView {
         // The Value panel follows the cursor; scrolling notifies too, so only a new value is sent
         let mut cell = None;
         cx.observe(&grid, move |this, view, cx| {
+            let sorted = view.read(cx).state.read(cx).delegate().sorted;
+            if sorted != this.sorted {
+                this.sorted = sorted;
+                if this.order_on_server(sorted.into_iter().collect(), cx) {
+                    cx.emit(ResultsEvent::Filter(this.history[this.at].clone()));
+                }
+            }
             let grid = &view.read(cx).state.read(cx).delegate().grid;
             let at = grid.selection.as_ref().and_then(|selection| {
                 let (row, column) = grid.cell(selection.cursor)?;
@@ -244,6 +267,7 @@ impl ResultsView {
         .detach();
         crate::layout::value::select_cell(None, None, cx);
         self.grid = Some(grid.clone());
+        self.sorted = None;
         self.source = None;
         self.types.clear();
         self.serial += 1;
@@ -267,6 +291,12 @@ impl ResultsView {
             grid.update(cx, |view, cx| {
                 view.update(cx, |delegate| delegate.grid.geometry = geometry)
             });
+        }
+        // the header shows the order the database applied
+        if let (Some(key), Some(grid)) = (self.order.first().copied(), &self.grid) {
+            self.sorted = Some(key);
+            let sorted = self.sorted;
+            grid.update(cx, |view, cx| view.update(cx, |d| d.sorted = sorted));
         }
         self.source = Some(sql);
         self.types = types;
@@ -328,6 +358,81 @@ impl ResultsView {
         }
     }
 
+    /// Keeps the order for the next run when the database has to apply it: rows are still to
+    /// come, or they were ordered by it before. `true` when the query has to run again.
+    fn order_on_server(&mut self, keys: Vec<(usize, bool)>, cx: &App) -> bool {
+        let more = self
+            .grid
+            .as_ref()
+            .is_some_and(|g| g.read(cx).state.read(cx).delegate().more);
+        if !self.source.as_deref().is_some_and(repeatable) || !more && self.order.is_empty() {
+            return false;
+        }
+        let changed = keys != self.order;
+        self.order = keys;
+        changed
+    }
+
+    /// Drops the conditions and the order, which belonged to the statement shown before.
+    pub fn new_statement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history = vec![String::new()];
+        self.at = 0;
+        self.order.clear();
+        self.condition
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// The condition in use, empty for none.
+    pub fn condition(&self) -> &str {
+        &self.history[self.at]
+    }
+
+    /// The `ORDER BY` of the query which asks for the result again, by the places of the columns.
+    pub fn order_by(&self) -> String {
+        let parts: Vec<String> = self
+            .order
+            .iter()
+            .map(|&(column, descending)| {
+                let direction = if descending { " DESC" } else { "" };
+                format!("{}{direction}", column + 1)
+            })
+            .collect();
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!("\nORDER BY {}", parts.join(", "))
+        }
+    }
+
+    /// Adds a condition on the value under the cursor, or one which leaves it out.
+    pub fn filter_by(&mut self, exclude: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(grid) = &self.grid else {
+            return;
+        };
+        let grid = &grid.read(cx).state.read(cx).delegate().grid;
+        let Some((column, value)) = grid.selection.as_ref().and_then(|selection| {
+            let (row, column) = grid.cell(selection.cursor)?;
+            let value = grid.table.row(row)?.swap_remove(column);
+            Some((column, grid.readable(column, value)))
+        }) else {
+            return;
+        };
+        let name = &grid.columns.names[column];
+        let Some(added) = value_condition(name, &value, exclude) else {
+            return;
+        };
+        let current = self.history[self.at].trim();
+        let condition = if current.is_empty() {
+            added
+        } else {
+            format!("({current}\n) AND {added}")
+        };
+        self.condition.update(cx, |input, cx| {
+            input.set_value(condition.clone(), window, cx)
+        });
+        self.apply(condition, cx);
+    }
+
     /// `SQLQueryTransformerCount`: the statement is run again, so only one which reads.
     fn count_query(&self) -> Option<String> {
         let sql = self.source.as_deref().filter(|sql| repeatable(sql))?;
@@ -380,6 +485,13 @@ impl ResultsView {
     /// columns when they differ from those in use.
     pub fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.arrange(cx);
+        let keys: Vec<(usize, bool)> = self
+            .settings
+            .iter()
+            .flat_map(|settings| settings.columns.iter().enumerate())
+            .filter_map(|(at, column)| column.order.map(|descending| (at, descending)))
+            .collect();
+        let reorder = self.order_on_server(keys, cx);
         let Some(settings) = &self.settings else {
             return;
         };
@@ -400,6 +512,8 @@ impl ResultsView {
             self.condition
                 .update(cx, |input, cx| input.set_value(built.clone(), window, cx));
             self.apply(built, cx);
+        } else if reorder {
+            cx.emit(ResultsEvent::Filter(self.history[self.at].clone()));
         }
     }
 
