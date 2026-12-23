@@ -17,6 +17,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
+mod analyze;
 mod console;
 mod generate;
 mod history;
@@ -1466,6 +1467,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::switch_panel))
             .on_action(cx.listener(Self::turn_results))
             .on_action(cx.listener(Self::explain_plan))
+            .on_action(cx.listener(Self::explain_analyze))
             .on_action(cx.listener(Self::query_history))
             .on_action(cx.listener(Self::commit))
             .on_action(cx.listener(Self::rollback))

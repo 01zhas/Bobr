@@ -610,7 +610,11 @@ impl MainWindow {
     }
 
     /// The open connection of the script tab.
-    fn open_for(&self, editor: Option<&Entity<EditorPanel>>, cx: &App) -> Option<Arc<Active>> {
+    pub(super) fn open_for(
+        &self,
+        editor: Option<&Entity<EditorPanel>>,
+        cx: &App,
+    ) -> Option<Arc<Active>> {
         Self::open_of(self.name_of(editor, cx).as_deref(), editor, cx)
     }
 
@@ -1504,7 +1508,7 @@ impl MainWindow {
     }
 
     /// The one statement under the cursor or selected.
-    fn statement(&mut self, cx: &mut Context<Self>) -> Option<String> {
+    pub(super) fn statement(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let editor = Self::active_editor(cx)?;
         let state = editor.read(cx).state.read(cx);
         let text = state.value().to_string();

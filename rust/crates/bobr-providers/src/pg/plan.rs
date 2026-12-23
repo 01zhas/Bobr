@@ -211,6 +211,15 @@ fn read(
         .ok_or_else(|| Error::new(ErrorCode::Database, "The query plan could not be read"))
 }
 
+/// What [`analyze_sql`] puts before the statement.
+pub const ANALYZE: &str = "explain (analyze, buffers, format json) ";
+
+/// The text which runs `sql`, one complete statement, and tells its plan with the real times. A
+/// shell which sends it itself has to roll back what the statement changed.
+pub fn analyze_sql(sql: &str) -> Result<String, Error> {
+    Ok(format!("{ANALYZE}{}", single(sql)?))
+}
+
 /// The plan of `sql`. With `analyze` the statement really runs and is then rolled back, with a
 /// savepoint inside the transaction of the user or a transaction of its own when `auto_commit`
 /// says that there is none. Sequences and effects outside the database are not rolled back.
@@ -227,7 +236,7 @@ pub fn explain(
         let sql = format!("explain (format json) {statement}");
         return read(worker, session, sql, timeout);
     }
-    let sql = format!("explain (analyze, buffers, format json) {statement}");
+    let sql = format!("{ANALYZE}{statement}");
     let switch = |on| {
         move |request, session| Message::AutoCommit {
             request,

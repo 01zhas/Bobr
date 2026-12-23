@@ -320,6 +320,31 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     script(cx, window, "select count(*) from t");
     assert_eq!(rows(cx, &main), [["Int(2)"]]);
 
+    // Explain analyze runs the statement after a question and takes its changes back
+    cx.simulate_keystrokes(window, "secondary-a");
+    cx.simulate_input(window, "delete from t");
+    let has_dialog = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| window.has_active_dialog(cx))
+            .unwrap()
+    };
+    dispatch(cx, window, commands::ExplainAnalyze);
+    assert!(has_dialog(cx));
+    dispatch(
+        cx,
+        window,
+        gpui_kit::base::actions::Confirm { secondary: false },
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(has_dialog(cx), "the plan is shown");
+    press(cx, window, "escape");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    script(cx, window, "select count(*) from t");
+    assert_eq!(rows(cx, &main), [["Int(2)"]]);
+
     let history = fs::read_to_string(root.join("history.jsonl")).unwrap();
     assert!(history.contains("select nothing"), "{history}");
     dispatch(cx, window, commands::QueryHistory);

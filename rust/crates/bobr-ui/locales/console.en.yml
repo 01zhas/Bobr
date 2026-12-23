@@ -32,6 +32,8 @@ console.no_key: "These rows cannot be written: the table has no primary key amon
 console.quit_rows: "The changes of the result will be lost"
 command.execute_new_tab: "Execute in a new result tab"
 command.explain: "Explain execution plan"
+command.analyze: "Explain analyze"
+console.analyze_text: "The statement is run and then rolled back. Sequences and effects outside the database stay."
 command.history: "Query history"
 console.server: "Server output"
 console.one_statement: "Select one statement"
