@@ -90,6 +90,7 @@ impl MainWindow {
             grid: Some(grid),
             sql: sql.filter(|sql| repeatable(sql)),
             more,
+            schema: None,
             name: "export".to_owned(),
         };
         self.open_export(from, None, generation, window, cx);
@@ -113,6 +114,7 @@ impl MainWindow {
                 grid: None,
                 sql: Some(format!("SELECT * FROM {table}")),
                 more: false,
+                schema: Some(object.schema),
                 name: object.name,
             };
             return self.open_export(from, object.database, generation, window, cx);
@@ -250,6 +252,10 @@ impl MainWindow {
             }
             let mut report = match export::Query::start(&mut connection, sql, &canceled) {
                 Ok(mut query) => {
+                    let mut job = job;
+                    if let export::Written::Other { context, .. } = &mut job.format {
+                        context.json_columns = query.json.clone();
+                    }
                     let report = export::write(&job, &mut query, &progress);
                     query.close();
                     report

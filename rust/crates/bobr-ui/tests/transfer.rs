@@ -149,6 +149,43 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 
+    // Another format, kept as a template which brings it back
+    let json = root.join("out.json");
+    for save in [true, false] {
+        emit(cx, &main, ResultsEvent::Export);
+        let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
+        cx.update_window(window, |_, window, cx| {
+            form.update(cx, |form, cx| {
+                if save {
+                    form.choose_format("JSON", window, cx);
+                    form.save_template("as json", cx);
+                } else {
+                    form.choose_format("CSV", window, cx);
+                    form.apply_template("as json", window, cx);
+                    form.set_path(&json.to_string_lossy(), window, cx);
+                    form.set_scope(Scope::Loaded, cx);
+                    form.start(cx);
+                }
+            });
+            if save {
+                gpui_kit::component::WindowExt::close_dialog(window, cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&json).expect("the JSON file")).unwrap();
+    assert_eq!(
+        written["export"].as_array().map(Vec::len),
+        Some(source.len())
+    );
+    cx.update_window(window, |_, window, cx| {
+        gpui_kit::component::WindowExt::close_dialog(window, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+
     // Into the second table, through its dialog
     cx.update_window(window, |_, window, cx| {
         main.update(cx, |main, cx| {

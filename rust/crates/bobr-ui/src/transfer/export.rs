@@ -1,6 +1,7 @@
 //! Export of the rows of a result: the loaded or the selected ones as they are on the screen, or
 //! all of them by running the query again.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -12,7 +13,8 @@ use bobr_sql::analysis::{Grammar, parse};
 use bobr_sql::ast::{SetExpr, Statement};
 use bobr_sql::script::Outcome;
 use bobr_transfer::csv::{CsvExport, ExportOptions, HeaderPosition, bom};
-use bobr_transfer::{Column, Destination, Options, Source, run};
+use bobr_transfer::formats::{self, Kind};
+use bobr_transfer::{Column, Destination, Format, Options, Source, run};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
@@ -21,7 +23,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, EventEmitter, Window, div};
 use serde_json::json;
 
-use super::{ENCODINGS, Job, Progress, State, choice, encoding, keep, load, row, running_text};
+use super::{
+    ENCODINGS, Job, Progress, State, choice, encoding, keep, keep_template, load, row,
+    running_text, steps, templates,
+};
 use crate::grid::Grid;
 use crate::i18n::tr;
 
@@ -134,6 +139,8 @@ fn failed(outcome: Outcome) -> Option<Error> {
 pub struct Query<'a> {
     sql: String,
     columns: Vec<Column>,
+    /// The columns of a JSON type.
+    pub json: Vec<usize>,
     page: Option<Vec<Vec<Value>>>,
     open: Option<Execution>,
     canceled: &'a dyn Fn() -> bool,
@@ -147,9 +154,13 @@ impl<'a> Query<'a> {
         canceled: &'a dyn Fn() -> bool,
     ) -> Result<Self, Error> {
         let mut columns = Vec::new();
+        let mut json = Vec::new();
         let mut rows = Vec::new();
         let (outcome, open) = connection.execute_open(&sql, canceled, &mut |event| match event {
             Event::Columns(found) => {
+                json = (0..found.len())
+                    .filter(|&i| found[i].type_name.to_ascii_lowercase().contains("json"))
+                    .collect();
                 columns = found.into_iter().map(|c| Column { name: c.name }).collect();
             }
             Event::Rows(page) => rows.extend(page),
@@ -161,6 +172,7 @@ impl<'a> Query<'a> {
         Ok(Self {
             sql,
             columns,
+            json,
             page: Some(rows),
             open,
             canceled,
@@ -207,24 +219,48 @@ impl Source for Query<'_> {
     }
 }
 
+/// The format of the file.
+#[derive(Debug, Clone)]
+pub enum Written {
+    Csv(ExportOptions),
+    Other {
+        kind: Kind,
+        properties: BTreeMap<String, String>,
+        context: formats::Context,
+    },
+}
+
+impl Written {
+    fn format(&self) -> Result<Box<dyn Format>, Error> {
+        Ok(match self {
+            Written::Csv(options) => Box::new(CsvExport::new(options.clone())?),
+            Written::Other {
+                kind,
+                properties,
+                context,
+            } => formats::create(*kind, properties, context.clone())?,
+        })
+    }
+}
+
 /// What the dialog asks for.
 #[derive(Debug, Clone)]
 pub struct ExportJob {
     pub scope: Scope,
     pub path: PathBuf,
-    pub csv: ExportOptions,
+    pub format: Written,
     pub files: Options,
 }
 
 /// Writes the rows of `source` and says what was written, or why nothing was.
 pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> String {
-    let mut format = match CsvExport::new(job.csv.clone()) {
+    let mut format = match job.format.format() {
         Ok(format) => format,
         Err(error) => return error.to_string(),
     };
     let written = run(
         source,
-        &mut format,
+        format.as_mut(),
         Destination::File(job.path.clone()),
         &job.files,
         &|| progress.cancel.load(Ordering::Relaxed),
@@ -250,6 +286,41 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
     }
 }
 
+/// The formats of the dialog: CSV, TSV and those of [`Kind`].
+fn format_name(at: usize) -> &'static str {
+    match at {
+        0 => "CSV",
+        1 => "TSV",
+        at => match Kind::ALL[at - 2] {
+            Kind::Sql => "SQL",
+            Kind::Json => "JSON",
+            Kind::Xml => "XML",
+            Kind::Html => "HTML",
+            Kind::Markdown => "Markdown",
+            Kind::Txt => "TXT",
+            Kind::DbUnit => "DbUnit",
+            Kind::SourceCode => "PHP",
+            Kind::Xlsx => "XLSX",
+        },
+    }
+}
+
+const FORMATS: usize = Kind::ALL.len() + 2;
+
+fn kind_of(at: usize) -> Option<Kind> {
+    at.checked_sub(2).and_then(|at| Kind::ALL.get(at)).copied()
+}
+
+fn extension(at: usize) -> &'static str {
+    match kind_of(at) {
+        Some(kind) => kind.extension(),
+        None if at == 1 => "tsv",
+        None => "csv",
+    }
+}
+
+const STEPS: usize = 3;
+
 #[derive(Debug, Clone)]
 pub struct ExportRequested(pub ExportJob);
 
@@ -263,7 +334,17 @@ pub struct ExportForm {
     scope: Scope,
     /// The result has rows which are not loaded.
     more: bool,
-    tsv: bool,
+    /// The place of the format in the list of [`format_name`].
+    format: usize,
+    step: usize,
+    /// The schema and name of the exported table, for the formats which write them.
+    schema: Option<String>,
+    name: String,
+    /// The chosen values of the settings which are switches or lists.
+    values: BTreeMap<String, String>,
+    /// The inputs of the free settings, by the id of the setting.
+    inputs: BTreeMap<&'static str, Entity<InputState>>,
+    template: Entity<InputState>,
     header: bool,
     bom: bool,
     zip: bool,
@@ -272,10 +353,17 @@ pub struct ExportForm {
     path: Entity<InputState>,
     null: Entity<InputState>,
     split: Entity<InputState>,
+    pending: Option<Pending>,
     state: State,
 }
 
 impl EventEmitter<ExportRequested> for ExportForm {}
+
+/// A choice of a menu which needs the window to change inputs; it is made at the next drawing.
+enum Pending {
+    Format(usize),
+    Template(String),
+}
 
 impl Job for ExportForm {
     fn state(&mut self) -> &mut State {
@@ -288,14 +376,14 @@ pub struct ExportFrom {
     pub grid: Option<Entity<crate::grid::GridView>>,
     pub sql: Option<String>,
     pub more: bool,
-    /// The suggested name of the file, without its extension.
+    pub schema: Option<String>,
+    /// The name of the table, or of a result; also the suggested name of the file.
     pub name: String,
 }
 
 impl ExportForm {
     pub fn new(root: &Path, from: ExportFrom, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let kept = load(root, "export");
-        let flag = |name: &str, default| kept[name].as_bool().unwrap_or(default);
         let selected = from.grid.as_ref().is_some_and(|grid| {
             let grid = &grid.read(cx).state.read(cx).delegate().grid;
             // one cell is where the cursor is, not a choice of rows
@@ -315,33 +403,141 @@ impl ExportForm {
             Some(&first) => first,
             None => Scope::Loaded,
         };
-        let tsv = flag("tsv", false);
+        let format = (0..FORMATS)
+            .find(|&at| kept["format"] == format_name(at))
+            .unwrap_or(0);
         let folder = std::env::home_dir().unwrap_or_default();
-        let extension = if tsv { "tsv" } else { "csv" };
-        let suggested = folder.join(format!("{}.{extension}", from.name));
+        let suggested = folder.join(format!("{}.{}", from.name, extension(format)));
         let mut input =
             |value: String| cx.new(|cx| InputState::new(window, cx).default_value(value));
         let path = input(suggested.to_string_lossy().into_owned());
-        let null = input(kept["null"].as_str().unwrap_or_default().to_owned());
-        let split = input(kept["split_mb"].as_str().unwrap_or_default().to_owned());
-        let name = kept["encoding"].as_str().unwrap_or_default();
-        Self {
+        let null = input(String::new());
+        let split = input(String::new());
+        let template = input(String::new());
+        let mut inputs = BTreeMap::new();
+        for property in Kind::ALL.iter().flat_map(|kind| kind.properties()) {
+            if property.values.is_empty() {
+                inputs
+                    .entry(property.id)
+                    .or_insert_with(|| input(property.default.to_owned()));
+            }
+        }
+        let mut form = Self {
             root: root.to_owned(),
             grid: from.grid,
             sql: from.sql,
             scopes,
             scope,
             more: from.more,
-            tsv,
-            header: flag("header", true),
-            bom: flag("bom", false),
-            zip: flag("zip", false),
+            format,
+            step: 0,
+            schema: from.schema,
+            name: from.name,
+            values: BTreeMap::new(),
+            inputs,
+            template,
+            header: true,
+            bom: false,
+            zip: false,
             overwrite: false,
-            encoding: ENCODINGS.iter().position(|e| *e == name).unwrap_or(0),
+            encoding: 0,
             path,
             null,
             split,
+            pending: None,
             state: State::Editing,
+        };
+        form.apply(&kept, window, cx);
+        form
+    }
+
+    /// Takes the settings of the last run or of a template. The file keeps its folder and name.
+    fn apply(&mut self, kept: &serde_json::Value, window: &mut Window, cx: &mut Context<Self>) {
+        let flag = |name: &str, default| kept[name].as_bool().unwrap_or(default);
+        if let Some(format) = (0..FORMATS).find(|&at| kept["format"] == format_name(at)) {
+            self.set_format(format, window, cx);
+        }
+        self.header = flag("header", true);
+        self.bom = flag("bom", false);
+        self.zip = flag("zip", false);
+        let name = kept["encoding"].as_str().unwrap_or_default();
+        self.encoding = ENCODINGS.iter().position(|e| *e == name).unwrap_or(0);
+        for (input, value) in [(&self.null, "null"), (&self.split, "split_mb")] {
+            let value = kept[value].as_str().unwrap_or_default().to_owned();
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        self.values.clear();
+        for property in Kind::ALL.iter().flat_map(|kind| kind.properties()) {
+            let value = kept["properties"][property.id].as_str();
+            match self.inputs.get(property.id) {
+                Some(input) => {
+                    let value = value.unwrap_or(property.default).to_owned();
+                    input.update(cx, |input, cx| input.set_value(value, window, cx));
+                }
+                None => {
+                    if let Some(value) = value {
+                        self.values.insert(property.id.to_owned(), value.to_owned());
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The settings which a later export can start with.
+    fn settings(&self, cx: &gpui_kit::App) -> serde_json::Value {
+        let mut properties: serde_json::Map<String, serde_json::Value> = self
+            .values
+            .iter()
+            .map(|(id, value)| (id.clone(), value.clone().into()))
+            .collect();
+        for (id, input) in &self.inputs {
+            properties.insert((*id).to_owned(), input.read(cx).value().to_string().into());
+        }
+        json!({
+            "format": format_name(self.format),
+            "header": self.header,
+            "bom": self.bom,
+            "zip": self.zip,
+            "null": self.null.read(cx).value().to_string(),
+            "split_mb": self.split.read(cx).value().trim(),
+            "encoding": ENCODINGS[self.encoding],
+            "properties": properties,
+        })
+    }
+
+    /// Chooses the format; a suggested extension of the file follows it.
+    pub fn set_format(&mut self, format: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let old = format!(".{}", extension(self.format));
+        let path = self.path.read(cx).value().to_string();
+        if let Some(stem) = path.strip_suffix(&old) {
+            let path = format!("{stem}.{}", extension(format));
+            self.set_path(&path, window, cx);
+        }
+        self.format = format;
+        cx.notify();
+    }
+
+    /// Chooses a format by its name in the list, such as `JSON`.
+    pub fn choose_format(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(format) = (0..FORMATS).find(|&at| format_name(at) == name) {
+            self.set_format(format, window, cx);
+        }
+    }
+
+    /// Keeps the current settings under the typed name.
+    pub fn save_template(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim();
+        if !name.is_empty() {
+            keep_template(&self.root, "export", name, self.settings(cx));
+            cx.notify();
+        }
+    }
+
+    pub fn apply_template(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let found = templates(&self.root, "export");
+        if let Some((_, settings)) = found.iter().find(|(n, _)| n == name) {
+            self.apply(settings, window, cx);
         }
     }
 
@@ -376,7 +572,7 @@ impl ExportForm {
             null_string: self.null.read(cx).value().to_string(),
             ..ExportOptions::default()
         };
-        if self.tsv {
+        if self.format == 1 {
             options.delimiter = "\t".to_owned();
         }
         if !self.header {
@@ -385,14 +581,50 @@ impl ExportForm {
         options
     }
 
+    fn written(&self, cx: &gpui_kit::App) -> Written {
+        let Some(kind) = kind_of(self.format) else {
+            return Written::Csv(self.options(cx));
+        };
+        let properties = kind
+            .properties()
+            .iter()
+            .filter_map(|property| {
+                let value = match self.inputs.get(property.id) {
+                    Some(input) => input.read(cx).value().to_string(),
+                    None => self.values.get(property.id)?.clone(),
+                };
+                Some((property.id.to_owned(), value))
+            })
+            .collect();
+        Written::Other {
+            kind,
+            properties,
+            context: formats::Context {
+                schema: self.schema.clone(),
+                table: self.name.clone(),
+                json_columns: Vec::new(),
+                encoding: encoding(ENCODINGS[self.encoding]),
+            },
+        }
+    }
+
+    fn binary(&self) -> bool {
+        kind_of(self.format).is_some_and(Kind::binary)
+    }
+
     /// Checks the settings and asks the window to run them.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.state, State::Editing) {
             return;
         }
-        let csv = self.options(cx);
+        let written = self.written(cx);
+        if let Err(error) = written.format() {
+            return self.finished(error.to_string(), cx);
+        }
         let split = self.split.read(cx).value().trim().to_owned();
         let split_bytes = match split.parse::<u64>() {
+            // a workbook is written at its end, so its size cannot be watched
+            _ if self.binary() => None,
             Ok(megabytes) if megabytes > 0 => Some(megabytes.saturating_mul(1 << 20)),
             _ if split.is_empty() => None,
             _ => return self.finished(tr("transfer.bad_number"), cx),
@@ -400,31 +632,19 @@ impl ExportForm {
         let files = Options {
             split_bytes,
             zip: self.zip,
-            prefix: if self.bom {
-                bom(csv.encoding).to_vec()
+            prefix: if self.bom && !self.binary() {
+                bom(encoding(ENCODINGS[self.encoding])).to_vec()
             } else {
                 Vec::new()
             },
             replace: self.overwrite,
         };
         let path = PathBuf::from(self.path.read(cx).value().as_ref());
-        keep(
-            &self.root,
-            "export",
-            json!({
-                "tsv": self.tsv,
-                "header": self.header,
-                "bom": self.bom,
-                "zip": self.zip,
-                "null": csv.null_string,
-                "split_mb": split,
-                "encoding": ENCODINGS[self.encoding],
-            }),
-        );
+        keep(&self.root, "export", self.settings(cx));
         cx.emit(ExportRequested(ExportJob {
             scope: self.scope,
             path,
-            csv,
+            format: written,
             files,
         }));
     }
@@ -435,17 +655,21 @@ impl ExportForm {
         let grid = &grid.read(cx).state.read(cx).delegate().grid;
         let mut rows = snapshot(grid, self.scope == Scope::Selection).ok()?;
         rows.rows = rows.rows.take(PREVIEW).collect::<Vec<_>>().into_iter();
+        if self.binary() {
+            return None;
+        }
         // the preview is shown as UTF-8 whatever the file will be
-        let mut format = CsvExport::new(ExportOptions {
-            encoding: bobr_transfer::csv::UTF_8,
-            ..self.options(cx)
-        })
-        .ok()?;
+        let mut written = self.written(cx);
+        match &mut written {
+            Written::Csv(options) => options.encoding = bobr_transfer::csv::UTF_8,
+            Written::Other { context, .. } => context.encoding = bobr_transfer::csv::UTF_8,
+        }
+        let mut format = written.format().ok()?;
         let mut out = Vec::new();
         let options = Options::default();
         run(
             &mut rows,
-            &mut format,
+            format.as_mut(),
             Destination::Stream(&mut out),
             &options,
             &|| false,
@@ -457,7 +681,12 @@ impl ExportForm {
 }
 
 impl Render for ExportForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.pending.take() {
+            Some(Pending::Format(at)) => self.set_format(at, window, cx),
+            Some(Pending::Template(name)) => self.apply_template(&name, window, cx),
+            None => {}
+        }
         let close = Button::new("close")
             .label(tr("transfer.close"))
             .on_click(|_, window, cx| window.close_dialog(cx));
@@ -478,7 +707,7 @@ impl Render for ExportForm {
             State::Editing => {}
         }
         let this = cx.entity();
-        let flag = |id: &'static str, key: &str, on: bool, set: fn(&mut Self, bool)| {
+        let flag = |id: gpui_kit::SharedString, key: &str, on: bool, set: fn(&mut Self, bool)| {
             Checkbox::new(id)
                 .label(tr(key))
                 .checked(on)
@@ -496,70 +725,175 @@ impl Render for ExportForm {
             this.clone(),
             |this: &mut Self, at, cx| this.set_scope(this.scopes[at], cx),
         );
-        let format = choice(
-            "format",
-            vec!["CSV".to_owned(), "TSV".to_owned()],
-            usize::from(self.tsv),
-            this.clone(),
-            |this: &mut Self, at, _| this.tsv = at == 1,
-        );
-        let encodings = ENCODINGS.map(str::to_owned).to_vec();
-        let encoding = choice(
-            "encoding",
-            encodings,
-            self.encoding,
-            this,
-            |this: &mut Self, at, _| this.encoding = at,
-        );
-        let note = match self.scope {
-            Scope::Query => self.sql.clone(),
-            Scope::Loaded if self.more => Some(tr("transfer.more_rows")),
-            _ => None,
-        };
         let muted = cx.theme().muted_foreground;
-        let preview = (self.scope != Scope::Query)
-            .then(|| self.preview(cx))
-            .flatten();
-        form.child(row(tr("transfer.source"), scope))
-            .children(note.map(|note| div().text_xs().text_color(muted).child(note)))
-            .child(row(tr("transfer.format"), format))
-            .child(row(tr("transfer.encoding"), encoding))
-            .child(row(tr("transfer.null"), Input::new(&self.null)))
-            .child(row(tr("transfer.split"), Input::new(&self.split)))
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(flag("header", "transfer.header", self.header, |t, on| {
-                        t.header = on
+        let form = match self.step {
+            0 => {
+                let format = choice(
+                    "format",
+                    (0..FORMATS).map(|at| format_name(at).to_owned()).collect(),
+                    self.format,
+                    this.clone(),
+                    |this: &mut Self, at, _| this.pending = Some(Pending::Format(at)),
+                );
+                let found: Vec<String> = templates(&self.root, "export")
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .collect();
+                let template = (!found.is_empty()).then(|| {
+                    let mut names = vec![tr("transfer.no_template")];
+                    names.extend(found.iter().cloned());
+                    let pick = choice("template", names, 0, this.clone(), move |this, at, _| {
+                        let name: Option<&String> = at.checked_sub(1).and_then(|at| found.get(at));
+                        if let Some(name) = name {
+                            this.pending = Some(Pending::Template(name.clone()));
+                        }
+                    });
+                    row(tr("transfer.template"), pick)
+                });
+                let note = match self.scope {
+                    Scope::Query => self.sql.clone(),
+                    Scope::Loaded if self.more => Some(tr("transfer.more_rows")),
+                    _ => None,
+                };
+                form.child(row(tr("transfer.source"), scope))
+                    .children(note.map(|note| div().text_xs().text_color(muted).child(note)))
+                    .child(row(tr("transfer.format"), format))
+                    .children(template)
+            }
+            1 => {
+                let preview = (self.scope != Scope::Query)
+                    .then(|| self.preview(cx))
+                    .flatten();
+                let encodings = ENCODINGS.map(str::to_owned).to_vec();
+                let encoding = choice(
+                    "encoding",
+                    encodings,
+                    self.encoding,
+                    this.clone(),
+                    |this: &mut Self, at, _| this.encoding = at,
+                );
+                let settings = v_flex()
+                    .id("settings")
+                    .gap_2()
+                    .max_h(gpui_kit::px(320.))
+                    .overflow_y_scroll();
+                let settings = match kind_of(self.format) {
+                    Some(kind) => settings.children(self.properties(kind, cx)),
+                    None => settings
+                        .child(row(tr("transfer.null"), Input::new(&self.null)))
+                        .child(flag(
+                            "header".into(),
+                            "transfer.header",
+                            self.header,
+                            |t, on| t.header = on,
+                        )),
+                };
+                form.children((!self.binary()).then(|| row(tr("transfer.encoding"), encoding)))
+                    .child(settings)
+                    .children(preview.map(|text| {
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .max_h(gpui_kit::px(120.))
+                            .overflow_hidden()
+                            .child(text)
                     }))
-                    .child(flag("bom", "transfer.bom", self.bom, |t, on| t.bom = on))
-                    .child(flag("zip", "transfer.zip", self.zip, |t, on| t.zip = on)),
-            )
-            .child(row(tr("console.export_path"), Input::new(&self.path)))
-            .child(flag(
-                "overwrite",
-                "transfer.overwrite",
-                self.overwrite,
-                |t, on| t.overwrite = on,
-            ))
-            .children(preview.map(|text| {
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .max_h(gpui_kit::px(120.))
-                    .overflow_hidden()
-                    .child(text)
-            }))
-            .child(
-                buttons
+            }
+            _ => {
+                let summary = format!(
+                    "{}: {}, {}",
+                    tr(self.scope.key()),
+                    format_name(self.format),
+                    self.path.read(cx).value()
+                );
+                let binary = self.binary();
+                let save = h_flex()
+                    .gap_2()
+                    .child(div().flex_1().child(Input::new(&self.template)))
                     .child(
-                        Button::new("export")
-                            .label(tr("results.export"))
-                            .primary()
-                            .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
+                        Button::new("save-template")
+                            .label(tr("transfer.save_template"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let name = this.template.read(cx).value().to_string();
+                                this.save_template(&name, cx);
+                            })),
+                    );
+                form.child(row(tr("transfer.file"), Input::new(&self.path)))
+                    .children((!binary).then(|| row(tr("transfer.split"), Input::new(&self.split))))
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .children((!binary).then(|| {
+                                flag("bom".into(), "transfer.bom", self.bom, |t, on| t.bom = on)
+                            }))
+                            .child(flag("zip".into(), "transfer.zip", self.zip, |t, on| {
+                                t.zip = on
+                            })),
                     )
-                    .child(close),
-            )
+                    .child(flag(
+                        "overwrite".into(),
+                        "transfer.overwrite",
+                        self.overwrite,
+                        |t, on| t.overwrite = on,
+                    ))
+                    .child(row(tr("transfer.template"), save))
+                    .child(div().text_xs().text_color(muted).child(summary))
+            }
+        };
+        let last = self.step + 1 == STEPS;
+        let mut bar = steps(self.step, STEPS, this, |this: &mut Self, step, _| {
+            this.step = step;
+        });
+        if last {
+            bar.push(
+                Button::new("export")
+                    .label(tr("results.export"))
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
+                    .into_any_element(),
+            );
+        }
+        form.child(buttons.children(bar).child(close))
+    }
+}
+
+impl ExportForm {
+    /// One control for every setting of the format.
+    fn properties(&self, kind: Kind, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let this = cx.entity();
+        kind.properties()
+            .iter()
+            .map(|property| {
+                let id = property.id;
+                let label = tr(&format!("transfer.property.{id}"));
+                if let Some(input) = self.inputs.get(id) {
+                    return row(label, Input::new(input)).into_any_element();
+                }
+                let current = self.values.get(id).map_or(property.default, String::as_str);
+                if property.values == ["true", "false"] {
+                    return Checkbox::new(id)
+                        .label(label)
+                        .checked(current == "true")
+                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                            this.values.insert(id.to_owned(), checked.to_string());
+                            cx.notify();
+                        }))
+                        .into_any_element();
+                }
+                let at = property.values.iter().position(|v| *v == current);
+                let control = choice(
+                    id,
+                    property.values.iter().map(|v| (*v).to_owned()).collect(),
+                    at.unwrap_or(0),
+                    this.clone(),
+                    move |this: &mut Self, at, _| {
+                        let value = property.values[at].to_owned();
+                        this.values.insert(id.to_owned(), value);
+                    },
+                );
+                row(label, control).into_any_element()
+            })
+            .collect()
     }
 }
 

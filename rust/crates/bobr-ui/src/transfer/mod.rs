@@ -1,8 +1,8 @@
-//! The dialogs of CSV and TSV export and import. The files are read and written by
-//! `bobr-transfer`; here are the settings, the progress and the report.
+//! The dialogs of export and import. The files are read and written by `bobr-transfer`; here are
+//! the settings, the steps of the dialogs, the progress and the report.
 //!
-//! The settings of the last run are kept in `transfer.json`. They hold no connection and no
-//! password.
+//! The settings of the last run and the named templates are kept in `transfer.json`. They hold no
+//! connection, no password and no file path.
 
 pub mod export;
 pub mod import;
@@ -96,6 +96,55 @@ fn keep(root: &Path, kind: &str, settings: Value) {
     all[kind] = settings;
     // a lost template is no reason to stop a transfer
     let _ = std::fs::write(root.join(FILE), all.to_string());
+}
+
+/// The named settings of one kind of transfer.
+fn templates(root: &Path, kind: &str) -> Vec<(String, Value)> {
+    match load(root, &format!("{kind}_templates")) {
+        Value::Object(all) => all.into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Saves `settings` as `name`; a template of this name is replaced.
+fn keep_template(root: &Path, kind: &str, name: &str, settings: Value) {
+    let mut all: serde_json::Map<_, _> = templates(root, kind).into_iter().collect();
+    all.insert(name.to_owned(), settings);
+    keep(root, &format!("{kind}_templates"), Value::Object(all));
+}
+
+/// Back and next of a dialog of `steps` steps, with the number of the current one.
+fn steps<T: 'static>(
+    step: usize,
+    steps: usize,
+    this: Entity<T>,
+    go: impl Fn(&mut T, usize, &mut Context<T>) + Clone + 'static,
+) -> Vec<gpui_kit::AnyElement> {
+    let button = |id: &'static str, key: &str, to: usize| {
+        let (this, go) = (this.clone(), go.clone());
+        Button::new(id)
+            .label(tr(key))
+            .on_click(move |_, _, cx| {
+                this.update(cx, |this, cx| {
+                    go(this, to, cx);
+                    cx.notify();
+                });
+            })
+            .into_any_element()
+    };
+    let mut found = vec![
+        div()
+            .flex_1()
+            .child(format!("{} {}/{steps}", tr("transfer.step"), step + 1))
+            .into_any_element(),
+    ];
+    if step > 0 {
+        found.push(button("back", "transfer.back", step - 1));
+    }
+    if step + 1 < steps {
+        found.push(button("next", "transfer.next", step + 1));
+    }
+    found
 }
 
 fn row(label: String, control: impl IntoElement) -> Div {

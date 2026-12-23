@@ -15,7 +15,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, PathPromptOptions, Window, div, px};
 use serde_json::json;
 
-use super::{ENCODINGS, Job, Progress, State, choice, encoding, keep, load, row, running_text};
+use super::{
+    ENCODINGS, Job, Progress, State, choice, encoding, keep, load, row, running_text, steps,
+};
 use crate::i18n::tr;
 
 /// Records of the preview.
@@ -128,6 +130,8 @@ pub fn write(job: &ImportJob, target: &mut dyn Target, progress: &Progress) -> S
     said(&report)
 }
 
+const STEPS: usize = 3;
+
 #[derive(Debug, Clone)]
 pub struct ImportRequested(pub ImportJob);
 
@@ -145,6 +149,7 @@ pub struct ImportForm {
     /// For each column of the table the column of the file which fills it.
     sources: Vec<Option<usize>>,
     message: Option<String>,
+    step: usize,
     state: State,
 }
 
@@ -184,8 +189,20 @@ impl ImportForm {
             skip: kept["skip"].as_bool().unwrap_or(false),
             head: None,
             message: None,
+            step: 0,
             state: State::Editing,
         }
+    }
+
+    /// Moves to another page; the pages after the first need the file.
+    fn go(&mut self, step: usize, cx: &mut Context<Self>) {
+        if step > 0 && self.head.is_none() {
+            self.read(cx);
+        }
+        if step == 0 || self.head.is_some() {
+            self.step = step;
+        }
+        cx.notify();
     }
 
     /// What the last action said, or the report of the run.
@@ -440,7 +457,7 @@ impl Render for ImportForm {
             "on-error",
             vec![tr("transfer.stop"), tr("transfer.skip")],
             usize::from(self.skip),
-            this,
+            this.clone(),
             |this: &mut Self, at, _| this.skip = at == 1,
         );
         let file = h_flex()
@@ -469,28 +486,33 @@ impl Render for ImportForm {
             self.table.schema,
             self.table.name
         );
-        let mapping = self.mapping(cx);
-        let ready = mapping.is_some();
-        form.child(target)
-            .child(row(tr("transfer.file"), file))
-            .child(row(tr("transfer.delimiter"), delimiter))
-            .child(row(tr("transfer.encoding"), encoding))
-            .child(row(tr("transfer.null"), Input::new(&self.null)))
-            .child(header)
-            .children(mapping)
-            .child(row(tr("transfer.on_error"), on_error))
-            .child(row(tr("transfer.commit_every"), Input::new(&self.every)))
-            .children(self.message.clone())
-            .child(
-                buttons
-                    .child(
-                        Button::new("import")
-                            .label(tr("transfer.import"))
-                            .primary()
-                            .disabled(!ready)
-                            .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
-                    )
-                    .child(close),
-            )
+        let form = form.child(target);
+        let form = match self.step {
+            0 => form
+                .child(row(tr("transfer.file"), file))
+                .child(row(tr("transfer.delimiter"), delimiter))
+                .child(row(tr("transfer.encoding"), encoding))
+                .child(row(tr("transfer.null"), Input::new(&self.null)))
+                .child(header),
+            1 => form.children(self.mapping(cx)),
+            _ => form
+                .child(row(tr("transfer.on_error"), on_error))
+                .child(row(tr("transfer.commit_every"), Input::new(&self.every))),
+        };
+        let mut bar = steps(self.step, STEPS, this, |this: &mut Self, step, cx| {
+            this.go(step, cx);
+        });
+        if self.step + 1 == STEPS {
+            bar.push(
+                Button::new("import")
+                    .label(tr("transfer.import"))
+                    .primary()
+                    .disabled(self.head.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
+                    .into_any_element(),
+            );
+        }
+        form.children(self.message.clone())
+            .child(buttons.children(bar).child(close))
     }
 }
