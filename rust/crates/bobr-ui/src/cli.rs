@@ -30,6 +30,7 @@ use crate::connection::events::{self, Hooks};
 use crate::connection::network;
 use crate::connection::{self, Active, Java, Profile};
 use crate::layout::data::Data;
+use crate::policy::Policy;
 use crate::tasks::saved::Store;
 use crate::transfer::export::Query;
 use crate::transfer::pragma;
@@ -109,6 +110,8 @@ pub fn main(args: impl Iterator<Item = OsString>) -> ExitCode {
     }
 }
 
+const FORBIDDEN: &str = "forbidden by the administrator";
+
 #[derive(Default)]
 struct Run {
     connection: Option<String>,
@@ -122,11 +125,16 @@ struct Run {
     continue_on_error: bool,
     yes: bool,
     commit: bool,
+    /// The administrator forbids the `@export` of a script too.
+    no_export: bool,
     spec: Option<String>,
     params: Vec<(String, String)>,
 }
 
-fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
+fn command(args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
+    let mut args: Vec<_> = args.collect();
+    let policy = Policy::take(&mut args);
+    let mut args = args.into_iter();
     let mut root = None;
     let mut name = None;
     let mut wanted = None;
@@ -181,6 +189,7 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
             _ => return Err(usage("unknown argument, see bobr-cli help")),
         }
     }
+    run.no_export = policy.export;
     let name = name.ok_or_else(|| usage("no command, see bobr-cli help"))?;
     match name.as_str() {
         "help" => print(HELP),
@@ -201,6 +210,7 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
                 .collect();
             print(&lines.join("\n"))
         }
+        "run" if policy.sql || policy.export && run.out.is_some() => Err(usage(FORBIDDEN)),
         "auth-models" => print("native\tuser name and password; without a password ~/.pgpass"),
         "network-handlers" => print(&format!(
             "{}\tSSH tunnel\n{}\tSOCKS proxy\nssl\tset by the sslmode property of the driver",
@@ -210,7 +220,7 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
         "completion" => print(&completion(wanted.as_deref())?),
         "translate" => print(&translate(wanted.as_deref())?),
         "run" => script(&open(root)?, &run),
-        "task" => task(&open(root)?, wanted.as_deref(), run.yes),
+        "task" => task(&open(root)?, wanted.as_deref(), run.yes, policy),
         _ => Err(usage("unknown command, see bobr-cli help")),
     }
 }
@@ -492,6 +502,9 @@ impl Host for Terminal<'_> {
         if !name.eq_ignore_ascii_case("export") {
             return Err(format!("Command '{name}' not supported"));
         }
+        if self.run.no_export {
+            return Err(FORBIDDEN.to_owned());
+        }
         self.export = Some(export(parameter)?);
         Ok(())
     }
@@ -623,7 +636,7 @@ fn interrupts() -> Result<Arc<AtomicBool>, Failed> {
 }
 
 /// Lists the saved tasks, or runs the one of `name`.
-fn task(data: &Data, name: Option<&str>, agreed: bool) -> Result<(), Failed> {
+fn task(data: &Data, name: Option<&str>, agreed: bool, policy: Policy) -> Result<(), Failed> {
     let store = Store::new(data.root());
     let tasks = store.tasks().map_err(usage)?;
     let Some(name) = name else {
@@ -634,6 +647,9 @@ fn task(data: &Data, name: Option<&str>, agreed: bool) -> Result<(), Failed> {
         .iter()
         .find(|task| task.name == name)
         .ok_or_else(|| usage("no task of this name"))?;
+    if policy.forbids(&task.action) {
+        return Err(usage(FORBIDDEN));
+    }
     let mut profile = data
         .profiles()
         .into_iter()

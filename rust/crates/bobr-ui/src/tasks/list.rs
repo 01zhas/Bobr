@@ -18,6 +18,7 @@ use jiff::tz::TimeZone;
 
 use super::saved::{Action, Record, Store, Task};
 use crate::i18n::tr;
+use crate::policy::Policy;
 
 /// Written into the layout file. A restored tab is empty until it is opened again.
 pub const PANEL: &str = "database-tasks";
@@ -181,6 +182,10 @@ impl TasksView {
     }
 
     fn run(&mut self, task: Task, window: &mut Window, cx: &mut Context<Self>) {
+        if Policy::of(cx).forbids(&task.action) {
+            self.message = Some(tr("policy.forbidden"));
+            return;
+        }
         let connections = crate::connection::global(cx);
         let active = connections
             .read(cx)

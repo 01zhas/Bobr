@@ -112,12 +112,12 @@ impl Value {
 }
 
 /// `Double.toString`
-fn java_double(value: f64) -> String {
+pub(crate) fn java_double(value: f64) -> String {
     java_floating(value, &double_digits(value))
 }
 
 /// `Float.toString`
-fn java_float(value: f32) -> String {
+pub(crate) fn java_float(value: f32) -> String {
     java_floating(value.into(), &float_digits(value))
 }
 

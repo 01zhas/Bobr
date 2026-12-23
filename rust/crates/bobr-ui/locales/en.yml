@@ -240,6 +240,7 @@ navigator.compare: Compare...
 console.generate_no_table: The result does not come from one table
 console.generate_no_rows: Select rows first
 console.generate_unwritable: A selected value cannot be written into SQL
+policy.forbidden: "Forbidden by the administrator"
 navigator.generate_sql: Generate SQL
 navigator.generate_nothing: Select tables, views or procedures first
 transfer.step: "Step"

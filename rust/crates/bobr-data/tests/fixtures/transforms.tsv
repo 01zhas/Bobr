@@ -1,0 +1,281 @@
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=false	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=true	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=false	i:0	0b0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=true	i:0	0b0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=false	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=true	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=false	i:0	00
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=true	i:0	00
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=false	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=true	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=false	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=true	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=false	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=true	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=false	i:0	0x0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=true	i:0	0x0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=false	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=true	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=false	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=true	i:0	0
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=false	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=true	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=false	i:1	0b1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=true	i:1	0b1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=false	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=true	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=false	i:1	01
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=true	i:1	01
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=false	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=true	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=false	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=true	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=false	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=true	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=false	i:1	0x1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=true	i:1	0x1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=false	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=true	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=false	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=true	i:1	1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=false	i:255	11111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=true	i:255	11111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=false	i:255	0b11111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=true	i:255	0b11111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=false	i:255	377
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=true	i:255	377
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=false	i:255	0377
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=true	i:255	0377
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=false	i:255	255
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=true	i:255	255
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=false	i:255	255
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=true	i:255	255
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=false	i:255	FF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=true	i:255	FF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=false	i:255	0xFF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=true	i:255	0xFF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=false	i:255	7V
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=true	i:255	7V
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=false	i:255	7V
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=true	i:255	7V
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=false	i:-255	-11111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=true	i:-255	11111111111111111111111111111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=false	i:-255	-0b11111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=true	i:-255	0b11111111111111111111111111111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=false	i:-255	-377
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=true	i:-255	1777777777777777777401
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=false	i:-255	-0377
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=true	i:-255	01777777777777777777401
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=false	i:-255	-255
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=true	i:-255	18446744073709551361
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=false	i:-255	-255
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=true	i:-255	18446744073709551361
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=false	i:-255	-FF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=true	i:-255	FFFFFFFFFFFFFF01
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=false	i:-255	-0xFF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=true	i:-255	0xFFFFFFFFFFFFFF01
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=false	i:-255	-7V
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=true	i:-255	FVVVVVVVVVVO1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=false	i:-255	-7V
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=true	i:-255	FVVVVVVVVVVO1
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=false	i:8	1000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=true	i:8	1000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=false	i:8	0b1000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=true	i:8	0b1000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=false	i:8	10
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=true	i:8	10
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=false	i:8	010
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=true	i:8	010
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=false	i:8	8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=true	i:8	8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=false	i:8	8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=true	i:8	8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=false	i:8	8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=true	i:8	8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=false	i:8	0x8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=true	i:8	0x8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=false	i:8	8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=true	i:8	8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=false	i:8	8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=true	i:8	8
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=false	i:4294967296	10000000000000000000000000000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=true	i:4294967296	10000000000000000000000000000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=false	i:4294967296	0b10000000000000000000000000000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=true	i:4294967296	0b10000000000000000000000000000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=false	i:4294967296	40000000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=true	i:4294967296	40000000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=false	i:4294967296	040000000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=true	i:4294967296	040000000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=false	i:4294967296	4294967296
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=true	i:4294967296	4294967296
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=false	i:4294967296	4294967296
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=true	i:4294967296	4294967296
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=false	i:4294967296	100000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=true	i:4294967296	100000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=false	i:4294967296	0x100000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=true	i:4294967296	0x100000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=false	i:4294967296	4000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=true	i:4294967296	4000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=false	i:4294967296	4000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=true	i:4294967296	4000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=false	i:9223372036854775807	11111111111111111111111111111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=true	i:9223372036854775807	11111111111111111111111111111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=false	i:9223372036854775807	0b11111111111111111111111111111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=true	i:9223372036854775807	0b11111111111111111111111111111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=false	i:9223372036854775807	777777777777777777777
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=true	i:9223372036854775807	777777777777777777777
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=false	i:9223372036854775807	0777777777777777777777
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=true	i:9223372036854775807	0777777777777777777777
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=false	i:9223372036854775807	9223372036854775807
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=true	i:9223372036854775807	9223372036854775807
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=false	i:9223372036854775807	9223372036854775807
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=true	i:9223372036854775807	9223372036854775807
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=false	i:9223372036854775807	7FFFFFFFFFFFFFFF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=true	i:9223372036854775807	7FFFFFFFFFFFFFFF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=false	i:9223372036854775807	0x7FFFFFFFFFFFFFFF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=true	i:9223372036854775807	0x7FFFFFFFFFFFFFFF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=false	i:9223372036854775807	7VVVVVVVVVVVV
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=true	i:9223372036854775807	7VVVVVVVVVVVV
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=false	i:9223372036854775807	7VVVVVVVVVVVV
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=true	i:9223372036854775807	7VVVVVVVVVVVV
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=false	i:-9223372036854775807	-11111111111111111111111111111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=false;unsigned=true	i:-9223372036854775807	10000000000000000000000000000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=false	i:-9223372036854775807	-0b11111111111111111111111111111111
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;prefix=true;unsigned=true	i:-9223372036854775807	0b10000000000000000000000000000000
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=false	i:-9223372036854775807	-777777777777777777777
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=false;unsigned=true	i:-9223372036854775807	1000000000000000000001
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=false	i:-9223372036854775807	-0777777777777777777777
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=8;prefix=true;unsigned=true	i:-9223372036854775807	01000000000000000000001
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=false	i:-9223372036854775807	-9223372036854775807
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=false;unsigned=true	i:-9223372036854775807	9223372036854775809
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=false	i:-9223372036854775807	-9223372036854775807
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=10;prefix=true;unsigned=true	i:-9223372036854775807	9223372036854775809
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=false	i:-9223372036854775807	-7FFFFFFFFFFFFFFF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=false;unsigned=true	i:-9223372036854775807	8000000000000001
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=false	i:-9223372036854775807	-0x7FFFFFFFFFFFFFFF
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=16;prefix=true;unsigned=true	i:-9223372036854775807	0x8000000000000001
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=false	i:-9223372036854775807	-7VVVVVVVVVVVV
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=false;unsigned=true	i:-9223372036854775807	8000000000001
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=false	i:-9223372036854775807	-7VVVVVVVVVVVV
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=32;prefix=true;unsigned=true	i:-9223372036854775807	8000000000001
+org.jkiss.dbeaver.core.RadixAttributeTransformer	radix=2;bits=4	i:255	1111
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=seconds;zoneId=UTC	i:0	1970-01-01 00:00:00
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=seconds;zoneId=Asia/Almaty	i:0	1970-01-01 06:00:00
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=seconds;zoneId=+03:00	i:0	1970-01-01 03:00:00
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=seconds;zoneId=UTC	i:1700000000	2023-11-14 22:13:20
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=seconds;zoneId=Asia/Almaty	i:1700000000	2023-11-15 04:13:20
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=seconds;zoneId=+03:00	i:1700000000	2023-11-15 01:13:20
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=seconds;zoneId=UTC	i:-1	1969-12-31 23:59:59
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=seconds;zoneId=Asia/Almaty	i:-1	1970-01-01 05:59:59
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=seconds;zoneId=+03:00	i:-1	1970-01-01 02:59:59
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=milliseconds;zoneId=UTC	i:0	1970-01-01 00:00:00.000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=milliseconds;zoneId=Asia/Almaty	i:0	1970-01-01 06:00:00.000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=milliseconds;zoneId=+03:00	i:0	1970-01-01 03:00:00.000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=milliseconds;zoneId=UTC	i:1700000000123	2023-11-14 22:13:20.123
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=milliseconds;zoneId=Asia/Almaty	i:1700000000123	2023-11-15 04:13:20.123
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=milliseconds;zoneId=+03:00	i:1700000000123	2023-11-15 01:13:20.123
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=milliseconds;zoneId=UTC	i:-1	1969-12-31 23:59:59.999
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=milliseconds;zoneId=Asia/Almaty	i:-1	1970-01-01 05:59:59.999
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=milliseconds;zoneId=+03:00	i:-1	1970-01-01 02:59:59.999
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=microseconds;zoneId=UTC	i:1700000000000123	2023-11-14 22:13:20.000123
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=microseconds;zoneId=Asia/Almaty	i:1700000000000123	2023-11-15 04:13:20.000123
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=microseconds;zoneId=+03:00	i:1700000000000123	2023-11-15 01:13:20.000123
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=microseconds;zoneId=UTC	i:-1	1969-12-31 23:59:59.999999999
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=microseconds;zoneId=Asia/Almaty	i:-1	1970-01-01 05:59:59.999999999
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=microseconds;zoneId=+03:00	i:-1	1970-01-01 02:59:59.999999999
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=nanoseconds;zoneId=UTC	i:1700000000000000123	2023-11-14 22:13:20.000000123
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=nanoseconds;zoneId=Asia/Almaty	i:1700000000000000123	2023-11-15 04:13:20.000000123
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=nanoseconds;zoneId=+03:00	i:1700000000000000123	2023-11-15 01:13:20.000000123
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=dotnet;zoneId=UTC	i:638000000000000000	2022-09-28 22:13:20.0000000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=dotnet;zoneId=Asia/Almaty	i:638000000000000000	2022-09-29 04:13:20.0000000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=dotnet;zoneId=+03:00	i:638000000000000000	2022-09-29 01:13:20.0000000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=dotnet;zoneId=UTC	i:621355967999999999	1969-12-31 23:59:59.999999900
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=dotnet;zoneId=Asia/Almaty	i:621355967999999999	1970-01-01 05:59:59.999999900
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=dotnet;zoneId=+03:00	i:621355967999999999	1970-01-01 02:59:59.999999900
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=w32filetime;zoneId=UTC	i:133000000000000001	2022-06-18 04:26:40.0000100
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=w32filetime;zoneId=Asia/Almaty	i:133000000000000001	2022-06-18 10:26:40.0000100
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=w32filetime;zoneId=+03:00	i:133000000000000001	2022-06-18 07:26:40.0000100
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=oadate;zoneId=UTC	i:45000	2023-03-15 00:00:00.000000000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=oadate;zoneId=Asia/Almaty	i:45000	2023-03-15 06:00:00.000000000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=oadate;zoneId=+03:00	i:45000	2023-03-15 03:00:00.000000000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=oadate;zoneId=UTC	i:25569	1970-01-01 00:00:00.000000000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=oadate;zoneId=Asia/Almaty	i:25569	1970-01-01 06:00:00.000000000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=oadate;zoneId=+03:00	i:25569	1970-01-01 03:00:00.000000000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=sqliteJulian;zoneId=UTC	i:2460000	2023-02-24 12:00:00.00000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=sqliteJulian;zoneId=Asia/Almaty	i:2460000	2023-02-24 18:00:00.00000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=sqliteJulian;zoneId=+03:00	i:2460000	2023-02-24 15:00:00.00000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=sqliteJulian;zoneId=UTC	i:2440587	1969-12-31 12:00:00.00000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=sqliteJulian;zoneId=Asia/Almaty	i:2440587	1969-12-31 18:00:00.00000
+org.jkiss.dbeaver.core.EpochTimeAttributeTransformer	unit=sqliteJulian;zoneId=+03:00	i:2440587	1969-12-31 15:00:00.00000
+boolean		i:0	false
+boolean		i:1	true
+boolean		i:2	true
+boolean		i:-1	true
+boolean		i:256	false
+boolean		i:257	true
+org.jkiss.dbeaver.core.UUIDAttributeTransformer	type=Version1;case=Lower case	b:00112233445566778899aabbccddeeff	00112233-4455-6677-8899-aabbccddeeff
+org.jkiss.dbeaver.core.UUIDAttributeTransformer	type=Version1;case=Upper case	b:00112233445566778899aabbccddeeff	00112233-4455-6677-8899-AABBCCDDEEFF
+org.jkiss.dbeaver.core.UUIDAttributeTransformer	type=Version2;case=Lower case	b:00112233445566778899aabbccddeeff	33221100-5544-7766-8899-aabbccddeeff
+org.jkiss.dbeaver.core.UUIDAttributeTransformer	type=Version2;case=Upper case	b:00112233445566778899aabbccddeeff	33221100-5544-7766-8899-AABBCCDDEEFF
+org.jkiss.dbeaver.core.UUIDAttributeTransformer	type=Ordered;case=Lower case	b:00112233445566778899aabbccddeeff	44556677-2233-0011-8899-aabbccddeeff
+org.jkiss.dbeaver.core.UUIDAttributeTransformer	type=Ordered;case=Upper case	b:00112233445566778899aabbccddeeff	44556677-2233-0011-8899-AABBCCDDEEFF
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=byte	t:1	1
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=byte	t:+5	5
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=byte	t:-7	-7
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=byte	t:300	300
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=byte	t:1.5	1.5
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=byte	t:1e10	1e10
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=byte	t:abc	abc
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=byte	t:1234567.125	1234567.125
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=byte	t:0.0001	0.0001
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=short	t:1	1
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=short	t:+5	5
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=short	t:-7	-7
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=short	t:300	300
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=short	t:1.5	1.5
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=short	t:1e10	1e10
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=short	t:abc	abc
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=short	t:1234567.125	1234567.125
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=short	t:0.0001	0.0001
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=int	t:1	1
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=int	t:+5	5
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=int	t:-7	-7
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=int	t:300	300
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=int	t:1.5	1.5
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=int	t:1e10	1e10
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=int	t:abc	abc
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=int	t:1234567.125	1234567.125
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=int	t:0.0001	0.0001
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=long	t:1	1
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=long	t:+5	5
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=long	t:-7	-7
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=long	t:300	300
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=long	t:1.5	1.5
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=long	t:1e10	1e10
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=long	t:abc	abc
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=long	t:1234567.125	1234567.125
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=long	t:0.0001	0.0001
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=float	t:1	1.0
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=float	t:+5	5.0
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=float	t:-7	-7.0
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=float	t:300	300.0
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=float	t:1.5	1.5
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=float	t:1e10	1.0E10
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=float	t:abc	abc
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=float	t:1234567.125	1234567.1
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=float	t:0.0001	1.0E-4
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=double	t:1	1.0
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=double	t:+5	5.0
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=double	t:-7	-7.0
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=double	t:300	300.0
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=double	t:1.5	1.5
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=double	t:1e10	1.0E10
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=double	t:abc	abc
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=double	t:1234567.125	1234567.125
+org.jkiss.dbeaver.core.NumericAttributeTransformer	type=double	t:0.0001	1.0E-4
+org.jkiss.dbeaver.core.URLAttributeTransformer	pattern=http://${value}	t:host/a b	http://host/a b
+org.jkiss.dbeaver.core.URLAttributeTransformer	pattern=http://${value}	i:1234567	http://1,234,567
+org.jkiss.dbeaver.core.URLAttributeTransformer	pattern=https://x.test/a?q=${value}&r=''	t:host/a b	https://x.test/a?q=host/a b&r='
+org.jkiss.dbeaver.core.URLAttributeTransformer	pattern=https://x.test/a?q=${value}&r=''	i:1234567	https://x.test/a?q=1,234,567&r='
+org.jkiss.dbeaver.core.URLAttributeTransformer	pattern='${value}'=${value}	t:host/a b	{0}=host/a b
+org.jkiss.dbeaver.core.URLAttributeTransformer	pattern='${value}'=${value}	i:1234567	{0}=1,234,567

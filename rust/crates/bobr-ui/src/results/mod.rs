@@ -6,6 +6,7 @@
 
 pub mod panels;
 mod settings;
+mod transform;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -265,7 +266,16 @@ impl ResultsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<GridView> {
+        let mut grid = grid;
         let names = grid.columns.names.clone();
+        // A rerun of the same query keeps the chosen transformers
+        grid.zone = crate::layout::status::time_zone();
+        if self.settings.as_ref().is_some_and(|s| s.is_for(&names)) {
+            grid.transforms = self.grid.as_ref().map_or_else(Default::default, |shown| {
+                let shown = shown.read(cx).state.read(cx).delegate();
+                shown.grid.transforms.clone()
+            });
+        }
         if !self.settings.as_ref().is_some_and(|s| s.is_for(&names)) {
             self.settings = Some(Settings::new(&names, window, cx));
         }
@@ -318,7 +328,7 @@ impl ResultsView {
         self.serial += 1;
         self.side.clear();
         self.elapsed = Some(elapsed);
-        self.read_only = read_only;
+        self.read_only = read_only || crate::policy::Policy::of(cx).edit;
         self.arrange(cx);
         cx.notify();
         grid
@@ -992,7 +1002,8 @@ impl Render for ResultsView {
                         .min_h_0()
                         .child(grid.clone())
                         .context_menu(move |menu, window, cx| {
-                            generate_menu(menu, view.clone(), window, cx)
+                            let menu = generate_menu(menu, view.clone(), window, cx);
+                            transform::menu(menu, view.clone(), window, cx)
                         })
                         .into_any_element()
                 }

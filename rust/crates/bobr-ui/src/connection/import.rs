@@ -85,7 +85,7 @@ pub fn run(store: &Store, workspace: &Path, vault: Option<&mut Vault>) -> Result
         for credential in credentials {
             // the secrets of a network profile belong to every connection which uses it
             let shared = credential.owner.strip_prefix("profile:");
-            let owners: Vec<&str> = match shared {
+            let mut owners: Vec<&str> = match shared {
                 Some(shared) => content["profiles"]
                     .as_object()
                     .into_iter()
@@ -99,7 +99,9 @@ pub fn run(store: &Store, workspace: &Path, vault: Option<&mut Vault>) -> Result
                     .into_iter()
                     .collect(),
             };
-            let Some((handler, name)) = user_of(&credential).filter(|_| !owners.is_empty()) else {
+            let Some((handler, name)) =
+                user_of(&credential).filter(|_| shared.is_some() || !owners.is_empty())
+            else {
                 continue;
             };
             if let Some(user) = credential.values.get("user") {
@@ -110,7 +112,14 @@ pub fn run(store: &Store, workspace: &Path, vault: Option<&mut Vault>) -> Result
             let Some(password) = password.filter(|p| !p.expose().is_empty()) else {
                 continue;
             };
-            for owner in owners {
+            // and to the profile, for connections which choose it later
+            if shared.is_some()
+                && vault.kept(&credential.owner, name).is_none()
+                && let Some(password) = credential.values.get("password")
+            {
+                vault.keep(&credential.owner, name, password.clone());
+            }
+            for owner in owners.drain(..) {
                 if vault.kept(owner, name).is_some() {
                     continue;
                 }

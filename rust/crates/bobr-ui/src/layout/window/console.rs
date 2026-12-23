@@ -41,6 +41,7 @@ use crate::grid::Formats;
 use crate::grid::{Grid, GridEvent, GridView};
 use crate::i18n::tr;
 use crate::layout::value::CellTarget;
+use crate::policy::Policy;
 use crate::results::panels::Rows;
 use crate::results::{ResultsEvent, ResultsView};
 use crate::settings::model::{CONFIRM_DANGEROUS, FETCH_SIZE, SCRIPT_COMMIT, SCRIPT_ERRORS, Scope};
@@ -1044,6 +1045,9 @@ impl MainWindow {
 
     /// The selection, else the statement at the cursor or the whole script.
     fn execute(&mut self, script: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if Policy::of(cx).sql {
+            return self.report(tr("policy.forbidden"), window, cx);
+        }
         let Some(editor) = Self::active_editor(cx) else {
             return;
         };
@@ -1540,6 +1544,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if Policy::of(cx).sql {
+            return self.report(tr("policy.forbidden"), window, cx);
+        }
         let Some(statement) = self.statement(cx) else {
             self.report(tr("console.one_statement"), window, cx);
             return;

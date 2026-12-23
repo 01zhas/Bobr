@@ -35,10 +35,14 @@ use gpui_kit::{
     App, Context, Entity, EventEmitter, Global, PathPromptOptions, Task, Window, div, px,
 };
 
-use super::model::{Draft, NETWORK_SECRETS, PROPERTIES, Saved};
+use super::model::network_profiles;
+use super::model::{Draft, NETWORK_PROFILE, NETWORK_SECRETS, PROPERTIES, Saved};
 use super::network::Offer;
+use crate::connection::Network;
 use crate::connection::{Java, Profile, Refusal};
 use crate::i18n::tr;
+use crate::policy::Policy;
+use serde_json::Value;
 
 /// Tries to connect. It may block. [`tester`] does it with the JDBC worker.
 pub type Tester = Arc<dyn Fn(Profile, Option<Password>) -> Result<(), Refusal> + Send + Sync>;
@@ -100,6 +104,8 @@ pub enum WizardEvent {
 pub struct Wizard {
     connections: Entity<Saved>,
     draft: Draft,
+    /// The network profiles of the project, which a connection can use instead of its own.
+    shared: BTreeMap<String, Value>,
     name: Entity<InputState>,
     /// By the order of the form; a choice has none.
     fields: Vec<Option<Entity<InputState>>>,
@@ -167,7 +173,16 @@ pub fn show(root: &Path, project: &str, id: Option<&str>, window: &mut Window, c
     let java = Java::from_environment(root);
     saved.update(cx, |saved, _| saved.read_drivers(&java.drivers));
     let tester = tester(java.clone());
+    let shared = network_profiles(root, &draft.project);
+    let restricted = Policy::of(cx).credentials;
     let wizard = cx.new(|cx| Wizard::new(saved, draft, java, tester, window, cx));
+    wizard.update(cx, |wizard, _| {
+        wizard.shared = shared;
+        if restricted {
+            wizard.draft.restricted = true;
+            wizard.draft.save_password = false;
+        }
+    });
     window
         .subscribe(&wizard, cx, |_, _: &WizardEvent, window, cx| {
             window.close_dialog(cx);
@@ -255,6 +270,7 @@ impl Wizard {
         Self {
             connections,
             draft,
+            shared: BTreeMap::new(),
             name,
             fields,
             jar,
@@ -348,10 +364,23 @@ impl Wizard {
 
     pub fn test(&mut self, cx: &mut Context<Self>) {
         let draft = self.filled(cx);
-        let (profile, password) = match self.connections.read(cx).target(&draft) {
+        let (mut profile, password) = match self.connections.read(cx).target(&draft) {
             Ok(target) => target,
             Err(error) => return self.say(error.to_string(), true, cx),
         };
+        let chosen = draft.values.get(NETWORK_PROFILE);
+        if let Some((name, shared)) = chosen.and_then(|name| self.shared.get_key_value(name)) {
+            let saved = self.connections.read(cx);
+            profile.network = Network::read(shared);
+            for (hop, secret) in [&mut profile.network.ssh, &mut profile.network.proxy]
+                .into_iter()
+                .zip(NETWORK_SECRETS)
+            {
+                if let Some(hop) = hop {
+                    hop.password = saved.shared_secret(name, secret);
+                }
+            }
+        }
         let tester = self.tester.clone();
         let result = cx
             .background_executor()
@@ -454,7 +483,17 @@ impl Wizard {
             1 => (("ssh.enabled", "connection.use_ssh"), SSH_FIELDS),
             _ => (("proxy.enabled", "connection.use_proxy"), PROXY_FIELDS),
         };
-        let mut form = v_flex().gap_2().child(self.check(check.0, check.1, cx));
+        let mut form = v_flex().gap_2().children(self.profile_choice(cx));
+        // a shared profile brings its own tunnel and proxy
+        if self
+            .draft
+            .values
+            .get(NETWORK_PROFILE)
+            .is_some_and(|v| !v.is_empty())
+        {
+            return form.child(div().text_xs().child(tr("connection.profile_hint")));
+        }
+        form = form.child(self.check(check.0, check.1, cx));
         for &key in keys {
             if key == "ssh.password" {
                 form = form.child(Self::row(
@@ -502,6 +541,50 @@ impl Wizard {
             Ok(_) => cx.emit(WizardEvent::Removed(id)),
             Err(error) => self.say(error.to_string(), true, cx),
         }
+    }
+
+    /// The network profile of the connection, when the project has any.
+    fn profile_choice(&self, cx: &Context<Self>) -> Option<gpui_kit::Div> {
+        let current = self.draft.values.get(NETWORK_PROFILE).cloned();
+        let current = current.unwrap_or_default();
+        if self.shared.is_empty() && current.is_empty() {
+            return None;
+        }
+        let none = tr("connection.no_profile");
+        let label = if current.is_empty() {
+            none.clone()
+        } else {
+            current.clone()
+        };
+        let names: Vec<String> = std::iter::once(String::new())
+            .chain(self.shared.keys().cloned())
+            .collect();
+        let this = cx.entity();
+        let button =
+            Button::new("network-profile")
+                .label(label)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for name in &names {
+                        let (this, name) = (this.clone(), name.clone());
+                        let shown = if name.is_empty() {
+                            none.clone()
+                        } else {
+                            name.clone()
+                        };
+                        menu =
+                            menu.item(PopupMenuItem::new(shown).checked(name == current).on_click(
+                                move |_, _, cx| {
+                                    this.update(cx, |this, cx| {
+                                        let values = &mut this.draft.values;
+                                        values.insert(NETWORK_PROFILE.to_owned(), name.clone());
+                                        cx.notify();
+                                    });
+                                },
+                            ));
+                    }
+                    menu
+                });
+        Some(Self::row(tr("connection.network_profile"), button))
     }
 
     /// The name of the driver, or the list of them when the user has own ones.
@@ -622,6 +705,7 @@ impl Render for Wizard {
                         Checkbox::new("save-password")
                             .label(tr("connection.save_password"))
                             .checked(self.draft.save_password)
+                            .disabled(self.draft.restricted)
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 this.draft.save_password = *checked;
                                 cx.notify();

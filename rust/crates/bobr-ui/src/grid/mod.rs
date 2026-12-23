@@ -25,6 +25,7 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Window, actions, div, px,
 };
 
+use crate::policy::Policy;
 use crate::primary;
 
 actions!(
@@ -239,6 +240,11 @@ impl TableDelegate for GridDelegate {
             value,
             Some(Value::Int(_) | Value::Decimal(_) | Value::Float(_) | Value::Double(_))
         );
+        let shown = value
+            .as_ref()
+            .and_then(|value| self.grid.transformed(column, value));
+        // a transformed number is read as what it became
+        let number = number && shown.is_none();
         if let (Some(id), Some((row, edited, input))) = (id, &self.editor)
             && (*row, *edited) == (id, column)
         {
@@ -279,10 +285,13 @@ impl TableDelegate for GridDelegate {
                         cell.bg(cx.theme().table_active)
                     })
             })
-            .child(value.map_or_else(
-                || "…".to_owned(),
-                |value| one_line_of(self.grid.formats.text(&value)),
-            ))
+            .child(match shown {
+                Some(shown) => one_line_of(Some(shown)),
+                None => value.map_or_else(
+                    || "…".to_owned(),
+                    |value| one_line_of(self.grid.formats.text(&value)),
+                ),
+            })
             .children(label.map(|label| {
                 div()
                     .text_color(cx.theme().muted_foreground)
@@ -452,6 +461,9 @@ impl GridView {
     }
 
     pub(crate) fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Grid)) {
+        if Policy::of(cx).edit {
+            return;
+        }
         self.update(cx, |delegate| {
             delegate.editor = None;
             change(&mut delegate.grid);
@@ -463,6 +475,9 @@ impl GridView {
         if self.state.read(cx).delegate().editor.is_some() {
             self.finish_edit(true, cx);
             self.state.focus_handle(cx).focus(window, cx);
+            return;
+        }
+        if Policy::of(cx).edit {
             return;
         }
         let grid = &self.state.read(cx).delegate().grid;
@@ -502,6 +517,9 @@ impl GridView {
     }
 
     fn copy(&mut self, header: bool, cx: &mut Context<Self>) {
+        if Policy::of(cx).copy {
+            return;
+        }
         let copied = self
             .state
             .read(cx)

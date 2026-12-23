@@ -22,6 +22,7 @@ use super::{MainWindow, Shared};
 use crate::connection;
 use crate::i18n::tr;
 use crate::objects::ObjectRef;
+use crate::policy::Policy;
 use crate::tasks::saved::{Action, Store, Task as SavedTask};
 use crate::transfer::export::{
     self, ExportForm, ExportFrom, ExportJob, ExportRequested, Scope, repeatable,
@@ -324,6 +325,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if Policy::of(cx).export {
+            return self.report(tr("policy.forbidden"), window, cx);
+        }
         let others = connection::global(cx);
         let others = others.read(cx).all().iter();
         from.targets = others
@@ -569,6 +573,9 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if Policy::of(cx).import {
+            return self.report(tr("policy.forbidden"), window, cx);
+        }
         let root = Self::data(cx).root().to_owned();
         let form = cx.new(|cx| ImportForm::new(&root, table, window, cx));
         let mut open = connection::global(cx).read(cx).all().iter();

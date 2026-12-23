@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 
+use bobr_data::transform::Transform;
 use bobr_data::{Filter, RowId, SortKey, SortRule, Table, Value};
 
 use super::edit::Step;
@@ -178,6 +179,10 @@ pub struct Grid {
     pub formats: Formats,
     /// By column, what the key of a row is called in the table it refers to.
     pub labels: HashMap<usize, HashMap<String, String>>,
+    /// The transformers the user chose, by table column.
+    pub transforms: HashMap<usize, Transform>,
+    /// The time zone of the system, which the epoch transformer shows by default.
+    pub zone: String,
     pub(super) undo: Vec<Step>,
 }
 
@@ -190,6 +195,8 @@ impl Grid {
             columns: Columns::new(names),
             selection: None,
             geometry: Vec::new(),
+            transforms: HashMap::new(),
+            zone: "UTC".to_owned(),
             undo: Vec::new(),
         }
     }
@@ -213,6 +220,11 @@ impl Grid {
             return Value::Text(geometry.ewkt());
         }
         value
+    }
+
+    /// What the transformer of a column shows for a value, if it has one and it applies.
+    pub fn transformed(&self, column: usize, value: &Value) -> Option<String> {
+        self.transforms.get(&column)?.show(value, &self.zone)
     }
 
     fn clamp(&self, place: Place) -> Option<Place> {
@@ -344,7 +356,14 @@ impl Grid {
                     return Err(CopyRefused::Partial { row: id, column });
                 }
                 let value = self.readable(column, row[column].clone());
-                cells.push(field(self.formats.text(&value).unwrap_or_default()));
+                // the URL transformer changes the look only
+                let shown = self
+                    .transforms
+                    .get(&column)
+                    .filter(|t| t.id != bobr_data::transform::URL)
+                    .and_then(|t| t.show(&value, &self.zone));
+                let text = shown.or_else(|| self.formats.text(&value));
+                cells.push(field(text.unwrap_or_default()));
             }
             lines.push(cells.join(separator));
         }

@@ -239,6 +239,7 @@ navigator.compare: Сравнить...
 console.generate_no_table: Результат получен не из одной таблицы
 console.generate_no_rows: Сначала выделите строки
 console.generate_unwritable: Выделенное значение нельзя записать в SQL
+policy.forbidden: "Запрещено администратором"
 navigator.generate_sql: Сгенерировать SQL
 navigator.generate_nothing: Сначала выберите таблицы, представления или процедуры
 transfer.step: "Шаг"

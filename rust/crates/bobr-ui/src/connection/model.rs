@@ -29,6 +29,7 @@ use bobr_workspace::behavior::{Behavior, behavior, connection_types};
 use crate::connection::Profile as Target;
 use crate::connection::network::{Network, SOCKS, SSH};
 use bobr_providers::{DriverRegistry, Password};
+use bobr_workspace::Store;
 use bobr_workspace::filters::{self, ObjectFilter};
 use serde_json::{Map, Value, json};
 
@@ -190,10 +191,27 @@ pub struct Draft {
     /// By the field ids of the form. An empty password keeps the saved one.
     pub values: BTreeMap<String, String>,
     pub save_password: bool,
+    /// The administrator forbids saving any password.
+    pub restricted: bool,
 }
+
+/// The setting which names the shared network profile of a connection.
+pub const NETWORK_PROFILE: &str = "network.profile";
 
 /// The setting which holds the object filters, as the JSON of `data-sources.json`.
 const FILTERS: &str = "filters";
+
+/// The shared network profiles of a project of the workspace, by name.
+pub fn network_profiles(root: &Path, project: &str) -> BTreeMap<String, Value> {
+    let state = Store::open(root.join("workspace")).and_then(|store| store.state());
+    let profiles = state.ok().and_then(|state| {
+        let profiles = state["projects"][project]["network-profiles"].as_object()?;
+        Some(profiles.clone().into_iter().collect::<BTreeMap<_, _>>())
+    });
+    let mut profiles = profiles.unwrap_or_default();
+    profiles.retain(|_, profile| profile["handlers"].is_object());
+    profiles
+}
 
 /// Adds the saved connections to the state of the workspace, as profiles of their projects, so
 /// that the trees and lists show them. A file which cannot be read is reported by the wizard.
@@ -214,6 +232,10 @@ pub fn merge(root: &Path, state: &mut Value) {
                 continue;
             }
             if key.starts_with("behavior.") {
+                continue;
+            }
+            if key == NETWORK_PROFILE {
+                configuration.insert("config-profile".to_owned(), value.clone().into());
                 continue;
             }
             if key.starts_with("ssh.") || key.starts_with("proxy.") {
@@ -317,7 +339,7 @@ impl Saved {
             .map(|field| (field.id, field.default))
             .chain(NETWORK.iter().copied())
             .chain(NETWORK_SECRETS.map(|name| (name, "")))
-            .chain([(PROPERTIES, "")])
+            .chain([(PROPERTIES, ""), (NETWORK_PROFILE, "")])
             .chain(BEHAVIOR.map(|name| (name, "")))
             .map(|(id, default)| (id.to_owned(), default.to_owned()))
             .collect();
@@ -329,6 +351,7 @@ impl Saved {
                 project: project.to_owned(),
                 values,
                 save_password: true,
+                restricted: false,
             });
         };
         let profile = self.profile(id).ok_or_else(|| unknown("connection"))?;
@@ -351,6 +374,7 @@ impl Saved {
             project: profile.project.clone(),
             values,
             save_password: profile.saved_secrets().any(|name| name == PASSWORD),
+            restricted: false,
         })
     }
 
@@ -397,7 +421,8 @@ impl Saved {
                 None => profiles.reset(Scope::Connection(&id), field.id),
             }
         }
-        for key in NETWORK.iter().map(|(key, _)| *key).chain(BEHAVIOR) {
+        let network = NETWORK.iter().map(|(key, _)| *key).chain([NETWORK_PROFILE]);
+        for key in network.chain(BEHAVIOR) {
             match draft.values.get(key).filter(|v| !v.is_empty()) {
                 Some(value) => profiles.set(Scope::Connection(&id), key, value)?,
                 None => profiles.reset(Scope::Connection(&id), key),
@@ -412,11 +437,22 @@ impl Saved {
             profiles.set(Scope::Connection(&id), &format!("{PROPERTY}{name}"), &value)?;
         }
         let mut network_kept = None;
+        // a new connection of a network profile gets the passwords imported with the profile
+        let shared = draft.values.get(NETWORK_PROFILE).filter(|v| !v.is_empty());
+        for name in NETWORK_SECRETS {
+            let owner = shared.map(|profile| format!("profile:{profile}"));
+            if self.profiles.secret(&id, name, &self.vault).is_none()
+                && let Some(secret) = owner.and_then(|owner| self.vault.kept(&owner, name))
+            {
+                profiles.set_secret(&id, name, secret, !draft.restricted, &mut self.vault)?;
+            }
+        }
         for name in NETWORK_SECRETS {
             if let Some(typed) = draft.values.get(name).filter(|v| !v.is_empty()) {
                 let secret = Secret::new(typed.clone());
-                let kept = profiles.set_secret(&id, name, secret, true, &mut self.vault)?;
-                if kept == Kept::Session {
+                let save = !draft.restricted;
+                let kept = profiles.set_secret(&id, name, secret, save, &mut self.vault)?;
+                if save && kept == Kept::Session {
                     network_kept = Some(kept);
                 }
             }
@@ -527,6 +563,11 @@ impl Saved {
             behavior: behaves(&draft.values),
         };
         Ok((target, typed.or_else(saved)))
+    }
+
+    /// The password of a shared network profile, as it was imported with the profile.
+    pub fn shared_secret(&self, profile: &str, name: &str) -> Option<Secret> {
+        self.vault.kept(&format!("profile:{profile}"), name)
     }
 
     /// Puts the saved passwords of the tunnel and the proxy into a profile of the state of the

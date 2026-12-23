@@ -21,6 +21,7 @@ pub mod i18n;
 pub mod layout;
 pub mod navigator;
 pub mod objects;
+pub mod policy;
 pub mod results;
 pub mod settings;
 pub mod tasks;

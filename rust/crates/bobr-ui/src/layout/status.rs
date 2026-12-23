@@ -43,7 +43,7 @@ pub fn caret(editor: &Entity<EditorPanel>, cx: &App) -> Caret {
 }
 
 /// The name of the system time zone, `UTC` when the system does not say.
-fn time_zone() -> String {
+pub(crate) fn time_zone() -> String {
     std::env::var("TZ")
         .ok()
         .or_else(|| {

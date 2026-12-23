@@ -9,6 +9,7 @@ use std::thread;
 use bobr_providers::pg::dump::{Format, Job};
 use futures_channel::mpsc;
 use futures_util::StreamExt as _;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, panel_handle, register_panel};
@@ -22,6 +23,7 @@ use gpui_kit::{
 
 use super::Runner;
 use crate::i18n::tr;
+use crate::policy::Policy;
 
 /// Written into the layout file. A restored tab is empty: there is no connection yet.
 pub const PANEL: &str = "database-tool";
@@ -233,6 +235,12 @@ impl DumpView {
     }
 
     fn run(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
+        let policy = Policy::of(cx);
+        let restores = matches!(job, Job::Restore { .. });
+        if restores && policy.import || !restores && policy.export {
+            window.push_notification(tr("policy.forbidden"), cx);
+            return;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         self.running = Some(cancel.clone());
         self.lines.clear();

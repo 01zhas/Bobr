@@ -239,3 +239,12 @@ connection.field.behavior.command.AFTER_DISCONNECT:
 connection.command_wait:
   en: "Wait until each command ends"
   ru: "Ждать завершения каждой команды"
+connection.network_profile:
+  en: "Network profile"
+  ru: "Сетевой профиль"
+connection.no_profile:
+  en: "None"
+  ru: "Нет"
+connection.profile_hint:
+  en: "The tunnel and the proxy come from the network profile"
+  ru: "Туннель и прокси берутся из сетевого профиля"

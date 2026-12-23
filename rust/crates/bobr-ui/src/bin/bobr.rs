@@ -6,12 +6,15 @@ use std::process::ExitCode;
 use bobr_ui::components::assets::Assets;
 use bobr_ui::connection::{self, Java};
 use bobr_ui::layout::{self, MainWindow, data::Data};
+use bobr_ui::policy::Policy;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, WindowBounds, WindowOptions};
 
 fn main() -> ExitCode {
     let (mut root, mut import, mut files) = (None, None, Vec::new());
-    let mut args = std::env::args_os().skip(1);
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let policy = Policy::take(&mut args);
+    let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--data") => root = args.next().map(PathBuf::from),
@@ -48,6 +51,7 @@ fn main() -> ExitCode {
         .with_assets(Assets)
         .run(move |cx: &mut App| {
             bobr_ui::init(cx);
+            cx.set_global(policy);
             layout::init(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(MainWindow::saved_bounds(&data, cx))),
