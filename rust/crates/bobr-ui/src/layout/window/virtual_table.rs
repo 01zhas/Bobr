@@ -1,12 +1,13 @@
 //! The virtual model of the table of a result: its key for a table without a primary one, and
 //! its color rules. Kept in the workspace in the format of DBeaver.
 
-use bobr_workspace::virtual_model::{self, Color, Table};
+use bobr_workspace::virtual_model::{self, Color, Table, ViewColumn};
 use gpui_kit::{App, Context, Window};
 use serde_json::Value;
 
 use super::{MainWindow, save};
 use crate::connection::{self, Active};
+use crate::grid::Striping;
 use crate::results::VirtualAction;
 
 /// The virtual models of the project of a connection, as they are now.
@@ -24,6 +25,20 @@ impl VirtualModel {
         let (schema, name) = self.name(written);
         let path = [self.database.as_str(), &schema, &name];
         virtual_model::read(&self.project, &self.connection, path)
+    }
+
+    /// The columns by which the rows are striped, and the two colors.
+    pub(super) fn stripes(&self, sql: &str, columns: &[String]) -> Option<Striping> {
+        let stripes = self.table(&save::source_table(sql)?).stripes?;
+        let at = |name: &String| columns.iter().position(|column| column == name);
+        let groups = stripes.columns.iter().map(at).collect::<Option<Vec<_>>>()?;
+        Some((groups, stripes.colors))
+    }
+
+    /// How the filter settings of the table of `sql` were left.
+    pub(super) fn view(&self, sql: &str) -> Vec<ViewColumn> {
+        let table = save::source_table(sql).map(|written| self.table(&written));
+        table.map(|table| table.view).unwrap_or_default()
     }
 
     fn name(&self, written: &str) -> (String, String) {
@@ -108,11 +123,15 @@ impl MainWindow {
             let path = [database.as_str(), schema.as_str(), name.as_str()];
             match action {
                 VirtualAction::Key(key) => virtual_model::set_key(at, &id, path, key),
-                VirtualAction::Color {
-                    column,
-                    value,
-                    background,
-                } => virtual_model::add_color(at, &id, path, column, value.as_deref(), *background),
+                VirtualAction::Color(color) => virtual_model::add_color(at, &id, path, color),
+                VirtualAction::Stripes(columns) => {
+                    let stripes = virtual_model::Stripes {
+                        columns: columns.clone(),
+                        colors: [Some((128, 128, 128)), None],
+                    };
+                    virtual_model::set_stripes(at, &id, path, Some(&stripes))
+                }
+                VirtualAction::View(view) => virtual_model::set_view(at, &id, path, view),
                 VirtualAction::ClearColors(column) => {
                     virtual_model::clear_colors(at, &id, path, column)
                 }
@@ -125,8 +144,9 @@ impl MainWindow {
         let Some(grid) = self.console.grid_of(number) else {
             return;
         };
-        let colors = self.virtual_model(&active, cx).colors(&sql, &columns);
-        grid.update(cx, |grid, cx| grid.update(cx, |d| d.colors = colors));
+        let model = self.virtual_model(&active, cx);
+        let (colors, stripes) = (model.colors(&sql, &columns), model.stripes(&sql, &columns));
+        grid.update(cx, |grid, cx| grid.update(cx, |d| d.paint(colors, stripes)));
     }
 }
 

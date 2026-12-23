@@ -106,10 +106,12 @@ fn settings_hide_order_and_ask_for_a_condition(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     assert_eq!(first_cell(cx, &grid), (vec![1], "one".to_owned()));
+    // the settings are only kept for the table
     assert!(
-        events.borrow().is_empty(),
+        matches!(events.borrow()[..], [ResultsEvent::Virtual(_)]),
         "nothing is asked of the database"
     );
+    events.borrow_mut().clear();
 
     cx.update_window(window, |_, window, cx| {
         results.update(cx, |view, cx| {
@@ -120,7 +122,7 @@ fn settings_hide_order_and_ask_for_a_condition(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     assert_eq!(
-        *events.borrow(),
+        events.borrow()[1..],
         [ResultsEvent::Filter("(\"n\" > 1\n)".to_owned())]
     );
     // the same columns read again keep what was set

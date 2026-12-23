@@ -35,6 +35,7 @@ use crate::grid::{Grid, GridEvent, GridView, Place};
 use crate::i18n::tr;
 use crate::layout::value::CellTarget;
 use crate::transfer::export::repeatable;
+use bobr_workspace::virtual_model::{Color, ViewColumn};
 
 use panels::{Area, Rows, SideQuery};
 use settings::Settings;
@@ -72,13 +73,13 @@ pub enum ResultsEvent {
 pub enum VirtualAction {
     /// These columns name a row; none takes the key away.
     Key(Vec<String>),
-    /// Paint the rows where `column` has this value, `None` for NULL.
-    Color {
-        column: String,
-        value: Option<String>,
-        background: (u8, u8, u8),
-    },
+    /// Add a color rule.
+    Color(Color),
     ClearColors(String),
+    /// Stripe the rows by groups of these columns; none takes the stripes away.
+    Stripes(Vec<String>),
+    /// Keep how the filter settings were left.
+    View(Vec<ViewColumn>),
 }
 
 /// The choices of the menu; what they do depends on the selected cells.
@@ -87,8 +88,15 @@ enum VirtualChoice {
     Key,
     ForgetKey,
     Color((u8, u8, u8)),
+    ColorColumn,
+    Gradient,
     ClearColors,
+    Stripes,
+    NoStripes,
 }
+
+const COLUMN_COLOR: (u8, u8, u8) = (80, 140, 240);
+const GRADIENT: ((u8, u8, u8), (u8, u8, u8)) = ((80, 200, 80), (255, 80, 80));
 
 const COLORS: [(&str, (u8, u8, u8)); 3] = [
     ("results.color_red", (255, 80, 80)),
@@ -133,7 +141,12 @@ fn generate_menu(
     for (key, color) in COLORS {
         menu = menu.item(choice(key, VirtualChoice::Color(color)));
     }
-    menu = menu.item(choice("results.clear_colors", VirtualChoice::ClearColors));
+    menu = menu
+        .item(choice("results.color_column", VirtualChoice::ColorColumn))
+        .item(choice("results.gradient", VirtualChoice::Gradient))
+        .item(choice("results.clear_colors", VirtualChoice::ClearColors))
+        .item(choice("results.stripes", VirtualChoice::Stripes))
+        .item(choice("results.no_stripes", VirtualChoice::NoStripes));
     menu.submenu(
         tr("navigator.generate_sql"),
         window,
@@ -503,26 +516,98 @@ impl ResultsView {
             let (row, column) = grid.cell(selection.cursor)?;
             Some((column, grid.table.row(row)?.swap_remove(column)))
         });
+        let selected = || {
+            let columns = grid.selected_columns();
+            columns
+                .iter()
+                .map(|&at| names[at].clone())
+                .collect::<Vec<_>>()
+        };
+        let rule = |column: usize, operator: &str, values: Vec<String>| Color {
+            column: names[column].clone(),
+            operator: operator.to_owned(),
+            values,
+            single_column: false,
+            background: None,
+            foreground: None,
+            range: false,
+            background2: None,
+        };
         let action = match (choice, cursor) {
             (VirtualChoice::ForgetKey, _) => VirtualAction::Key(Vec::new()),
-            (VirtualChoice::Key, _) => {
-                let columns = grid.selected_columns();
+            (VirtualChoice::NoStripes, _) => VirtualAction::Stripes(Vec::new()),
+            (VirtualChoice::Key | VirtualChoice::Stripes, _) => {
+                let columns = selected();
                 if columns.is_empty() {
                     return;
                 }
-                VirtualAction::Key(columns.iter().map(|&at| names[at].clone()).collect())
+                match choice {
+                    VirtualChoice::Key => VirtualAction::Key(columns),
+                    _ => VirtualAction::Stripes(columns),
+                }
             }
-            (VirtualChoice::Color(background), Some((column, value))) => VirtualAction::Color {
-                column: names[column].clone(),
-                value: value.text().map(|text| text.to_string()),
-                background,
-            },
+            (VirtualChoice::Color(background), Some((column, value))) => {
+                let text = value.text().map(|text| text.to_string());
+                let operator = if text.is_some() { "EQUALS" } else { "IS_NULL" };
+                VirtualAction::Color(Color {
+                    background: Some(background),
+                    ..rule(column, operator, text.into_iter().collect())
+                })
+            }
+            // the whole column, whatever it holds
+            (VirtualChoice::ColorColumn, Some((column, _))) => VirtualAction::Color(Color {
+                single_column: true,
+                background: Some(COLUMN_COLOR),
+                ..rule(column, "IS_NOT_NULL", Vec::new())
+            }),
+            // from the least to the greatest of the loaded numbers
+            (VirtualChoice::Gradient, Some((column, _))) => {
+                let numbers = grid.table.order().iter().filter_map(|&row| {
+                    let value = grid.table.row(row)?.swap_remove(column);
+                    value.text()?.parse::<f64>().ok()
+                });
+                let ends = numbers.fold(None, |ends: Option<(f64, f64)>, number| {
+                    let (low, high) = ends.unwrap_or((number, number));
+                    Some((low.min(number), high.max(number)))
+                });
+                let Some((low, high)) = ends else {
+                    return;
+                };
+                VirtualAction::Color(Color {
+                    single_column: true,
+                    background: Some(GRADIENT.0),
+                    background2: Some(GRADIENT.1),
+                    range: true,
+                    ..rule(column, "BETWEEN", vec![low.to_string(), high.to_string()])
+                })
+            }
             (VirtualChoice::ClearColors, Some((column, _))) => {
                 VirtualAction::ClearColors(names[column].clone())
             }
             _ => return,
         };
         cx.emit(ResultsEvent::Virtual(action));
+    }
+
+    /// Paints the rows which the condition typed for a column is true of.
+    pub fn color_by(&mut self, column: usize, cx: &mut Context<Self>) {
+        let Some(column) = self.settings.as_ref().and_then(|s| s.columns.get(column)) else {
+            return;
+        };
+        let text = column.condition.read(cx).value().to_string();
+        let Some((operator, values)) = settings::rule(&text) else {
+            return;
+        };
+        cx.emit(ResultsEvent::Virtual(VirtualAction::Color(Color {
+            column: column.name.clone(),
+            operator: operator.to_owned(),
+            values,
+            single_column: false,
+            background: Some(COLORS[2].1),
+            foreground: None,
+            range: false,
+            background2: None,
+        })));
     }
 
     /// `SQLQueryTransformerCount`: the statement is run again, so only one which reads.
@@ -576,6 +661,20 @@ impl ResultsView {
     /// Hides and orders the loaded rows, and asks for the result under the conditions of the
     /// columns when they differ from those in use.
     pub fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(settings) = &self.settings {
+            let columns = settings.columns.iter().map(|column| ViewColumn {
+                name: column.name.clone(),
+                hidden: !column.shown,
+                order: column.order,
+                condition: column.condition.read(cx).value().to_string(),
+            });
+            let kept = VirtualAction::View(columns.collect());
+            cx.emit(ResultsEvent::Virtual(kept));
+        }
+        self.use_settings(window, cx);
+    }
+
+    fn use_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.arrange(cx);
         let keys: Vec<(usize, bool)> = self
             .settings
@@ -606,6 +705,26 @@ impl ResultsView {
             self.apply(built, cx);
         } else if reorder {
             cx.emit(ResultsEvent::Filter(self.history[self.at].clone()));
+        }
+    }
+
+    /// Sets the filter settings as they were kept for the table, and applies them.
+    pub fn restore(&mut self, kept: &[ViewColumn], window: &mut Window, cx: &mut Context<Self>) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        let names: Vec<String> = settings.columns.iter().map(|c| c.name.clone()).collect();
+        let mut changed = false;
+        for (at, name) in names.iter().enumerate() {
+            let Some(column) = kept.iter().find(|column| column.name == *name) else {
+                continue;
+            };
+            changed |= column.hidden || column.order.is_some() || !column.condition.is_empty();
+            let shown = !column.hidden;
+            self.set_column(at, shown, column.order, &column.condition, window, cx);
+        }
+        if changed {
+            self.use_settings(window, cx);
         }
     }
 
@@ -663,6 +782,13 @@ impl ResultsView {
                                 cx.notify();
                             }
                         })),
+                )
+                .child(
+                    Button::new(("color", at))
+                        .ghost()
+                        .xsmall()
+                        .label(tr("results.settings.color"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.color_by(at, cx))),
                 )
                 .child(
                     Button::new(("order", at))

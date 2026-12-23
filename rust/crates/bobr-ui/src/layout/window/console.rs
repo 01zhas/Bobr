@@ -1331,11 +1331,13 @@ impl MainWindow {
             .is_some_and(|active| active.behavior.read_only);
         let writable = !read_only && save::source_table(&sql).is_some();
         let names: Vec<String> = columns.iter().map(|(name, _)| name.clone()).collect();
-        let colors = connection::global(cx)
+        let model = connection::global(cx)
             .read(cx)
             .of(generation)
-            .map(|active| self.virtual_model(&active, cx).colors(&sql, &names))
-            .unwrap_or_default();
+            .map(|active| self.virtual_model(&active, cx));
+        let colors = model.as_ref().map(|model| model.colors(&sql, &names));
+        let stripes = model.as_ref().and_then(|model| model.stripes(&sql, &names));
+        let kept = model.map(|model| model.view(&sql)).unwrap_or_default();
         let types = columns.iter().map(|(_, kind)| kind.clone()).collect();
         let more = open.is_some();
         let mut shown = Grid::new(table, names);
@@ -1353,7 +1355,7 @@ impl MainWindow {
         grid.update(cx, |grid, cx| {
             grid.update(cx, |d| {
                 d.more = more;
-                d.colors = colors;
+                d.paint(colors.unwrap_or_default(), stripes);
             })
         });
         if let Some(open) = open {
@@ -1364,6 +1366,9 @@ impl MainWindow {
             tab.sql = Some(sql);
             tab.columns = columns;
             tab.generation = generation;
+        }
+        if !again && !kept.is_empty() {
+            view.update(cx, |view, cx| view.restore(&kept, window, cx));
         }
     }
 

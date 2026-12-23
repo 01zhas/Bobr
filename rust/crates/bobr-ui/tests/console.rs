@@ -628,11 +628,16 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let view = main.read(cx).result_views(cx).pop().unwrap();
         let key = results::VirtualAction::Key(vec!["a".into()]);
-        let color = results::VirtualAction::Color {
+        let color = results::VirtualAction::Color(bobr_workspace::virtual_model::Color {
             column: "v".into(),
-            value: Some("y".into()),
-            background: (255, 80, 80),
-        };
+            operator: "EQUALS".into(),
+            values: vec!["y".into()],
+            single_column: false,
+            background: Some((255, 80, 80)),
+            foreground: None,
+            range: false,
+            background2: None,
+        });
         view.update(cx, |_, cx| {
             cx.emit(results::ResultsEvent::Virtual(key));
             cx.emit(results::ResultsEvent::Virtual(color));
@@ -666,6 +671,28 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     cx.run_until_parked();
     script(cx, window, "select v from nk order by a");
     assert_eq!(rows(cx, &main), [["Text(\"z\")"], ["Text(\"y\")"]]);
+
+    // The filter settings of a table are kept, and stripes follow the groups of a column
+    script(cx, window, "select * from nk");
+    let view = cx.update(|cx| main.read(cx).result_views(cx).pop().unwrap());
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_column(0, true, Some(true), "", window, cx);
+            view.apply_settings(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        view.update(cx, |_, cx| {
+            let stripes = results::VirtualAction::Stripes(vec!["v".into()]);
+            cx.emit(results::ResultsEvent::Virtual(stripes));
+        });
+    });
+    cx.run_until_parked();
+    script(cx, window, "select v from nk");
+    script(cx, window, "select * from nk");
+    assert_eq!(rows(cx, &main)[0], ["Int(2)", "Text(\"y\")"]);
 
     // A value of which a page brings the beginning is read whole by the primary key
     script(

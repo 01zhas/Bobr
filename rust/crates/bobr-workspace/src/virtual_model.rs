@@ -15,9 +15,30 @@ pub struct Table {
     /// The key is made of all columns.
     pub all_columns: bool,
     pub colors: Vec<Color>,
+    pub stripes: Option<Stripes>,
+    pub view: Vec<ViewColumn>,
 }
 
-/// A rule of `DBVColorOverride`. Gradients are shown with their first color.
+/// `DBVGroupRowStriping`: runs of rows with the same values in `columns` take turns in color.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stripes {
+    pub columns: Vec<String>,
+    pub colors: [Option<Rgb>; 2],
+}
+
+/// How the result of the table was left: what the filter settings of one column say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ViewColumn {
+    pub name: String,
+    pub hidden: bool,
+    /// Descending or not; `None` when the column does not order the rows.
+    pub order: Option<bool>,
+    pub condition: String,
+}
+
+pub type Rgb = (u8, u8, u8);
+
+/// A rule of `DBVColorOverride`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Color {
     pub column: String,
@@ -26,10 +47,34 @@ pub struct Color {
     pub values: Vec<String>,
     /// Only the cell of the column is painted, not its row.
     pub single_column: bool,
-    pub background: Option<(u8, u8, u8)>,
+    pub background: Option<Rgb>,
+    pub foreground: Option<Rgb>,
+    /// The color goes from `background` at the first value to `background2` at the second.
+    pub range: bool,
+    pub background2: Option<Rgb>,
 }
 
 impl Color {
+    /// The background of a cell which [`Color::matches`], by its place in a gradient.
+    pub fn background_of(&self, value: Option<&str>) -> Option<Rgb> {
+        let number = |text: Option<&str>| text?.parse::<f64>().ok();
+        let (from, to) = match (self.range, self.background, self.background2) {
+            (true, Some(from), Some(to)) => (from, to),
+            _ => return self.background,
+        };
+        let ends = |at: usize| number(self.values.get(at).map(String::as_str));
+        let (Some(value), Some(low), Some(high)) = (number(value), ends(0), ends(1)) else {
+            return self.background;
+        };
+        let share = if high > low {
+            ((value - low) / (high - low)).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let mix = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * share) as u8;
+        Some((mix(from.0, to.0), mix(from.1, to.1), mix(from.2, to.2)))
+    }
+
     /// Whether a cell of the column with this text, `None` for NULL, is painted.
     pub fn matches(&self, value: Option<&str>) -> bool {
         match (self.operator.as_str(), value) {
@@ -108,6 +153,28 @@ pub fn read(project: &Value, connection: &str, path: [&str; 3]) -> Table {
             values: strings(&color["values"]),
             single_column: color["single-column"].as_bool() == Some(true),
             background: color["background"].as_str().and_then(rgb),
+            foreground: color["foreground"].as_str().and_then(rgb),
+            range: color["range"].as_bool() == Some(true),
+            background2: color["background2"].as_str().and_then(rgb),
+        });
+    }
+    let stripes = &entity["group-row-striping"];
+    if stripes["enabled"].as_bool() == Some(true) {
+        let color = |key: &str| stripes[key].as_str().and_then(rgb);
+        table.stripes = Some(Stripes {
+            columns: strings(&stripes["columns"]),
+            colors: [color("background1"), color("background2")],
+        });
+    }
+    for column in entity["bobr-view"].as_array().into_iter().flatten() {
+        let Some(name) = column["name"].as_str() else {
+            continue;
+        };
+        table.view.push(ViewColumn {
+            name: name.to_owned(),
+            hidden: column["hidden"].as_bool() == Some(true),
+            order: column["descending"].as_bool(),
+            condition: column["condition"].as_str().unwrap_or_default().to_owned(),
         });
     }
     table
@@ -141,24 +208,31 @@ pub fn set_key(project: &mut Value, connection: &str, path: [&str; 3], columns: 
     *member(entity, "constraints") = Value::Object(Map::from_iter([(name, key)]));
 }
 
-/// Paints the rows where `column` is `value`, `None` for NULL, in place of an earlier rule of
-/// the same value.
-pub fn add_color(
-    project: &mut Value,
-    connection: &str,
-    path: [&str; 3],
-    column: &str,
-    value: Option<&str>,
-    background: (u8, u8, u8),
-) {
-    let (r, g, b) = background;
-    let mut rule = json!({
-        "name": column,
-        "operator": if value.is_some() { "EQUALS" } else { "IS_NULL" },
-        "background": format!("{r},{g},{b}"),
-    });
-    if let Some(value) = value {
-        rule["values"] = json!([value]);
+fn written((r, g, b): Rgb) -> String {
+    format!("{r},{g},{b}")
+}
+
+/// Adds a color rule in place of an earlier one of the same column and test.
+pub fn add_color(project: &mut Value, connection: &str, path: [&str; 3], color: &Color) {
+    let mut rule = json!({"name": color.column, "operator": color.operator});
+    if !color.values.is_empty() {
+        rule["values"] = json!(color.values);
+    }
+    if color.single_column {
+        rule["single-column"] = true.into();
+    }
+    if color.range {
+        rule["range"] = true.into();
+    }
+    let colors = [
+        ("background", color.background),
+        ("background2", color.background2),
+        ("foreground", color.foreground),
+    ];
+    for (key, value) in colors {
+        if let Some(value) = value {
+            rule[key] = written(value).into();
+        }
     }
     let colors = member(entity_mut(project, connection, path), "colors");
     let mut all = colors.as_array().cloned().unwrap_or_default();
@@ -178,6 +252,54 @@ pub fn clear_colors(project: &mut Value, connection: &str, path: [&str; 3], colu
     *colors = all.into();
 }
 
+/// Stripes the rows by groups of `columns`; none takes the stripes away.
+pub fn set_stripes(
+    project: &mut Value,
+    connection: &str,
+    path: [&str; 3],
+    stripes: Option<&Stripes>,
+) {
+    let entity = entity_mut(project, connection, path);
+    let Some(stripes) = stripes.filter(|stripes| !stripes.columns.is_empty()) else {
+        if let Some(entity) = entity.as_object_mut() {
+            entity.remove("group-row-striping");
+        }
+        return;
+    };
+    let mut kept = json!({"enabled": true, "columns": stripes.columns});
+    for (key, color) in ["background1", "background2"]
+        .into_iter()
+        .zip(stripes.colors)
+    {
+        if let Some(color) = color {
+            kept[key] = written(color).into();
+        }
+    }
+    *member(entity, "group-row-striping") = kept;
+}
+
+/// Keeps how the columns of the result were left. DBeaver keeps this elsewhere and does not
+/// read it.
+pub fn set_view(project: &mut Value, connection: &str, path: [&str; 3], columns: &[ViewColumn]) {
+    let kept: Vec<Value> = columns
+        .iter()
+        .map(|column| {
+            let mut kept = json!({"name": column.name});
+            if column.hidden {
+                kept["hidden"] = true.into();
+            }
+            if let Some(descending) = column.order {
+                kept["descending"] = descending.into();
+            }
+            if !column.condition.is_empty() {
+                kept["condition"] = column.condition.clone().into();
+            }
+            kept
+        })
+        .collect();
+    *member(entity_mut(project, connection, path), "bobr-view") = kept.into();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,9 +312,19 @@ mod tests {
             ":orders": {"properties": {"x": "y"}},
         }}}}});
         set_key(&mut project, "c1", PATH, &["a".into(), "b".into()]);
-        add_color(&mut project, "c1", PATH, "a", Some("1"), (255, 0, 0));
-        add_color(&mut project, "c1", PATH, "a", Some("1"), (0, 255, 0));
-        add_color(&mut project, "c1", PATH, "b", None, (0, 0, 255));
+        let rule = |column: &str, value: Option<&str>, background| Color {
+            column: column.into(),
+            operator: if value.is_some() { "EQUALS" } else { "IS_NULL" }.into(),
+            values: value.into_iter().map(str::to_owned).collect(),
+            single_column: false,
+            background: Some(background),
+            foreground: None,
+            range: false,
+            background2: None,
+        };
+        add_color(&mut project, "c1", PATH, &rule("a", Some("1"), (255, 0, 0)));
+        add_color(&mut project, "c1", PATH, &rule("a", Some("1"), (0, 255, 0)));
+        add_color(&mut project, "c1", PATH, &rule("b", None, (0, 0, 255)));
         let table = read(&project, "c1", PATH);
         assert_eq!(table.key, ["a", "b"]);
         assert_eq!(table.colors.len(), 2);
@@ -204,6 +336,41 @@ mod tests {
         let table = read(&project, "c1", PATH);
         assert!(table.key.is_empty() && table.colors.len() == 1);
         assert_eq!(entity(&project, "c1", PATH)["properties"]["x"], "y");
+    }
+
+    #[test]
+    fn gradients_stripes_and_the_view_are_read_back() {
+        let mut project = json!({});
+        let gradient = Color {
+            column: "a".into(),
+            operator: "BETWEEN".into(),
+            values: vec!["0".into(), "10".into()],
+            single_column: true,
+            background: Some((0, 0, 0)),
+            foreground: Some((1, 2, 3)),
+            range: true,
+            background2: Some((100, 200, 50)),
+        };
+        add_color(&mut project, "c1", PATH, &gradient);
+        let stripes = Stripes {
+            columns: vec!["a".into()],
+            colors: [Some((9, 9, 9)), None],
+        };
+        set_stripes(&mut project, "c1", PATH, Some(&stripes));
+        let view = [ViewColumn {
+            name: "a".into(),
+            hidden: true,
+            order: Some(true),
+            condition: "> 1".into(),
+        }];
+        set_view(&mut project, "c1", PATH, &view);
+        let table = read(&project, "c1", PATH);
+        assert_eq!(table.colors, std::slice::from_ref(&gradient));
+        assert_eq!(table.stripes, Some(stripes));
+        assert_eq!(table.view, view);
+        assert_eq!(gradient.background_of(Some("5")), Some((50, 100, 25)));
+        set_stripes(&mut project, "c1", PATH, None);
+        assert_eq!(read(&project, "c1", PATH).stripes, None);
     }
 
     #[test]

@@ -119,19 +119,48 @@ pub enum GridEvent {
     EditRefused(String),
 }
 
-/// The last rule which paints the cell of `column` in this row.
-fn row_color(colors: &[(usize, Color)], row: &[Value], column: usize) -> Option<(u8, u8, u8)> {
-    let paints = |(at, rule): &&(usize, Color)| {
-        (!rule.single_column || *at == column)
-            && row
-                .get(*at)
-                .is_some_and(|value| rule.matches(value.text().as_deref()))
-    };
-    colors
-        .iter()
-        .rev()
-        .filter(paints)
-        .find_map(|(_, rule)| rule.background)
+type Rgb = (u8, u8, u8);
+
+/// The columns which make the groups of the stripes, and the colors of the two kinds of group.
+pub type Striping = (Vec<usize>, [Option<Rgb>; 2]);
+
+/// The background and the text color of the cell of `column` in this row: each from the last
+/// rule which has one.
+fn row_color(
+    colors: &[(usize, Color)],
+    row: &[Value],
+    column: usize,
+) -> (Option<Rgb>, Option<Rgb>) {
+    let (mut background, mut ink) = (None, None);
+    for (at, rule) in colors.iter().rev() {
+        if rule.single_column && *at != column {
+            continue;
+        }
+        let Some(text) = row.get(*at).map(|value| value.text()) else {
+            continue;
+        };
+        if !rule.matches(text.as_deref()) {
+            continue;
+        }
+        background = background.or_else(|| rule.background_of(text.as_deref()));
+        ink = ink.or(rule.foreground);
+    }
+    (background, ink)
+}
+
+/// For each row, whether it takes the first color: rows with the same values in `columns`
+/// as the row before stay with it, others change over.
+fn groups(rows: impl Iterator<Item = Vec<String>>) -> Vec<bool> {
+    let mut first = true;
+    let mut before: Option<Vec<String>> = None;
+    rows.map(|row| {
+        if before.as_ref().is_some_and(|before| *before != row) {
+            first = !first;
+        }
+        before = Some(row);
+        first
+    })
+    .collect()
 }
 
 pub struct GridDelegate {
@@ -145,6 +174,9 @@ pub struct GridDelegate {
     pub sorted: Option<(usize, bool)>,
     /// The color rules of the table, each with the column it reads.
     pub colors: Vec<(usize, Color)>,
+    stripes: Option<Striping>,
+    /// Which shown rows take the first stripe color, and the revision they were found at.
+    striped: (u64, Vec<bool>),
     /// Grows with each change of rows or columns.
     pub revision: u64,
     /// Cells built so far, to check that only those in the window are.
@@ -155,6 +187,27 @@ pub struct GridDelegate {
 }
 
 impl GridDelegate {
+    pub fn paint(&mut self, colors: Vec<(usize, Color)>, stripes: Option<Striping>) {
+        self.colors = colors;
+        self.stripes = stripes;
+        self.striped = (0, Vec::new());
+    }
+
+    fn stripe(&mut self, row_ix: usize) -> Option<Rgb> {
+        let (columns, colors) = self.stripes.as_ref()?;
+        let table = &self.grid.table;
+        if self.striped.0 != self.revision || self.striped.1.len() != table.order().len() {
+            let keys = table.order().iter().map(|&id| {
+                let row = table.row(id).unwrap_or_default();
+                let key = columns.iter().map(|&at| format!("{:?}", row.get(at)));
+                key.collect()
+            });
+            self.striped = (self.revision, groups(keys));
+        }
+        let first = *self.striped.1.get(row_ix)?;
+        colors[usize::from(!first)]
+    }
+
     /// The table column of a column on screen; the first one holds the row numbers.
     fn column_at(&self, col_ix: usize) -> Option<usize> {
         self.grid
@@ -232,10 +285,11 @@ impl TableDelegate for GridDelegate {
             row: row_ix,
             column: col_ix - 1,
         };
-        let painted = id
+        let (painted, ink) = id
             .filter(|_| !self.colors.is_empty())
             .and_then(|id| self.grid.table.row(id))
-            .and_then(|row| row_color(&self.colors, &row, column));
+            .map_or((None, None), |row| row_color(&self.colors, &row, column));
+        let painted = painted.or_else(|| self.stripe(row_ix));
         let number = matches!(
             value,
             Some(Value::Int(_) | Value::Decimal(_) | Value::Float(_) | Value::Double(_))
@@ -272,6 +326,9 @@ impl TableDelegate for GridDelegate {
                 // see-through, so that the text reads in a dark theme too
                 let color = u32::from_be_bytes([r, g, b, 0x55]);
                 cell.bg(gpui_kit::rgba(color))
+            })
+            .when_some(ink, |cell, (r, g, b)| {
+                cell.text_color(gpui_kit::rgb(u32::from_be_bytes([0, r, g, b])))
             })
             .when(edited, |cell| cell.bg(cx.theme().warning.opacity(0.35)))
             .when(added, |cell| cell.bg(cx.theme().success.opacity(0.25)))
@@ -380,6 +437,8 @@ impl GridView {
             widths: Vec::new(),
             sorted: None,
             colors: Vec::new(),
+            stripes: None,
+            striped: (0, Vec::new()),
             built: 0,
             revision: 0,
             need_rows: false,

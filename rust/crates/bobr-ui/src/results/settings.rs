@@ -72,6 +72,49 @@ pub fn condition(columns: &[(&str, &str)]) -> String {
     parts.join(" AND ")
 }
 
+/// The test of a color rule which a condition typed for a column says: a `DBCLogicalOperator`
+/// and the values it compares with.
+pub fn rule(text: &str) -> Option<(&'static str, Vec<String>)> {
+    let text = text.trim();
+    let upper = text.to_ascii_uppercase();
+    let value = |text: &str| {
+        let text = text.trim();
+        match text.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
+            Some(inner) => inner.replace("''", "'"),
+            None => text.to_owned(),
+        }
+    };
+    match upper.as_str() {
+        "" => return None,
+        "IS NULL" => return Some(("IS_NULL", Vec::new())),
+        "IS NOT NULL" => return Some(("IS_NOT_NULL", Vec::new())),
+        _ => {}
+    }
+    if upper.starts_with("BETWEEN ") {
+        let and = upper.find(" AND ")?;
+        let ends = vec![value(&text[8..and]), value(&text[and + 5..])];
+        return Some(("BETWEEN", ends));
+    }
+    if upper.starts_with("IN ") || upper.starts_with("IN(") {
+        let list = text[2..].trim().strip_prefix('(')?.strip_suffix(')')?;
+        return Some(("IN", list.split(',').map(value).collect()));
+    }
+    let operators = [
+        (">=", "GREATER_EQUALS"),
+        ("<=", "LESS_EQUALS"),
+        ("<>", "NOT_EQUALS"),
+        ("!=", "NOT_EQUALS"),
+        (">", "GREATER"),
+        ("<", "LESS"),
+        ("=", "EQUALS"),
+    ];
+    let (operator, rest) = operators
+        .iter()
+        .find_map(|(sign, name)| Some((*name, text.strip_prefix(sign)?)))
+        .unwrap_or(("EQUALS", text));
+    Some((operator, vec![value(rest)]))
+}
+
 /// The condition which keeps the rows with this value of the column, or with `exclude` all
 /// others. `None` for a value which has no text to compare with.
 pub fn value_condition(name: &str, value: &Value, exclude: bool) -> Option<String> {
@@ -127,4 +170,20 @@ pub fn hints(text: &str, columns: &[String]) -> Vec<(String, String)> {
         .take(HINTS)
         .map(|(name, written)| (name.to_owned(), format!("{before}{written} ")))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rule;
+
+    #[test]
+    fn a_condition_of_a_column_is_a_color_rule() {
+        let of = |text| rule(text).map(|(op, values)| (op, values.join("|")));
+        assert_eq!(of(">= 10"), Some(("GREATER_EQUALS", "10".into())));
+        assert_eq!(of("'it''s'"), Some(("EQUALS", "it's".into())));
+        assert_eq!(of("between 1 and 5"), Some(("BETWEEN", "1|5".into())));
+        assert_eq!(of("in ('a', 'b')"), Some(("IN", "a|b".into())));
+        assert_eq!(of("is not null"), Some(("IS_NOT_NULL", String::new())));
+        assert_eq!(of("  "), None);
+    }
 }
