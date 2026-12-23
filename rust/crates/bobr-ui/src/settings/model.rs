@@ -26,6 +26,9 @@ use serde_json::{Map, Value, json};
 pub const FETCH_SIZE: &str = "results.fetch_size";
 pub const CONFIRM_DANGEROUS: &str = "sql.confirm_dangerous";
 pub const DEVELOPER: &str = "general.developer_tools";
+pub const SCRIPT_ERRORS: &str = "sql.script.errors";
+pub const SCRIPT_COMMIT: &str = "sql.script.commit";
+pub const COMPLETION_WORDS: &str = "sql.completion.words";
 pub const FORMATTER: &str = "sql.format.formatter";
 pub const FORMAT_BLANK_LINES: &str = "sql.format.blank_lines";
 pub const FORMAT_COMMAND: &str = "sql.format.external_command";
@@ -111,6 +114,35 @@ pub const PARAMS: &[Param] = &[
         title: "settings.confirm_dangerous",
         kind: Kind::Switch(true),
         scoped: true,
+    },
+    Param {
+        key: SCRIPT_ERRORS,
+        group: "settings.group_sql",
+        title: "settings.script_errors",
+        kind: Kind::Choice(&[
+            ("stop_rollback", "settings.stop_rollback"),
+            ("stop_commit", "settings.stop_commit"),
+            ("ignore", "settings.ignore_errors"),
+        ]),
+        scoped: true,
+    },
+    Param {
+        key: SCRIPT_COMMIT,
+        group: "settings.group_sql",
+        title: "settings.script_commit",
+        kind: Kind::Choice(&[
+            ("no_commit", "settings.no_commit"),
+            ("at_end", "settings.commit_at_end"),
+            ("autocommit", "settings.autocommit"),
+        ]),
+        scoped: true,
+    },
+    Param {
+        key: COMPLETION_WORDS,
+        group: "settings.group_sql",
+        title: "settings.completion_words",
+        kind: Kind::Switch(false),
+        scoped: false,
     },
     // A command which is run may not come with a project that someone else has made
     Param {

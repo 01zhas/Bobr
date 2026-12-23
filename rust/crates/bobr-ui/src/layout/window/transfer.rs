@@ -24,6 +24,7 @@ use crate::transfer::export::{
     self, ExportForm, ExportFrom, ExportJob, ExportRequested, Scope, repeatable,
 };
 use crate::transfer::import::{self, ImportForm, ImportJob, ImportRequested, IntoTable};
+use crate::transfer::pragma::Pragma;
 use crate::transfer::{Job, Load, Progress};
 
 /// Rows of one page of a statement which is run for a transfer.
@@ -206,6 +207,30 @@ impl MainWindow {
             columns: self.console.columns_of_tab(number),
         };
         self.open_export(from, None, generation, window, cx);
+    }
+
+    /// The dialog of the export which `@export` of a script has filled in.
+    pub(super) fn export_pragma(
+        &mut self,
+        sql: String,
+        pragma: &Pragma,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from = ExportFrom {
+            grid: None,
+            sql: Some(sql),
+            more: false,
+            schema: None,
+            name: "export".to_owned(),
+            targets: Vec::new(),
+            columns: Vec::new(),
+        };
+        self.open_export(from, None, generation, window, cx);
+        if let Some(form) = self.export_form() {
+            form.update(cx, |form, cx| form.apply_pragma(pragma, window, cx));
+        }
     }
 
     /// "Export data" or "Import data" of a table of the navigator.

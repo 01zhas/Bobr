@@ -92,6 +92,8 @@ pub struct Formatting {
 pub struct SqlEditor {
     /// Reads the settings at the time of formatting.
     formatting: fn(&App) -> Formatting,
+    /// Whether words of the script are proposed, from the settings.
+    pub(super) word_proposals: fn(&App) -> bool,
     /// The running external formatter; replacing it drops its answer.
     formatter: Task<()>,
     state: Entity<EditorState>,
@@ -164,6 +166,7 @@ impl SqlEditor {
         });
         Self {
             formatting: |_| Formatting::default(),
+            word_proposals: |_| false,
             formatter: Task::ready(()),
             state,
             document: None,
@@ -386,6 +389,10 @@ impl SqlEditor {
             Ok(formatted) => self.apply(&formatted.edits, formatted.cursor, window, cx),
             Err(refused) => cx.emit(SqlEditorEvent::FormatRefused(refused)),
         }
+    }
+
+    pub fn set_word_proposals(&mut self, word_proposals: fn(&App) -> bool) {
+        self.word_proposals = word_proposals;
     }
 
     pub fn set_formatting(&mut self, formatting: fn(&App) -> Formatting) {

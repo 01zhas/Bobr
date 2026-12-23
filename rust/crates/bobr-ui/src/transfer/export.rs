@@ -24,6 +24,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, EventEmitter, Window, div};
 use serde_json::json;
 
+use super::pragma::Pragma;
 use super::{
     ENCODINGS, Job, Load, Progress, State, choice, encoding, keep, keep_template, load,
     load_controls, row, running_text, steps, templates,
@@ -711,6 +712,18 @@ impl ExportForm {
             }
         }
         cx.notify();
+    }
+
+    /// Fills the dialog as `@export` of a script asks. Nothing is written before the user
+    /// starts the export.
+    pub fn apply_pragma(&mut self, pragma: &Pragma, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply(&pragma.settings, window, cx);
+        let home = std::env::home_dir().unwrap_or_default();
+        let folder = pragma.folder.as_deref().map_or(home, PathBuf::from);
+        let pattern = pragma.pattern.as_deref().unwrap_or("${table}_${timestamp}");
+        let path = folder.join(format!("{pattern}.{}", extension(self.format)));
+        self.set_path(&path.to_string_lossy(), window, cx);
+        self.clipboard = pragma.clipboard;
     }
 
     /// The settings which a later export can start with.

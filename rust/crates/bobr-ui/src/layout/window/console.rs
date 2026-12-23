@@ -14,7 +14,10 @@ use bobr_jdbc::execution::{Event, Execution, Transaction, transaction};
 use bobr_jdbc::script::{Connection as Statements, next_page};
 use bobr_providers::{Password, pg};
 use bobr_sql::analysis::Grammar;
-use bobr_sql::script::{Finish, Host, Outcome, Risk, Runner, Status, Stop, Target, Variables};
+use bobr_sql::script::{
+    CommitType, ErrorHandling, Failure, Finish, Host, Outcome, Risk, Runner, Settings, Status,
+    Stop, Target, Variables,
+};
 use bobr_sql::{Options, Splitter};
 use bobr_workspace::behavior::{Behavior, Event as Moment, ShellCommand};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -37,7 +40,9 @@ use crate::grid::{Grid, GridEvent, GridView};
 use crate::i18n::tr;
 use crate::results::panels::Rows;
 use crate::results::{ResultsEvent, ResultsView};
-use crate::settings::model::{CONFIRM_DANGEROUS, FETCH_SIZE, Scope};
+use crate::settings::model::{CONFIRM_DANGEROUS, FETCH_SIZE, SCRIPT_COMMIT, SCRIPT_ERRORS, Scope};
+use crate::transfer::export::repeatable;
+use crate::transfer::pragma::{self, Pragma};
 
 /// How long a commit or rollback may take before the worker is stopped.
 const TRANSACTION_WAIT: Duration = Duration::from_secs(60);
@@ -321,6 +326,10 @@ struct Ran {
     operation: u64,
     /// The connection it ran on.
     generation: u64,
+    /// The statement which `@export` took, and what it asked for.
+    export: Option<(String, Pragma)>,
+    /// The script committed or rolled back its transaction.
+    ended: bool,
 }
 
 /// A run which the user asked for.
@@ -348,6 +357,9 @@ struct Job {
     page_rows: u64,
     /// The number of the last statement sent before.
     operation: u64,
+    errors: ErrorHandling,
+    /// What the settings say about the commit, for a connection which does not commit itself.
+    manual: Option<CommitType>,
 }
 
 /// The [`Host`] of a run on the background task.
@@ -357,6 +369,8 @@ struct Sender<'a> {
     /// The user has said yes to the dangerous statements.
     approved: bool,
     asked: bool,
+    /// What `@export` asked for the next statement.
+    export: Option<Pragma>,
     ran: Ran,
 }
 
@@ -366,7 +380,26 @@ impl Host for Sender<'_> {
         self.approved
     }
 
+    fn command(&mut self, name: &str, parameter: &str) -> Result<(), String> {
+        if !name.eq_ignore_ascii_case("export") {
+            return Err(format!("Command '{name}' not supported"));
+        }
+        self.export = Some(pragma::parse(parameter)?);
+        Ok(())
+    }
+
     fn execute(&mut self, sql: &str) -> Outcome {
+        // The export runs the statement in place of the script (`SQLPragmaExport`)
+        if let Some(pragma) = self.export.take() {
+            if !repeatable(sql) {
+                return Outcome::Failed(Failure {
+                    message: tr("console.export_not_read"),
+                    position: None,
+                });
+            }
+            self.ran.export = Some((sql.to_owned(), pragma));
+            return Outcome::Completed { updated: None };
+        }
         if let Some(mut before) = self.ran.open.take() {
             before.close();
         }
@@ -430,7 +463,17 @@ fn run(active: &Active, job: &Job, variables: &mut Variables, cancel: &AtomicBoo
     let runner = Runner {
         splitter: &splitter,
         dialect,
-        settings: Default::default(),
+        settings: Settings {
+            errors: job.errors,
+            commit: job.manual.unwrap_or_default(),
+            confirm_execute: false,
+        },
+    };
+    // "Auto-commit" for the script of a connection which does not commit itself
+    let switched = job.manual == Some(CommitType::Autocommit);
+    let set = |action| {
+        transaction(&active.worker, active.session, action, TRANSACTION_WAIT)
+            .map_err(|(outcome, _)| format!("{action:?}: {outcome:?}"))
     };
     let mut host = Sender {
         statements: Statements {
@@ -444,9 +487,20 @@ fn run(active: &Active, job: &Job, variables: &mut Variables, cancel: &AtomicBoo
         cancel,
         approved: job.approved,
         asked: false,
+        export: None,
         ran: Ran::default(),
     };
+    if switched && let Err(error) = set(Transaction::AutoCommit(true)) {
+        host.ran.messages.push(error);
+        let mut ran = host.ran;
+        ran.operation = job.operation;
+        ran.generation = active.generation;
+        return Some(ran);
+    }
     let report = runner.run(&job.text, &job.target, variables, &mut host);
+    if switched && let Err(error) = set(Transaction::AutoCommit(false)) {
+        host.ran.messages.push(error);
+    }
     if host.asked {
         return None;
     }
@@ -477,8 +531,24 @@ fn run(active: &Active, job: &Job, variables: &mut Variables, cancel: &AtomicBoo
     if report.stopped == Some(Stop::Canceled) && report.steps.is_empty() {
         ran.messages.push(tr("console.canceled"));
     }
-    // Nothing else is asked of a script about its end with the default settings
-    debug_assert_eq!(report.finish, Finish::Leave);
+    let end = match report.finish {
+        Finish::Leave => None,
+        Finish::Commit => Some(Transaction::Commit),
+        Finish::Rollback => Some(Transaction::Rollback),
+    };
+    if let Some(end) = end.filter(|_| ran.sent > 0) {
+        // The database closes its cursors with the transaction
+        if let Some(mut open) = ran.open.take() {
+            open.close();
+        }
+        match set(end) {
+            Ok(()) => {
+                ran.ended = true;
+                ran.messages.push(format!("{end:?}"));
+            }
+            Err(error) => ran.messages.push(error),
+        }
+    }
     Some(ran)
 }
 
@@ -1043,7 +1113,23 @@ impl MainWindow {
         let cancel = Arc::new(AtomicBool::new(false));
         let session = self.console.session(generation);
         session.running = Some(cancel.clone());
+        let values = Self::data(cx).values();
+        let scope = Self::scope(&active);
+        let errors = match values.effective(&scope, SCRIPT_ERRORS).as_str() {
+            Some("stop_commit") => ErrorHandling::StopCommit,
+            Some("ignore") => ErrorHandling::Ignore,
+            _ => ErrorHandling::StopRollback,
+        };
+        let manual = (!session.auto_commit).then(|| {
+            match values.effective(&scope, SCRIPT_COMMIT).as_str() {
+                Some("at_end") => CommitType::AtEnd,
+                Some("autocommit") => CommitType::Autocommit,
+                _ => CommitType::NoCommit,
+            }
+        });
         let job = Job {
+            errors,
+            manual,
             text: request.text.clone(),
             target: request.target.clone(),
             approved,
@@ -1132,7 +1218,9 @@ impl MainWindow {
         let generation = ran.generation;
         let session = self.console.session(generation);
         session.operation = ran.operation;
-        if !session.auto_commit {
+        if ran.ended {
+            session.pending = 0;
+        } else if !session.auto_commit {
             session.pending += ran.sent;
         }
         self.remember(std::mem::take(&mut ran.history), cx);
@@ -1147,6 +1235,9 @@ impl MainWindow {
         let last = ran.messages.last().cloned();
         for message in ran.messages {
             self.log(message, cx);
+        }
+        if let Some((sql, pragma)) = ran.export.take() {
+            self.export_pragma(sql, &pragma, generation, window, cx);
         }
         if ran.results.is_empty() {
             if let Some(mut open) = ran.open.take() {

@@ -26,9 +26,10 @@ use std::time::Duration;
 
 use bobr_catalog::{Catalog, Load};
 use bobr_sql::analysis::{Diagnostic, Document};
-use bobr_sql::completion::{Completion, List, Proposal, ProposalKind, Session};
+use bobr_sql::completion::{self, Completion, List, Proposal, ProposalKind, Session};
 use bobr_sql::semantics::Check;
 use bobr_sql::{Dialect, Options};
+use gpui_kit::AppContext as _;
 use gpui_kit::component::input::{CompletionProvider, Rope, RopeExt as _};
 use gpui_kit::{App, BackgroundExecutor, Task, WeakEntity, Window};
 use lsp_types::{
@@ -191,6 +192,18 @@ fn item(proposal: &Proposal, range: lsp_types::Range) -> CompletionItem {
     }
 }
 
+fn word_item(word: String, range: lsp_types::Range) -> CompletionItem {
+    CompletionItem {
+        label: word.clone(),
+        kind: Some(CompletionItemKind::TEXT),
+        text_edit: Some(CompletionTextEdit::Edit(TextEdit {
+            range,
+            new_text: word,
+        })),
+        ..Default::default()
+    }
+}
+
 /// `name(a, [b], c)` with the argument at the cursor in brackets.
 fn signature(list: &List) -> Option<String> {
     let signature = list.signature.as_ref()?;
@@ -227,6 +240,13 @@ impl CompletionProvider for Provider {
             Task::ready(None)
         };
         let (text, editor) = (text.clone(), self.editor.clone());
+        let wanted = editor
+            .upgrade()
+            .is_some_and(|editor| (editor.read(cx).word_proposals)(cx));
+        let words = (wanted && (asked || follows_name(&text, offset))).then(|| {
+            let script = text.to_string();
+            cx.background_spawn(async move { completion::words(&script, offset) })
+        });
         cx.spawn(async move |cx| {
             let Some(answer) = answer.await else {
                 return Ok(CompletionResponse::Array(Vec::new()));
@@ -235,12 +255,21 @@ impl CompletionProvider for Provider {
                 start: text.offset_to_position(answer.start),
                 end: text.offset_to_position(offset),
             };
-            let items = answer
+            let mut items: Vec<CompletionItem> = answer
                 .list
                 .proposals
                 .iter()
                 .map(|proposal| item(proposal, range))
                 .collect();
+            if let Some(words) = words {
+                // after the names of the database, without what these already offer
+                let from = text.slice(answer.start..offset).to_string();
+                for word in words.await {
+                    if word.starts_with(&from) && !items.iter().any(|i| i.label == word) {
+                        items.push(word_item(word, range));
+                    }
+                }
+            }
             let shown = signature(&answer.list);
             // the editor may be closed by now
             let _ = editor.update(cx, |editor, cx| editor.show_signature(shown, cx));

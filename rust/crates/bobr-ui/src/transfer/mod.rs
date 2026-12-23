@@ -6,6 +6,7 @@
 
 pub mod export;
 pub mod import;
+pub mod pragma;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

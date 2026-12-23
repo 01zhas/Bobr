@@ -35,7 +35,8 @@ use crate::i18n::tr;
 use crate::objects::ObjectRef;
 use crate::results::ResultsView;
 use crate::settings::model::{
-    FORMAT_BLANK_LINES, FORMAT_COMMAND, FORMAT_FILE, FORMAT_TIMEOUT, FORMATTER, Scope, Values,
+    COMPLETION_WORDS, FORMAT_BLANK_LINES, FORMAT_COMMAND, FORMAT_FILE, FORMAT_TIMEOUT, FORMATTER,
+    Scope, Values,
 };
 
 pub const NAVIGATOR: &str = "navigator";
@@ -394,6 +395,10 @@ impl EditorPanel {
             editor.set_text(text, window, cx);
             editor.set_language(metadata::offline(), cx);
             editor.set_formatting(|cx| formatting(&cx.global::<Shared>().data.values()));
+            editor.set_word_proposals(|cx| {
+                let values = cx.global::<Shared>().data.values();
+                values.effective(&Scope::Global, COMPLETION_WORDS) == true
+            });
             editor
         });
         let state = editor.read(cx).state().clone();

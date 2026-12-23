@@ -247,6 +247,18 @@ fn the_formatter_of_the_settings_is_used(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_word_of_the_script_is_proposed_if_asked(cx: &mut TestAppContext) {
+    let open = open(cx);
+    cx.update(|cx| {
+        open.editor
+            .update(cx, |editor, _| editor.set_word_proposals(|_| true));
+    });
+    type_text(cx, &open, "-- zzzyx\nzzz");
+    press(cx, &open, "enter");
+    assert_eq!(text(cx, &open), "-- zzzyx\nzzzyx");
+}
+
+#[gpui_kit::test]
 fn the_name_at_the_cursor_is_opened(cx: &mut TestAppContext) {
     let open = open(cx);
     type_text(cx, &open, "select * from s1.\"rhub_orders\" o");

@@ -850,3 +850,42 @@ fn slice(text: &str, (start, end): (usize, usize)) -> String {
     let units: Vec<u16> = text.encode_utf16().take(end).skip(start).collect();
     String::from_utf16_lossy(&units)
 }
+
+/// The words of the text which start like the one before `cursor`, a byte offset: those before
+/// it from the nearest one, then those after it (`HippieCompletionEngine`).
+pub fn words(text: &str, cursor: usize) -> Vec<String> {
+    let part = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let Some(before) = text.get(..cursor) else {
+        return Vec::new();
+    };
+    let start = before.trim_end_matches(part).len();
+    let prefix = &before[start..];
+    if prefix.is_empty() {
+        return Vec::new();
+    }
+    // the rest of the word at the cursor is not another word
+    let after = text[cursor..].trim_start_matches(part);
+    let mut seen = std::collections::HashSet::new();
+    before[..start]
+        .split(|c| !part(c))
+        .rev()
+        .chain(after.split(|c| !part(c)))
+        .filter(|word| word.len() > prefix.len() && word.starts_with(prefix))
+        .filter(|word| seen.insert(*word))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod word_tests {
+    use super::words;
+
+    #[test]
+    fn the_nearest_words_come_first() {
+        let text = "total tab_a; totals to|x total_after";
+        let cursor = text.find('|').expect("cursor");
+        let text = text.replace('|', "");
+        assert_eq!(words(&text, cursor), ["totals", "total", "total_after"]);
+        assert!(words(&text, 6).is_empty());
+    }
+}

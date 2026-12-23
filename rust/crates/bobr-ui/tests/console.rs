@@ -371,6 +371,35 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
             && written.ends_with("\nWHERE id=1;"),
         "{written}"
     );
+    // All rows are counted without reading them
+    script(cx, window, "select * from generate_series(1, 450)");
+    cx.update(|cx| {
+        let view = main.read(cx).result_views(cx).pop().unwrap();
+        view.update(cx, |view, cx| view.count_rows(cx));
+    });
+    cx.run_until_parked();
+    let status = cx.update(|cx| {
+        let view = main.read(cx).result_views(cx).pop().unwrap();
+        view.read(cx).status(cx).to_string()
+    });
+    assert!(status.contains("200+ · total 450"), "{status}");
+
+    // With manual commit a script which fails is rolled back, as the settings say by default
+    script(cx, window, "create temporary table u(id int)");
+    dispatch(cx, window, commands::ManualCommit);
+    script(cx, window, "insert into u values (10);\nselect 1/0;");
+    assert_eq!(pending(cx, &main), (true, 0));
+    script(cx, window, "select count(*) from u");
+    assert_eq!(rows(cx, &main), [["Int(0)"]]);
+    dispatch(cx, window, commands::Rollback);
+    dispatch(cx, window, commands::AutoCommit);
+
+    // "@export" opens the dialog of the export for the next statement
+    script(cx, window, "@export {\"type\": \"csv\"}\nselect * from u");
+    let form = cx.update(|cx| main.read(cx).export_form());
+    assert!(form.is_some());
+    press(cx, window, "escape");
+
     dispatch(cx, window, commands::Disconnect);
     assert_eq!(pending(cx, &main), (false, 0));
 }

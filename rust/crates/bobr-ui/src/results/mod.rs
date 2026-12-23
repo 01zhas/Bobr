@@ -10,7 +10,7 @@ mod settings;
 use std::collections::HashMap;
 use std::time::Duration;
 
-use bobr_data::{Filter, SortKey, SortRule};
+use bobr_data::{Filter, SortKey, SortRule, Value};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -33,6 +33,7 @@ use crate::generate::Generate;
 use crate::grid::{Grid, GridEvent, GridView, Place};
 use crate::i18n::tr;
 use crate::layout::value::CellTarget;
+use crate::transfer::export::repeatable;
 
 use panels::{Area, Rows, SideQuery};
 use settings::Settings;
@@ -269,6 +270,8 @@ impl ResultsView {
         }
         self.source = Some(sql);
         self.types = types;
+        // the rows may be others now
+        self.forget_side("count");
         cx.notify();
     }
 
@@ -322,6 +325,21 @@ impl ResultsView {
         if let Some(query) = self.side.get_mut(panel).filter(|query| query.sql == sql) {
             query.answer = Some(answer);
             cx.notify();
+        }
+    }
+
+    /// `SQLQueryTransformerCount`: the statement is run again, so only one which reads.
+    fn count_query(&self) -> Option<String> {
+        let sql = self.source.as_deref().filter(|sql| repeatable(sql))?;
+        let sql = sql.trim_end_matches(|c: char| c == ';' || c.is_whitespace());
+        Some(format!("SELECT COUNT(*) FROM (\n{sql}\n) dbvrcnt"))
+    }
+
+    /// Asks the database how many rows the result has in all; [`Self::status`] tells.
+    pub fn count_rows(&mut self, cx: &mut Context<Self>) {
+        if let Some(sql) = self.count_query() {
+            self.forget_side("count");
+            self.side("count", sql, cx);
         }
     }
 
@@ -629,7 +647,19 @@ impl ResultsView {
         let rows = delegate.grid.rows();
         let more = if delegate.more { "+" } else { "" };
         let time = self.elapsed.unwrap_or_default().as_secs_f64();
-        format!("{}: {rows}{more} · {time:.3} s", tr("results.rows")).into()
+        let total = match self
+            .side
+            .get("count")
+            .and_then(|query| query.answer.as_ref())
+        {
+            Some(Ok(answer)) => match answer.rows.first().and_then(|row| row.first()) {
+                Some(Value::Int(total)) => format!(" · {} {total}", tr("results.total")),
+                _ => String::new(),
+            },
+            Some(Err(error)) => format!(" · {error}"),
+            None => String::new(),
+        };
+        format!("{}: {rows}{more}{total} · {time:.3} s", tr("results.rows")).into()
     }
 }
 
@@ -666,6 +696,7 @@ impl Render for ResultsView {
         let dirty = state.is_some_and(|s| s.delegate().grid.table.is_dirty());
         let more = state.is_some_and(|s| s.delegate().more);
         let writable = shown && !self.read_only;
+        let count = self.count_query().filter(|_| more);
         let filters = h_flex()
             .gap_1()
             .p_1()
@@ -739,6 +770,11 @@ impl Render for ResultsView {
             }))
             .child(self.ask("results.fetch", more, ResultsEvent::FetchMore, cx))
             .child(self.ask("results.fetch_all", more, ResultsEvent::FetchAll, cx))
+            .child(
+                self.button("results.count", count.is_some(), cx, |this, _, cx| {
+                    this.count_rows(cx)
+                }),
+            )
             .child(self.ask("results.export", shown, ResultsEvent::Export, cx))
             .child(
                 div()
