@@ -29,6 +29,7 @@ use bobr_workspace::behavior::{Behavior, behavior, connection_types};
 use crate::connection::Profile as Target;
 use crate::connection::network::{Network, SOCKS, SSH};
 use bobr_providers::{DriverRegistry, Password};
+use bobr_workspace::filters::{self, ObjectFilter};
 use serde_json::{Map, Value, json};
 
 /// The profile file in the data directory of the client. It never holds a password.
@@ -189,6 +190,9 @@ pub struct Draft {
     pub save_password: bool,
 }
 
+/// The setting which holds the object filters, as the JSON of `data-sources.json`.
+const FILTERS: &str = "filters";
+
 /// Adds the saved connections to the state of the workspace, as profiles of their projects, so
 /// that the trees and lists show them. A file which cannot be read is reported by the wizard.
 pub fn merge(root: &Path, state: &mut Value) {
@@ -201,7 +205,12 @@ pub fn merge(root: &Path, state: &mut Value) {
         let mut network = BTreeMap::new();
         let (read_only, behaviour) = configured(&profile.settings);
         configuration.extend(behaviour);
+        let mut filters = Value::Null;
         for (key, value) in &profile.settings {
+            if key == FILTERS {
+                filters = serde_json::from_str(value).unwrap_or_default();
+                continue;
+            }
             if key.starts_with("behavior.") {
                 continue;
             }
@@ -229,6 +238,9 @@ pub fn merge(root: &Path, state: &mut Value) {
             "read-only": read_only,
             "configuration": configuration,
         });
+        if !filters.is_null() {
+            state["projects"][&profile.project]["profiles"][id]["filters"] = filters;
+        }
     }
 }
 
@@ -400,6 +412,52 @@ impl Saved {
         };
         self.store(profiles)?;
         Ok((id, network_kept.or(kept)))
+    }
+
+    /// Puts the connections of a folder of `project`, and of its subfolders, under `to`.
+    pub fn move_folder(
+        &mut self,
+        project: &str,
+        from: &str,
+        to: Option<&str>,
+    ) -> Result<(), Error> {
+        let mut profiles = self.profiles.clone();
+        let inside: Vec<_> = profiles
+            .iter()
+            .filter(|(_, p)| p.project == project)
+            .filter_map(|(id, p)| {
+                let rest = p.folder.as_deref()?.strip_prefix(from)?;
+                (rest.is_empty() || rest.starts_with('/'))
+                    .then(|| (id.to_owned(), p.name.clone(), rest.to_owned()))
+            })
+            .collect();
+        for (id, name, rest) in inside {
+            // only a removal has no target, and it flattens the subfolders
+            let folder = to.map(|to| format!("{to}{rest}"));
+            profiles.move_to(&id, &name, project, folder.as_deref())?;
+        }
+        self.store(profiles)
+    }
+
+    /// Writes one object filter of a connection, see [`bobr_workspace::filters::set`].
+    pub fn set_filter(
+        &mut self,
+        id: &str,
+        class: &str,
+        parent: Option<&str>,
+        filter: Option<&ObjectFilter>,
+    ) -> Result<(), Error> {
+        let mut profiles = self.profiles.clone();
+        let stored = profiles.profile(id).ok_or_else(|| unknown("connection"))?;
+        let mut kept = stored
+            .settings
+            .get(FILTERS)
+            .and_then(|text| serde_json::from_str(text).ok())
+            .map_or_else(|| json!({}), |all: Value| json!({ "filters": all }));
+        filters::set(&mut kept, class, parent, filter);
+        let text = kept["filters"].to_string();
+        profiles.set(Scope::Connection(id), FILTERS, &text)?;
+        self.store(profiles)
     }
 
     /// Removes a connection. `false` when the credential store kept its password.

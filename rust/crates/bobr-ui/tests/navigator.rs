@@ -10,7 +10,7 @@ use bobr_catalog::{Answer, Key, Object, ObjectKind, Request};
 use bobr_ui::connection::Active;
 use bobr_ui::layout::{self, MainWindow, Source, data::Data};
 use bobr_ui::navigator::backend::{Backend, Reply};
-use bobr_ui::navigator::model::{Catalogs, Node, Note, View};
+use bobr_ui::navigator::model::{Catalogs, List, Node, Note, View};
 use bobr_ui::navigator::{self, TreePanel};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
@@ -473,4 +473,56 @@ fn every_open_connection_stays_connected_until_it_is_closed() {
         std::slice::from_ref(&a)
     );
     assert!(!catalogs.connected("P", "b"));
+}
+
+#[gpui_kit::test]
+fn folders_and_object_filters_are_changed_from_the_tree(cx: &mut TestAppContext) {
+    let (root, window, _, fake) = start(cx, "folders");
+    let tree = panel(cx, View::Connections);
+    update(cx, window, &tree, |panel, window, cx| {
+        panel.add_folder("General", "", "work", cx);
+        panel.add_folder("General", "work", "new", cx);
+        panel.move_folder("General", "work", "team", cx);
+        let open = Node::ConnectionFolder {
+            project: "General".into(),
+            folder: "team".into(),
+        };
+        panel.set_expanded(&open, true, window, cx);
+    });
+    assert_eq!(shown(cx, window, &tree), ["team", "  new", "Local"]);
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.remove_folder("General", "team", cx);
+    });
+    assert_eq!(shown(cx, window, &tree), ["Local"]);
+
+    connect(cx);
+    shown(cx, window, &tree);
+    answer_all(cx, &fake);
+    let rows = shown(cx, window, &tree);
+    assert!(
+        rows.contains(&"  a".to_owned()) && rows.contains(&"  b".to_owned()),
+        "{rows:?}"
+    );
+    let schemas = List {
+        project: "General".into(),
+        id: "pg-1".into(),
+        path: Vec::new(),
+        kind: ObjectKind::Schema,
+    };
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.set_filter(&schemas, Vec::new(), vec!["b*".into()], cx);
+    });
+    let rows = shown(cx, window, &tree);
+    assert!(
+        rows.contains(&"  a".to_owned()) && !rows.contains(&"  b".to_owned()),
+        "{rows:?}"
+    );
+    // it is kept with the connection
+    let state = Data::open(root.join("data"))
+        .unwrap()
+        .store
+        .state()
+        .unwrap();
+    let filter = &state["projects"]["General"]["profiles"]["pg-1"]["filters"][0];
+    assert_eq!(filter["exclude"][0], "b*", "{state}");
 }

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Masks which names have to match, and masks which they must not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -170,4 +170,35 @@ pub fn filters(profile: &Value) -> BTreeMap<String, Filters> {
         }
     }
     all
+}
+
+/// Puts, replaces or, with `None`, removes one filter in the `filters` of a connection. The other
+/// filters stay as they are.
+pub fn set(profile: &mut Value, class: &str, parent: Option<&str>, filter: Option<&ObjectFilter>) {
+    let mut all = profile["filters"].as_array().cloned().unwrap_or_default();
+    all.retain(|entry| {
+        entry["type"].as_str() != Some(class)
+            || entry["id"].as_str().filter(|id| !id.is_empty()) != parent
+    });
+    if let Some(filter) = filter {
+        let mut entry = json!({"type": class, "enabled": filter.enabled});
+        if let Some(parent) = parent {
+            entry["id"] = parent.into();
+        }
+        for (key, text) in [("name", &filter.name), ("description", &filter.description)] {
+            if !text.is_empty() {
+                entry[key] = text.as_str().into();
+            }
+        }
+        for (key, masks) in [("include", &filter.include), ("exclude", &filter.exclude)] {
+            if !masks.is_empty() {
+                entry[key] = masks.clone().into();
+            }
+        }
+        all.push(entry);
+    }
+    if !profile.is_object() {
+        *profile = json!({});
+    }
+    profile["filters"] = all.into();
 }

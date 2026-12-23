@@ -41,3 +41,23 @@ fn filters_of_a_connection_are_read_and_chosen() {
     assert_eq!(all["Table"].of(Some("unknown")).unwrap().exclude, ["tmp%"]);
     assert!(!all["Schema"].of(None).unwrap().case_sensitive);
 }
+
+#[test]
+fn writing_one_filter_leaves_the_others() {
+    let mut profile = serde_json::json!({"filters": [
+        {"type": "A", "enabled": true, "include": ["x"]},
+        {"type": "A", "id": "db:public", "enabled": false}
+    ]});
+    let new = bobr_workspace::filters::ObjectFilter {
+        enabled: true,
+        exclude: vec!["tmp%".into()],
+        ..Default::default()
+    };
+    bobr_workspace::filters::set(&mut profile, "A", Some("db:public"), Some(&new));
+    let read = bobr_workspace::filters::filters(&profile);
+    assert_eq!(read["A"].global.as_ref().unwrap().include, ["x"]);
+    assert_eq!(read["A"].custom["db:public"], new);
+    bobr_workspace::filters::set(&mut profile, "A", None, None);
+    bobr_workspace::filters::set(&mut profile, "A", Some("db:public"), None);
+    assert_eq!(profile["filters"], serde_json::json!([]));
+}

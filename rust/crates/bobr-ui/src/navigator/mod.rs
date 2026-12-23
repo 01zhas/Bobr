@@ -2,6 +2,7 @@
 //! objects. [`model`] has no UI, [`backend`] talks to databases, [`view`] draws.
 
 pub mod backend;
+pub mod filtering;
 pub mod model;
 mod search;
 mod view;
@@ -35,6 +36,8 @@ actions!(
         ToggleFavorite,
         DisconnectRow,
         EditConnection,
+        NewFolder,
+        FilterObjects,
         CopyName,
         CompareObjects,
         SearchObjects,

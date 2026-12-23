@@ -6,8 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use bobr_catalog::search::Index;
 use bobr_catalog::{Answer, ConnectionId, Key, Object, ObjectKind, Request, Segment};
 use bobr_providers::{generic, pg};
+use bobr_workspace::filters::{self, Filters};
+use bobr_workspace::folders;
 use serde_json::{Value, json};
 
+use super::filtering;
 use crate::layout::data::Data;
 
 /// The top folders of a project in the Files view, as in CE.
@@ -191,6 +194,8 @@ pub struct Profile {
     pub folder: String,
     /// The `configuration` object of `data-sources.json`, without secrets.
     pub configuration: Value,
+    /// Which objects the connection hides, by the Java class of the objects.
+    pub filters: BTreeMap<String, Filters>,
 }
 
 /// The projects, connections and files on disk at one moment.
@@ -199,6 +204,8 @@ pub struct Snapshot {
     pub projects: Vec<String>,
     pub profiles: Vec<Profile>,
     pub files: BTreeMap<String, Vec<String>>,
+    /// The connection folders of each project, the empty ones too.
+    pub folders: BTreeMap<String, BTreeSet<String>>,
     links: BTreeMap<(String, String), String>,
 }
 
@@ -219,6 +226,7 @@ impl Snapshot {
                     driver: text("driver"),
                     folder: text("folder"),
                     configuration: profile["configuration"].clone(),
+                    filters: filters::filters(profile),
                 });
             }
             for (path, link) in stored["links"].as_object().into_iter().flatten() {
@@ -231,6 +239,7 @@ impl Snapshot {
                 }
             }
             this.files.insert(project.clone(), data.scripts(project));
+            this.folders.insert(project.clone(), folders::list(stored));
         }
         this.profiles.sort_by(|a, b| a.name.cmp(&b.name));
         this.projects = projects;
@@ -588,16 +597,19 @@ impl Walk<'_> {
                 .filter(|p| p.project == project)
         };
         // The direct subfolders of this folder
-        let folders: BTreeSet<&str> = profiles()
-            .filter_map(|p| {
-                let rest = if folder.is_empty() {
-                    p.folder.as_str()
-                } else {
-                    p.folder.strip_prefix(folder)?.strip_prefix('/')?
+        let folders = self
+            .snapshot
+            .folders
+            .get(project)
+            .into_iter()
+            .flatten()
+            .filter_map(|path| {
+                let name = match folder {
+                    "" => path.as_str(),
+                    folder => path.strip_prefix(folder)?.strip_prefix('/')?,
                 };
-                rest.split('/').next().filter(|name| !name.is_empty())
-            })
-            .collect();
+                (!name.is_empty() && !name.contains('/')).then_some(name)
+            });
         let mut items: Vec<Item> = folders
             .into_iter()
             .map(|name| {
@@ -731,8 +743,16 @@ impl Walk<'_> {
             return Vec::new();
         };
         let provider = self.provider(&list.project, &list.id);
+        let filter = self
+            .snapshot
+            .profile(&list.project, &list.id)
+            .and_then(|profile| {
+                let database = profile.configuration["database"].as_str();
+                filtering::of(&profile.filters, provider, database, &list.path, list.kind)
+            });
         objects
             .iter()
+            .filter(|object| filter.is_none_or(|filter| filter.matches(&object.name)))
             .map(|object| {
                 let mut path = list.path.clone();
                 path.push(Segment::new(object.kind, object.name.clone()));

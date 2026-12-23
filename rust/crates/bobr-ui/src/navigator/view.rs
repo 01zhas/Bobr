@@ -32,11 +32,11 @@ use super::model::{
 };
 use super::{
     BackupDatabase, CONTEXT, CollapseRow, CompareObjects, CopyName, DeleteRows, DisconnectRow,
-    EditConnection, ExpandRow, ExportRows, GenerateCall, GenerateDdl, GenerateDelete,
-    GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect, GenerateUpdate,
-    ImportRows, MoveRow, NewObject, OpenProperties, OpenRow, RefreshRow, RenameRow,
-    RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowDashboard, ShowDiagram, ShowDiagrams,
-    ShowSessions, ToggleFavorite,
+    EditConnection, ExpandRow, ExportRows, FilterObjects, GenerateCall, GenerateDdl,
+    GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect,
+    GenerateUpdate, ImportRows, MoveRow, NewFolder, NewObject, OpenProperties, OpenRow, RefreshRow,
+    RenameRow, RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowDashboard, ShowDiagram,
+    ShowDiagrams, ShowSessions, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -47,6 +47,8 @@ use crate::layout::commands::NewConnection;
 use crate::layout::panels::{self, Request, Shared, Source};
 use crate::objects::pg::PgSource;
 use crate::objects::{ObjectRef, compare, create};
+
+mod manage;
 
 const FAVORITES: &str = "favorites.json";
 
@@ -896,6 +898,9 @@ impl TreePanel {
 
     /// Asks for the new name, or for the new folder.
     fn ask_path(&mut self, moving: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask_folder(moving, window, cx) {
+            return;
+        }
         let Some((project, from)) = self.selected_file() else {
             return;
         };
@@ -944,6 +949,9 @@ impl TreePanel {
     }
 
     fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask_delete_folder(window, cx) {
+            return;
+        }
         if self.tree.selected_files().is_empty() {
             return;
         }
@@ -1202,6 +1210,8 @@ fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -
         .menu(tr("menu.rename"), Box::new(RenameRow))
         .menu(tr("navigator.move"), Box::new(MoveRow))
         .menu(tr("menu.delete"), Box::new(DeleteRows))
+        .menu(tr("navigator.new_folder"), Box::new(NewFolder))
+        .menu(tr("navigator.filter_objects"), Box::new(FilterObjects))
         .separator()
         .menu(tr("command.new_connection"), Box::new(NewConnection))
         .menu(tr("navigator.edit_connection"), Box::new(EditConnection))
@@ -1341,6 +1351,12 @@ impl Render for TreePanel {
             )
             .on_action(cx.listener(|this, _: &MoveRow, window, cx| this.ask_path(true, window, cx)))
             .on_action(cx.listener(|this, _: &DeleteRows, window, cx| this.ask_delete(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &NewFolder, window, cx| this.ask_new_folder(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &FilterObjects, window, cx| this.ask_filter(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &EditConnection, window, cx| {
                 // only the connections saved by the wizard; it says so for the others
                 let node = this.tree.cursor.as_ref().and_then(Node::connection);
