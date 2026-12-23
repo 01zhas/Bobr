@@ -24,15 +24,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bobr_catalog::ObjectKind;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, panel_handle, register_panel};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    Subscription, Task, Window,
+    Subscription, Task, Window, div,
 };
 
-use super::doc::{Attributes, History, Logical, Note, Saved, Style};
+use super::doc::{Attributes, History, Logical, Look, Note, Saved, Style, defaults};
 use super::export;
 use super::model::{Diagram, GRID, Scope, key, query, read};
 use crate::i18n::tr;
@@ -75,6 +76,27 @@ pub struct Target {
 impl Target {
     pub fn is_own(&self) -> bool {
         self.schema.is_empty()
+    }
+}
+
+/// A table dragged from the navigator onto a diagram.
+#[derive(Debug, Clone)]
+pub struct DraggedTable {
+    /// The id of the connection.
+    pub connection: String,
+    pub database: Option<String>,
+    pub schema: String,
+    pub table: String,
+}
+
+impl Render for DraggedTable {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .child(format!("{}.{}", self.schema, self.table))
     }
 }
 
@@ -170,8 +192,17 @@ impl DiagramPanel {
 
     pub fn new(target: Target, load: Load, cx: &mut Context<Self>) -> Self {
         let mut this = Self::empty(cx);
+        let new = !target.file.exists();
         match Saved::load(&target.file) {
-            Ok(state) => this.state = state,
+            Ok(mut state) => {
+                if new
+                    && let Some(text) = defaults(&target.file).and_then(|f| std::fs::read(f).ok())
+                    && let Ok(style) = serde_json::from_slice(&text)
+                {
+                    state.style = style;
+                }
+                this.state = state;
+            }
             Err(error) => {
                 this.keep_file = true;
                 this.message = Some(format!("{}: {error}", tr("erd.broken")));
@@ -387,6 +418,37 @@ impl DiagramPanel {
         });
     }
 
+    /// Changes the look of the selected cards.
+    pub fn set_look(&mut self, cx: &mut Context<Self>, set: impl Fn(&mut Look)) {
+        let chosen = self.selected.clone();
+        self.change(cx, |state| {
+            for name in chosen {
+                let mut look = state.looks.remove(&name).unwrap_or_default();
+                set(&mut look);
+                if look != Look::default() {
+                    state.looks.insert(name, look);
+                }
+            }
+        });
+    }
+
+    /// Keeps the look of this diagram as the one new diagrams start with.
+    pub fn keep_style(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.target.as_ref().and_then(|t| defaults(&t.file)) else {
+            return;
+        };
+        let written = serde_json::to_vec_pretty(&self.state.style)
+            .map_err(|error| error.to_string())
+            .and_then(|text| {
+                bobr_workspace::write_atomic(&file, &text).map_err(|error| error.to_string())
+            });
+        self.message = Some(match written {
+            Ok(()) => tr("erd.style_kept"),
+            Err(error) => error,
+        });
+        cx.notify();
+    }
+
     /// Adds a note in the middle of what is seen.
     pub fn add_note(&mut self, cx: &mut Context<Self>) {
         let x = ((self.area.0 / 2. - self.offset.0) / self.zoom - 90.).max(0.);
@@ -572,6 +634,16 @@ impl DiagramPanel {
                 state.members.push(member);
             }
         });
+    }
+
+    /// Adds a table dragged here, when it is of the database of this diagram.
+    pub(super) fn drop_table(&mut self, dragged: &DraggedTable, cx: &mut Context<Self>) {
+        let same = self.target.as_ref().is_some_and(|t| {
+            t.is_own() && t.connection == dragged.connection && t.database == dragged.database
+        });
+        if same {
+            self.add_table(&dragged.schema, &dragged.table, cx);
+        }
     }
 
     /// Opens or closes the list of the tables which can be added.

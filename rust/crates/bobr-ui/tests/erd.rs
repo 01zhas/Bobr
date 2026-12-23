@@ -17,7 +17,7 @@
 
 //! ER diagrams: what is read from the catalog rows, where cards stand and what is kept.
 
-use bobr_ui::erd::doc::{Attributes, History, Logical, Notation, Note, Saved};
+use bobr_ui::erd::doc::{Attributes, History, Logical, Look, Notation, Note, Saved};
 use bobr_ui::erd::export::{erd, graphml, raster, read_erd, svg};
 use bobr_ui::erd::model::{Diagram, Scope, query, read};
 
@@ -270,4 +270,40 @@ fn a_diagram_of_ones_own_asks_for_its_tables_only() {
     let sql = query(Scope::Tables(&members));
     assert!(sql.contains("IN ((E's', E'a'))"), "{sql}");
     assert!(query(Scope::Tables(&[])).contains("AND false"));
+}
+
+#[test]
+fn a_line_goes_around_a_card_in_its_way() {
+    let mut diagram = read("s", &rows());
+    let mut saved = Saved::default();
+    for (name, x, y) in [("a", 0., 0.), ("b", 800., 0.), ("lonely", 300., 0.)] {
+        saved.positions.insert(name.to_owned(), (x, y));
+    }
+    diagram.restore(&saved, None);
+    let card = diagram.table("lonely").expect("lonely");
+    let (w, h) = card.size();
+    let line = diagram.route(&diagram.relations[0]).expect("shown");
+    for part in line.windows(2) {
+        let (left, right) = (part[0].0.min(part[1].0), part[0].0.max(part[1].0));
+        let (top, bottom) = (part[0].1.min(part[1].1), part[0].1.max(part[1].1));
+        assert!(
+            !(left < card.x + w && right > card.x && top < card.y + h && bottom > card.y),
+            "{line:?}"
+        );
+    }
+    // a bigger card is bigger in the model, so lines and pictures follow
+    saved.looks.insert(
+        "a".to_owned(),
+        Look {
+            size: 200,
+            ..Look::default()
+        },
+    );
+    diagram.restore(&saved, None);
+    let small = card_width(&read("s", &rows()), "a");
+    assert_eq!(card_width(&diagram, "a"), 2. * small);
+}
+
+fn card_width(diagram: &Diagram, name: &str) -> f32 {
+    diagram.table(name).expect(name).size().0
 }

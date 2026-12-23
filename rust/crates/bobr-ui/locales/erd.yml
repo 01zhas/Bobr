@@ -158,3 +158,18 @@ erd.deleted:
 erd.unknown_format:
   en: "No export to this format"
   ru: "Экспорт в этот формат не поддерживается"
+erd.keep_style:
+  en: "Use for new diagrams"
+  ru: "Для новых диаграмм"
+erd.style_kept:
+  en: "New diagrams will look like this one"
+  ru: "Новые диаграммы будут выглядеть так же"
+erd.transparent:
+  en: "Transparent"
+  ru: "Прозрачная"
+erd.border:
+  en: "Border"
+  ru: "Рамка"
+erd.text_colour:
+  en: "Text colour"
+  ru: "Цвет текста"

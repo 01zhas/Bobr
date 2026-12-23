@@ -1020,6 +1020,7 @@ impl TreePanel {
         });
         let right = node.clone();
         let hover = cx.theme().list_hover;
+        let dragged = dragged_table(&node);
         h_flex()
             .id(at)
             .w_full()
@@ -1041,6 +1042,9 @@ impl TreePanel {
             )
             .child(div().flex_1())
             .child(div().text_color(muted).child(row.detail.clone()))
+            .when_some(dragged, |this, dragged| {
+                this.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, window, cx| {
@@ -1107,6 +1111,25 @@ impl TreePanel {
             )
             .into_any_element()
     }
+}
+
+/// What dragging the row gives a diagram: tables and views can be dropped there.
+fn dragged_table(node: &Node) -> Option<crate::erd::view::DraggedTable> {
+    let Node::Object { path, .. } = node else {
+        return None;
+    };
+    let object = object_of(path)?;
+    let (_, connection) = node.connection()?;
+    matches!(
+        object.kind,
+        ObjectKind::Table | ObjectKind::ForeignTable | ObjectKind::View
+    )
+    .then(|| crate::erd::view::DraggedTable {
+        connection: connection.to_owned(),
+        database: object.database,
+        schema: object.schema,
+        table: object.name,
+    })
 }
 
 /// The context menu and the menu of the toolbar.

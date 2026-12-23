@@ -119,6 +119,29 @@ pub struct Logical {
     pub to_columns: Vec<String>,
 }
 
+/// The look of one card, apart from its colour.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    /// No background of its own.
+    pub transparent: bool,
+    /// Width of the border in points; `0` is the usual one.
+    pub border: u8,
+    /// Size of the card and its text in percent; `0` is the usual one.
+    pub size: u16,
+    /// `#rrggbb` of its text.
+    pub text: Option<String>,
+}
+
+impl Look {
+    pub fn scale(&self) -> f32 {
+        match self.size {
+            0 => 1.,
+            size => f32::from(size.clamp(60, 250)) / 100.,
+        }
+    }
+}
+
 /// What is kept of a diagram, by table name: a renamed table is a new one, and the old name is
 /// shown as missing rather than given to another table.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -127,6 +150,7 @@ pub struct Saved {
     pub positions: BTreeMap<String, (f32, f32)>,
     pub hidden: BTreeSet<String>,
     pub colors: BTreeMap<String, String>,
+    pub looks: BTreeMap<String, Look>,
     /// Tables whose columns are chosen apart from the others.
     pub visibility: BTreeMap<String, Attributes>,
     pub notes: Vec<Note>,
@@ -162,6 +186,7 @@ impl Saved {
         self.positions.remove(name);
         self.hidden.remove(name);
         self.colors.remove(name);
+        self.looks.remove(name);
         self.visibility.remove(name);
         self.keys.remove(name);
         self.relations.retain(|r| r.from != name && r.to != name);
@@ -234,6 +259,14 @@ impl History {
         self.undo.clear();
         self.redo.clear();
     }
+}
+
+/// Where the look which new diagrams start with is kept, for a diagram kept in `file`.
+pub fn defaults(file: &Path) -> Option<PathBuf> {
+    let root = file
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "diagrams"))?;
+    Some(root.join("style.json"))
 }
 
 /// Where the diagrams of the user's own of a connection are kept.

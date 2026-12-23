@@ -31,13 +31,16 @@ use gpui_kit::{
 use super::doc::{Attributes, Notation};
 use super::export::{delete_colour, parse_colour, schema_colour};
 use super::model::{GRID, HEADER, Line, ROW};
-use super::view::{DiagramPanel, Drag, Target};
+use super::view::{DiagramPanel, Drag, DraggedTable, Target};
 use crate::i18n::tr;
 
 /// The colours offered for cards and notes.
 const SWATCHES: [&str; 6] = [
     "#fff9c4", "#d6eaf8", "#d5f5e3", "#fadbd8", "#e8daef", "#fdebd0",
 ];
+
+/// The colours of text offered for cards, in turn; after the last one the usual colour.
+const TEXTS: [&str; 4] = ["#b03a2e", "#1f618d", "#1e8449", "#6c3483"];
 
 fn button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
     Button::new(id.into()).small().ghost().label(label)
@@ -208,7 +211,10 @@ impl DiagramPanel {
         switch!(grid, "erd.grid");
         switch!(snap, "erd.snap");
         switch!(overview, "erd.overview");
-        row
+        row.child(
+            button("keep-style", tr("erd.keep_style"))
+                .on_click(cx.listener(|this, _, _, cx| this.keep_style(cx))),
+        )
     }
 
     fn export_row(&self, cx: &mut Context<Self>) -> Div {
@@ -268,6 +274,48 @@ impl DiagramPanel {
                 button(format!("own-{label}"), tr(label))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_visibility(value, cx)))
             }));
+        }
+        if cards {
+            row = row
+                .child(
+                    button("transparent", tr("erd.transparent")).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.set_look(cx, |look| look.transparent = !look.transparent)
+                        },
+                    )),
+                )
+                .child(button("border", tr("erd.border")).on_click(cx.listener(
+                    // 1, 2 and 3 points in turn
+                    |this, _, _, cx| {
+                        this.set_look(cx, |look| look.border = (look.border.max(1) % 3 + 1) % 4)
+                    },
+                )))
+                .child(
+                    button("smaller", "A−").on_click(cx.listener(|this, _, _, cx| {
+                        this.set_look(cx, |look| {
+                            look.size = ((look.scale() * 100.) as u16).saturating_sub(10).max(60)
+                        })
+                    })),
+                )
+                .child(
+                    button("bigger", "A+").on_click(cx.listener(|this, _, _, cx| {
+                        this.set_look(cx, |look| {
+                            look.size = ((look.scale() * 100.) as u16 + 10).min(250)
+                        })
+                    })),
+                )
+                .child(
+                    button("text-colour", tr("erd.text_colour")).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.set_look(cx, |look| {
+                                let at =
+                                    TEXTS.iter().position(|&c| look.text.as_deref() == Some(c));
+                                let next = TEXTS.get(at.map_or(0, |i| i + 1));
+                                look.text = next.map(|&c| c.to_owned());
+                            })
+                        },
+                    )),
+                );
         }
         if note {
             row = row
@@ -484,7 +532,8 @@ impl DiagramPanel {
 
     fn card(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let table = &self.diagram.tables[index];
-        let zoom = self.zoom;
+        // a card of another size draws everything in that size
+        let zoom = self.zoom * table.look.scale();
         let (w, h) = table.size();
         let name = table.name.clone();
         let chosen = self.selected.contains(&name);
@@ -497,7 +546,11 @@ impl DiagramPanel {
         let fill = table.color.as_deref().and_then(parse_colour);
         let background: Hsla = fill.map_or(cx.theme().background, |c| rgb(c).into());
         // the colours to choose from are light, so their texts are dark in every theme
-        let text: Hsla = fill.map_or(cx.theme().foreground, |_| rgb(0x20_20_20).into());
+        let text: Hsla = match table.look.text.as_deref().and_then(parse_colour) {
+            Some(colour) => rgb(colour).into(),
+            None => fill.map_or(cx.theme().foreground, |_| rgb(0x20_20_20).into()),
+        };
+        let width = f32::from(table.look.border.max(1));
         let schema = (self.diagram.style.colour_schemas
             && !table.schema.is_empty()
             && table.schema != self.diagram.schema)
@@ -562,15 +615,15 @@ impl DiagramPanel {
         v_flex()
             .id(("table", index))
             .absolute()
-            .left(px(table.x * zoom + self.offset.0))
-            .top(px(table.y * zoom + self.offset.1))
-            .w(px(w * zoom))
-            .h(px(h * zoom))
+            .left(px(table.x * self.zoom + self.offset.0))
+            .top(px(table.y * self.zoom + self.offset.1))
+            .w(px(w * self.zoom))
+            .h(px(h * self.zoom))
             .overflow_hidden()
             .text_size(px(12. * zoom))
             .text_color(text)
-            .bg(background)
-            .border_1()
+            .when(!table.look.transparent, |d| d.bg(background))
+            .border(px(width))
             .border_color(border)
             .when(table.missing, |d| d.border_dashed())
             .child(header)
@@ -738,6 +791,9 @@ impl Render for DiagramPanel {
         }
         let area = div()
             .id("diagram")
+            .on_drop(
+                cx.listener(|this, dragged: &DraggedTable, _, cx| this.drop_table(dragged, cx)),
+            )
             .relative()
             .flex_1()
             .h_full()

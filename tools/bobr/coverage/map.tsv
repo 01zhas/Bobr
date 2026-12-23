@@ -103,7 +103,7 @@ bundle	org.jkiss.dbeaver.model.ai	core	BOBR-137		java
 bundle	org.jkiss.dbeaver.model.cli	core	BOBR-112		java
 bundle	org.jkiss.dbeaver.model.dashboard	core	BOBR-125		java
 bundle	org.jkiss.dbeaver.model.datadam	core	BOBR-136		java
-bundle	org.jkiss.dbeaver.model.erd	core	BOBR-129	rust/crates/bobr-ui/tests/erd.rs	partial
+bundle	org.jkiss.dbeaver.model.erd	core	BOBR-227	rust/crates/bobr-ui/tests/erd.rs	rust
 bundle	org.jkiss.dbeaver.model.event	core	BOBR-79,BOBR-86,BOBR-194		excluded
 bundle	org.jkiss.dbeaver.model.jdbc	jdbc	BOBR-82,BOBR-98,BOBR-99,BOBR-138,BOBR-213	rust/crates/bobr-jdbc/tests/worker.rs	partial
 bundle	org.jkiss.dbeaver.model.lsm	core	BOBR-78,BOBR-85,BOBR-92,BOBR-190,BOBR-220	rust/crates/bobr-sql/tests/analysis.rs,rust/crates/bobr-sql/tests/completion.rs,rust/crates/bobr-sql/tests/semantics.rs,rust/crates/bobr-sql/tests/java_parity.rs	rust
@@ -145,7 +145,7 @@ bundle	org.jkiss.dbeaver.ui.editors.base	ui	BOBR-104,BOBR-107	rust/crates/bobr-u
 bundle	org.jkiss.dbeaver.ui.editors.connection	ui	BOBR-118,BOBR-135	rust/crates/bobr-ui/tests/connection.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.data	ui	BOBR-75,BOBR-81,BOBR-93,BOBR-116,BOBR-128,BOBR-131,BOBR-141,BOBR-166	rust/crates/bobr-data/tests/pages.rs,rust/crates/bobr-data/tests/view.rs,rust/crates/bobr-ui/tests/grid.rs,rust/crates/bobr-ui/tests/results.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.entity	ui	BOBR-127,BOBR-135	rust/crates/bobr-ui/tests/objects.rs	partial
-bundle	org.jkiss.dbeaver.ui.editors.erd	ui	BOBR-129	rust/crates/bobr-ui/tests/erd.rs	partial
+bundle	org.jkiss.dbeaver.ui.editors.erd	ui	BOBR-232	rust/crates/bobr-ui/tests/erd.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.hex	ui	BOBR-107	rust/crates/bobr-ui/tests/viewers.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.image	ui	BOBR-107	rust/crates/bobr-ui/tests/viewers.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.json	ui	BOBR-107	rust/crates/bobr-ui/tests/viewers.rs	partial

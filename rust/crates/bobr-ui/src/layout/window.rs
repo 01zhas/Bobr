@@ -689,6 +689,42 @@ impl MainWindow {
         .detach();
     }
 
+    /// A `.erd` file of DBeaver: it becomes a diagram of the user's own of the active
+    /// connection, which is then opened. The file stays as it is.
+    fn open_erd(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = crate::connection::active(cx) else {
+            return self.report(tr("objects.disconnected"), window, cx);
+        };
+        let root = Self::data(cx).root().to_owned();
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let file = erd::doc::own_file(&root, &active.id, &name);
+        // opening it again shows the diagram with what was changed since
+        if !file.exists() {
+            let stored = std::fs::read_to_string(path)
+                .map_err(|error| error.to_string())
+                .and_then(|text| erd::export::read_erd(&text))
+                .and_then(|mut state| {
+                    state.name = Some(name.clone());
+                    state.store(&file)
+                });
+            if let Err(error) = stored {
+                return self.report(format!("{}: {error}", path.display()), window, cx);
+            }
+        }
+        let target = erd::view::Target {
+            title: name,
+            connection: active.id.clone(),
+            database: None,
+            schema: String::new(),
+            tables: None,
+            file,
+        };
+        self.open_diagram(target, window, cx);
+    }
+
     /// The list of the diagrams of the user's own of the active connection.
     fn list_diagrams(
         &mut self,
@@ -748,6 +784,12 @@ impl MainWindow {
     /// Opens a file given by its path.
     pub fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let path = std::path::absolute(&path).unwrap_or(path);
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("erd"))
+        {
+            return self.open_erd(&path, window, cx);
+        }
         match std::fs::read(&path).map(String::from_utf8) {
             Ok(Ok(_)) => self.open(Source::File(path), window, cx),
             Ok(Err(_)) => self.report(

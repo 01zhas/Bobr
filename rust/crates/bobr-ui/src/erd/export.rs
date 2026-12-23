@@ -178,11 +178,16 @@ fn draw_card(svg: &mut String, diagram: &Diagram, table: &Table) {
     };
     let _ = writeln!(
         svg,
-        "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"{}\" stroke=\"black\"{dash}/>\n\
+        "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"{}\" stroke=\"black\" \
+         stroke-width=\"{}\"{dash}/>\n\
          <rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{HEADER}\" fill=\"{head}\"/>\n\
          <text x=\"{}\" y=\"{}\" font-weight=\"bold\">{}</text>\n\
          <line x1=\"{x}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"black\"/>",
-        fill.unwrap_or("white"),
+        fill.unwrap_or(match table.look.transparent {
+            true => "none",
+            false => "white",
+        }),
+        table.look.border.max(1),
         x + 8.,
         y + 17.,
         escape(&table.title),

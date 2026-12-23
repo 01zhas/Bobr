@@ -29,7 +29,7 @@ use layout::core::style::StyleAttr;
 use layout::std_shapes::shapes::{Arrow, Element, ShapeKind};
 use layout::topo::layout::VisualGraph;
 
-use super::doc::{Attributes, Logical, Notation, Saved, Style};
+use super::doc::{Attributes, Logical, Look, Notation, Saved, Style};
 
 pub const HEADER: f32 = 26.;
 pub const ROW: f32 = 20.;
@@ -69,6 +69,7 @@ pub struct Table {
     pub missing: bool,
     /// `#rrggbb`, when the user chose one.
     pub color: Option<String>,
+    pub look: Look,
     /// The columns the card shows, in their order on it.
     pub shown: Vec<usize>,
     pub title: String,
@@ -88,7 +89,8 @@ impl Table {
             .unwrap_or_default();
         let width = (longest as f32 * CHAR + 24.).clamp(170., 520.);
         let rows = if self.missing { 1 } else { self.shown.len() };
-        (width, HEADER + ROW * rows as f32 + 4.)
+        let scale = self.look.scale();
+        (width * scale, (HEADER + ROW * rows as f32 + 4.) * scale)
     }
 
     /// The middle of the row of a column, from the top of the card; of the title when the
@@ -98,7 +100,7 @@ impl Table {
             .shown
             .iter()
             .position(|&c| self.columns[c].name == column);
-        index.map_or(HEADER / 2., |i| HEADER + ROW * (i as f32 + 0.5))
+        self.look.scale() * index.map_or(HEADER / 2., |i| HEADER + ROW * (i as f32 + 0.5))
     }
 
     /// Chooses the columns of the card and their texts.
@@ -421,6 +423,7 @@ impl Diagram {
                 }
             }
             table.color = saved.colors.get(&table.name).cloned();
+            table.look = saved.looks.get(&table.name).cloned().unwrap_or_default();
         }
         self.restyle_with(saved);
         if saved.positions.is_empty() {
@@ -554,8 +557,57 @@ impl Diagram {
         let apart = from.x + w1 + 20. <= to.x || to.x + w2 + 20. <= from.x;
         Some(match self.style.straight && apart {
             true => vec![(x1, y1), (x2, y2)],
-            false => vec![(x1, y1), (bend, y1), (bend, y2), (x2, y2)],
+            false => self.around(&[&from.name, &to.name], (x1, y1), (x2, y2), bend),
         })
+    }
+
+    /// A line of right angles from `a` to `b` which stays clear of the other cards where a
+    /// simple one can: first one upright part between them, then a way over or under.
+    fn around(&self, ends: &[&str; 2], a: (f32, f32), b: (f32, f32), middle: f32) -> Line {
+        let others: Vec<(f32, f32, f32, f32)> = self
+            .cards()
+            .filter(|(_, t)| !ends.contains(&t.name.as_str()))
+            .map(|(_, t)| {
+                let (w, h) = t.size();
+                (t.x, t.y, t.x + w, t.y + h)
+            })
+            .collect();
+        let clear = |line: &[(f32, f32)]| {
+            line.windows(2).all(|s| {
+                let (left, right) = (s[0].0.min(s[1].0), s[0].0.max(s[1].0));
+                let (top, bottom) = (s[0].1.min(s[1].1), s[0].1.max(s[1].1));
+                !others
+                    .iter()
+                    .any(|c| left < c.2 && right > c.0 && top < c.3 && bottom > c.1)
+            })
+        };
+        let step = |x: f32| vec![a, (x, a.1), (x, b.1), b];
+        let usual = step(middle);
+        if clear(&usual) {
+            return usual;
+        }
+        // the upright part may stand only where the line still leaves each end outwards
+        let between = a.0.min(b.0)..=a.0.max(b.0);
+        let sides = others.iter().flat_map(|c| [c.0 - 12., c.2 + 12.]);
+        if let Some(line) = (sides.clone())
+            .filter(|x| between.contains(x))
+            .map(step)
+            .find(|line| clear(line))
+        {
+            return line;
+        }
+        let out = |x: f32, toward: f32| x + if toward >= x { 12. } else { -12. };
+        let (first, last) = (out(a.0, b.0), out(b.0, a.0));
+        let mut levels: Vec<f32> = others.iter().flat_map(|c| [c.1 - 12., c.3 + 12.]).collect();
+        levels.sort_by(|l, r| {
+            let far = |y: f32| (y - a.1).abs() + (y - b.1).abs();
+            far(*l).total_cmp(&far(*r))
+        });
+        levels
+            .into_iter()
+            .map(|y| vec![a, (first, a.1), (first, y), (last, y), (last, b.1), b])
+            .find(|line| clear(line))
+            .unwrap_or(usual)
     }
 
     /// The signs of the notation at both ends of a line.
