@@ -147,6 +147,8 @@ pub(crate) enum Request {
         name: String,
         file: std::path::PathBuf,
     },
+    /// A new SQL editor of the open connection with this text.
+    Sql(String),
     /// "Generate SQL" for objects of one database.
     Generate(crate::generate::Generate, Vec<ObjectRef>),
     /// Compare objects of the navigator by their properties.

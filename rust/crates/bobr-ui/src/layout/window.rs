@@ -108,6 +108,7 @@ impl MainWindow {
                         this.disconnect_of(&project, &id, window, cx)
                     }
                     Request::Object(object) => this.show_object(object, window, cx),
+                    Request::Sql(sql) => this.open_sql(sql, window, cx),
                     Request::Generate(what, objects) => {
                         this.generate_sql(what, objects, window, cx)
                     }

@@ -180,6 +180,65 @@ fn sessions_are_filtered_and_read_as_often_as_chosen(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn several_sessions_are_stopped_and_waits_make_a_tree(cx: &mut TestAppContext) {
+    use bobr_ui::admin::Page;
+
+    let source = Arc::new(Fake::default());
+    let waiting = |pid: &str, by: &str| ServerSession {
+        blocked_by: by.into(),
+        ..session(pid, "a", "ann")
+    };
+    *source.sessions.lock().unwrap() = vec![
+        waiting("3", "2"),
+        waiting("2", "1"),
+        session("1", "a", "boss"),
+        session("4", "a", "bob"),
+        // two which wait for each other
+        waiting("5", "6"),
+        waiting("6", "5"),
+    ];
+    let (window, view) = open(cx, &source, None);
+    let tree = view.read_with(cx, |view, _| {
+        view.waits()
+            .iter()
+            .map(|(depth, found)| (*depth, found.pid.clone()))
+            .collect::<Vec<_>>()
+    });
+    let expected = [(0, "1"), (1, "2"), (2, "3"), (0, "5"), (1, "6"), (2, "5")];
+    assert_eq!(tree, expected.map(|(depth, pid)| (depth, pid.to_owned())));
+
+    view.update(cx, |view, cx| {
+        view.mark(2, cx);
+        view.select(3, cx);
+        view.ask(Stop::Terminate, cx);
+    });
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.confirm(window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let stopped: Vec<String> = source
+        .stopped
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, found)| found.pid.clone())
+        .collect();
+    // the refusal of one does not keep the other
+    assert_eq!(stopped, ["1", "4"]);
+    let message = view.read_with(cx, |view, _| view.message().map(str::to_owned));
+    assert!(message.is_some_and(|text| text.starts_with("1: ")));
+
+    // nothing chosen on one page is carried to another
+    view.update(cx, |view, cx| {
+        view.mark(0, cx);
+        view.show(Page::Locks, cx);
+        view.ask(Stop::Terminate, cx);
+    });
+    assert!(view.read_with(cx, |view, _| view.asked().is_none()));
+}
+
+#[gpui_kit::test]
 fn a_closed_tab_and_a_closed_connection_read_nothing(cx: &mut TestAppContext) {
     let source = Arc::new(Fake::default());
     *source.sessions.lock().unwrap() = vec![session("1", "a", "ann")];

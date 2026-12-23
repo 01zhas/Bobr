@@ -19,6 +19,7 @@ use gpui_kit::{
 use super::Source;
 use crate::connection::{self, ConnectionEvent};
 use crate::i18n::tr;
+use crate::layout::panels::{self, Request};
 
 /// Written into the layout file. A restored tab is empty: there is no connection yet.
 pub const PANEL: &str = "sessions";
@@ -193,6 +194,55 @@ fn lock_row(lock: &Lock, sessions: &[ServerSession]) -> Vec<String> {
     ]
 }
 
+/// Who waits for whom: the sessions which block and are not blocked themselves, each followed
+/// by those which wait for it, one step deeper. A ring of waits starts at its first session.
+/// A pair is the depth and the place in `sessions`.
+fn waits(sessions: &[ServerSession]) -> Vec<(usize, usize)> {
+    let blockers = |at: usize| sessions[at].blocked_by.split_whitespace();
+    let blocked =
+        |at: usize| blockers(at).any(|pid| sessions.iter().any(|session| session.pid == pid));
+    let blocks = |pid: &str| {
+        (0..sessions.len())
+            .filter(|at| blockers(*at).any(|blocker| blocker == pid))
+            .collect::<Vec<_>>()
+    };
+    // a session which waits for two is shown below both, but its own waiters only once
+    fn add(
+        at: usize,
+        depth: usize,
+        sessions: &[ServerSession],
+        blocks: &dyn Fn(&str) -> Vec<usize>,
+        seen: &mut [bool],
+        found: &mut Vec<(usize, usize)>,
+    ) {
+        found.push((depth, at));
+        if std::mem::replace(&mut seen[at], true) {
+            return;
+        }
+        for next in blocks(&sessions[at].pid) {
+            add(next, depth + 1, sessions, blocks, seen, found);
+        }
+    }
+    let mut seen = vec![false; sessions.len()];
+    let mut found = Vec::new();
+    // first the roots, then what only a ring holds; a blocked one of an absent blocker is a root
+    for ring in [false, true] {
+        for at in 0..sessions.len() {
+            let waited_for = !blocks(&sessions[at].pid).is_empty();
+            let waiting = blockers(at).next().is_some();
+            let root = if ring {
+                waiting
+            } else {
+                !blocked(at) && (waited_for || waiting)
+            };
+            if root && !seen[at] {
+                add(at, 0, sessions, &blocks, &mut seen, &mut found);
+            }
+        }
+    }
+    found
+}
+
 /// Whether the row has the text of the filter, which is in small letters.
 fn found(row: &[String], filter: &str) -> bool {
     filter.is_empty() || row.iter().any(|cell| cell.to_lowercase().contains(filter))
@@ -238,8 +288,10 @@ pub struct AdminView {
     interval: usize,
     /// The plan of the statement of the selected session.
     plan: Vec<String>,
+    /// Sessions marked to be stopped together with the selected one.
+    marked: Vec<(String, String)>,
     /// A stop which waits for the user to confirm it.
-    asked: Option<(Stop, ServerSession)>,
+    asked: Option<(Stop, Vec<ServerSession>)>,
     message: Option<String>,
     stopping: bool,
     /// Drawn since the last read, so it is on screen.
@@ -266,11 +318,20 @@ impl AdminView {
         let lock_table = table(LOCK_COLUMNS, window, cx);
         let job_table = table(JOB_COLUMNS, window, cx);
         let mut subscriptions = vec![
-            cx.subscribe(&session_table, |this, _, event: &TableEvent, cx| {
-                if let TableEvent::SelectRow(row) = event {
-                    this.select(*row, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &session_table,
+                window,
+                |this, _, event: &TableEvent, window, cx| {
+                    if let TableEvent::SelectRow(row) = event {
+                        // Ctrl or Command marks the row
+                        if window.modifiers().secondary(cx) {
+                            this.mark(*row, cx);
+                        } else {
+                            this.select(*row, cx);
+                        }
+                    }
+                },
+            ),
             cx.subscribe(&job_table, |this, _, event: &TableEvent, cx| {
                 if let TableEvent::SelectRow(row) = event {
                     this.select_job(*row, cx);
@@ -314,6 +375,7 @@ impl AdminView {
             hide_idle: false,
             interval: 0,
             plan: Vec::new(),
+            marked: Vec::new(),
             asked: None,
             message: None,
             stopping: false,
@@ -342,8 +404,52 @@ impl AdminView {
             .find(|found| identity(found) == (&selected.0, &selected.1))
     }
 
-    pub fn asked(&self) -> Option<&(Stop, ServerSession)> {
+    pub fn asked(&self) -> Option<&(Stop, Vec<ServerSession>)> {
         self.asked.as_ref()
+    }
+
+    /// Adds the session of the row to those to be stopped, or takes it out.
+    pub fn mark(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some(found) = self.shown.get(row).map(|at| &self.sessions[*at]) else {
+            return;
+        };
+        let (pid, started) = identity(found);
+        let key = (pid.to_owned(), started.to_owned());
+        match self.marked.iter().position(|marked| *marked == key) {
+            Some(at) => {
+                self.marked.remove(at);
+            }
+            None => self.marked.push(key),
+        }
+        self.refill(cx);
+    }
+
+    /// The marked sessions and the selected one.
+    fn targets(&self) -> Vec<ServerSession> {
+        let chosen = |found: &&ServerSession| {
+            let (pid, started) = identity(found);
+            self.marked
+                .iter()
+                .chain(&self.selected)
+                .any(|key| key.0 == pid && key.1 == started)
+        };
+        self.sessions.iter().filter(chosen).cloned().collect()
+    }
+
+    /// The lines of who waits for whom: the depth and the session.
+    pub fn waits(&self) -> Vec<(usize, &ServerSession)> {
+        waits(&self.sessions)
+            .into_iter()
+            .map(|(depth, at)| (depth, &self.sessions[at]))
+            .collect()
+    }
+
+    /// Selects a session of the lines of who waits for whom.
+    pub fn choose(&mut self, pid: &str, cx: &mut Context<Self>) {
+        let found = self.sessions.iter().find(|found| found.pid == pid);
+        self.selected = found.map(|found| (found.pid.clone(), found.started.clone()));
+        self.plan.clear();
+        cx.notify();
     }
 
     pub fn message(&self) -> Option<&str> {
@@ -351,6 +457,13 @@ impl AdminView {
     }
 
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        // what is chosen on one page is not stopped from another
+        if page != self.page {
+            self.selected = None;
+            self.marked.clear();
+            self.asked = None;
+            self.plan.clear();
+        }
         self.page = page;
         self.message = None;
         // the lists of the new page are not waited for
@@ -605,6 +718,7 @@ impl AdminView {
         self.polling = None;
         self.asked = None;
         self.selected = None;
+        self.marked.clear();
         self.deleting = None;
         self.job_form = None;
         self.fill(Vec::new(), Vec::new(), cx);
@@ -618,9 +732,17 @@ impl AdminView {
         let mut shown = Vec::new();
         let mut session_rows = Vec::new();
         for (at, session) in sessions.iter().enumerate() {
-            let row = session_row(session);
+            let mut row = session_row(session);
             if !(self.hide_idle && session.state.starts_with("idle")) && found(&row, &filter) {
                 shown.push(at);
+                let (pid, started) = identity(session);
+                if self
+                    .marked
+                    .iter()
+                    .any(|key| key.0 == pid && key.1 == started)
+                {
+                    row[0] = format!("● {pid}");
+                }
                 session_rows.push(row);
             }
         }
@@ -637,8 +759,19 @@ impl AdminView {
                 .iter()
                 .position(|at| identity(&self.sessions[*at]) == (&selected.0, &selected.1))
         });
-        // a selected session which is gone or hidden is forgotten, not replaced by its neighbor
-        if at.is_none() {
+        // a chosen session which is gone or hidden is forgotten, not replaced by its neighbor
+        let kept = |key: &(String, String)| {
+            let same = |found: &ServerSession| identity(found) == (&key.0, &key.1);
+            match self.page {
+                Page::Sessions => self.shown.iter().any(|at| same(&self.sessions[*at])),
+                _ => self.sessions.iter().any(same),
+            }
+        };
+        let stays = self.selected.as_ref().is_some_and(kept);
+        let marked: Vec<bool> = self.marked.iter().map(kept).collect();
+        let mut marked = marked.into_iter();
+        self.marked.retain(|_| marked.next() == Some(true));
+        if !stays {
             self.selected = None;
             self.plan.clear();
         }
@@ -723,7 +856,8 @@ impl AdminView {
 
     /// Asks the user whether the selected session is to be stopped.
     pub fn ask(&mut self, how: Stop, cx: &mut Context<Self>) {
-        self.asked = self.selected().cloned().map(|target| (how, target));
+        let targets = self.targets();
+        self.asked = (!targets.is_empty()).then_some((how, targets));
         self.message = None;
         cx.notify();
     }
@@ -738,12 +872,23 @@ impl AdminView {
         let (Some(source), false) = (self.source.clone(), self.stopping) else {
             return;
         };
-        let Some((how, target)) = self.asked.take() else {
+        let Some((how, targets)) = self.asked.take() else {
             return;
         };
         self.stopping = true;
+        self.marked.clear();
         cx.notify();
-        let run = cx.background_spawn(async move { source.stop(how, &target) });
+        let run = cx.background_spawn(async move {
+            // one which is refused does not keep the others
+            let refused: Vec<String> = targets
+                .iter()
+                .filter_map(|target| {
+                    let error = source.stop(how, target).err()?;
+                    Some(format!("{}: {error}", target.pid))
+                })
+                .collect();
+            refused
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = run.await;
             _ = this.update(cx, |this, cx| {
@@ -751,9 +896,9 @@ impl AdminView {
                 // the connection may have been closed meanwhile
                 if this.source.is_some() {
                     this.poll(cx);
-                    this.message = Some(match result {
-                        Ok(()) => tr("admin.sent"),
-                        Err(error) => error.to_string(),
+                    this.message = Some(match result.is_empty() {
+                        true => tr("admin.sent"),
+                        false => result.join("; "),
                     });
                 }
                 cx.notify();
@@ -765,17 +910,18 @@ impl AdminView {
     fn question(
         &self,
         how: Stop,
-        target: &ServerSession,
+        targets: &[ServerSession],
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let what = match how {
             Stop::Cancel => tr("admin.ask_cancel"),
             Stop::Terminate => tr("admin.ask_terminate"),
         };
-        let who = format!(
-            "{what} {} · {} · {}",
-            target.pid, target.user, target.database
-        );
+        let who: Vec<String> = targets
+            .iter()
+            .map(|target| format!("{} · {} · {}", target.pid, target.user, target.database))
+            .collect();
+        let who = format!("{what} {}", who.join(", "));
         h_flex()
             .p_2()
             .gap_2()
@@ -803,7 +949,7 @@ impl Render for AdminView {
         if self.polling.is_none() {
             self.poll(cx);
         }
-        let idle = self.selected().is_none() || self.stopping || self.source.is_none();
+        let idle = self.targets().is_empty() || self.stopping || self.source.is_none();
         let button = |id: &'static str, label: &'static str| {
             Button::new(id).xsmall().ghost().label(tr(label))
         };
@@ -836,7 +982,7 @@ impl Render for AdminView {
                     .disabled(self.source.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
-            .when(self.page == Page::Sessions, |bar| {
+            .when(self.page != Page::Jobs, |bar| {
                 bar.child(
                     button("cancel-query", "admin.cancel_query")
                         .disabled(idle)
@@ -898,7 +1044,7 @@ impl Render for AdminView {
             });
         let details = self
             .selected()
-            .filter(|_| self.page == Page::Sessions)
+            .filter(|_| self.page != Page::Jobs)
             .map(|found| {
                 let head = [
                     found.pid.as_str(),
@@ -924,19 +1070,67 @@ impl Render for AdminView {
                     .text_xs()
                     .child(head)
                     .child(
-                        h_flex().child(
-                            Button::new("explain")
-                                .xsmall()
-                                .label(tr("admin.plan"))
-                                .disabled(found.query.is_empty())
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.explain(window, cx)),
-                                ),
-                        ),
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("explain")
+                                    .xsmall()
+                                    .label(tr("admin.plan"))
+                                    .disabled(found.query.is_empty())
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.explain(window, cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("open-query")
+                                    .xsmall()
+                                    .label(tr("admin.open_query"))
+                                    .disabled(found.query.is_empty())
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        if let Some(found) = this.selected() {
+                                            let sql = found.query.clone();
+                                            panels::request(Request::Sql(sql), window, cx);
+                                        }
+                                    })),
+                            ),
                     )
                     .children(found.query.lines().map(|line| div().child(line.to_owned())))
                     .children(self.plan.iter().map(|line| div().child(line.clone())))
             });
+        let lines: Vec<(usize, ServerSession)> = match self.page {
+            Page::Locks => self
+                .waits()
+                .into_iter()
+                .map(|(depth, found)| (depth, found.clone()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let tree = (!lines.is_empty()).then(|| {
+            v_flex()
+                .id("waits")
+                .max_h(px(160.))
+                .overflow_scroll()
+                .p_2()
+                .text_xs()
+                .child(tr("admin.waits_tree"))
+                .children(lines.into_iter().enumerate().map(|(at, (depth, found))| {
+                    let chosen = self.selected.as_ref().is_some_and(|key| key.0 == found.pid);
+                    let label = format!(
+                        "{} · {} · {}",
+                        found.pid,
+                        found.user,
+                        found.query.split_whitespace().collect::<Vec<_>>().join(" ")
+                    );
+                    let pid = found.pid.clone();
+                    div()
+                        .id(("wait", at))
+                        .pl(px(16. * depth as f32))
+                        .when(chosen, |line| line.bg(cx.theme().accent))
+                        .truncate()
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose(&pid, cx)))
+                }))
+        });
         let asked = self.asked.clone();
         let table = match self.page {
             Page::Sessions => &self.session_table,
@@ -1033,14 +1227,15 @@ impl Render for AdminView {
             .size_full()
             .child(pages)
             .child(toolbar)
-            .when_some(asked, |view, (how, target)| {
-                view.child(self.question(how, &target, cx))
+            .when_some(asked, |view, (how, targets)| {
+                view.child(self.question(how, &targets, cx))
             })
             .children(form)
             .children(deleting)
             .when_some(self.message.clone(), |view, message| {
                 view.child(div().px_2().child(message))
             })
+            .children(tree)
             .child(div().flex_1().min_h_0().child(DataTable::new(table)))
             .children(details)
     }
