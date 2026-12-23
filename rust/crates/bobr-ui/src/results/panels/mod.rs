@@ -8,6 +8,7 @@
 
 mod calc;
 pub mod chart;
+mod dictionary;
 mod grouping;
 mod metadata;
 mod profile;
@@ -77,6 +78,15 @@ impl Default for Registry {
                 "results.panel.references",
                 "panel_references",
                 |view, _, cx| cx.new(|_| references::ReferencesPanel::new(view)).into(),
+            ),
+            spec(
+                "dictionary",
+                "results.panel.dictionary",
+                "panel_references",
+                |view, window, cx| {
+                    cx.new(|cx| dictionary::DictionaryPanel::new(view, window, cx))
+                        .into()
+                },
             ),
             spec(
                 "grouping",

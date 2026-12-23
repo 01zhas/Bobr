@@ -306,6 +306,11 @@ impl ResultsView {
         cx.notify();
     }
 
+    /// Whether the rows cannot be written back.
+    pub fn read_only(&self) -> bool {
+        self.read_only
+    }
+
     pub fn source(&self) -> Option<&str> {
         self.source.as_deref()
     }

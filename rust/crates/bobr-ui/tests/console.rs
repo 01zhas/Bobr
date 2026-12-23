@@ -436,6 +436,34 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     );
     assert_eq!(grouped, [["Int(2)", "Int(1)"]]);
     cx.update(|cx| Area::toggle("references", cx));
+
+    // The dictionary of the foreign key of the selected cell, the current value first
+    cx.update(|cx| {
+        let grid = view.read(cx).grid().unwrap().clone();
+        grid.update(cx, |grid, cx| {
+            grid.update(cx, |d| d.grid.select(Place { row: 0, column: 1 }))
+        });
+        Area::toggle("dictionary", cx);
+    });
+    for _ in 0..3 {
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    let sql = "SELECT \"id\"::text, \"name\"::text FROM parent \
+               ORDER BY \"id\"::text IS DISTINCT FROM '2', \"id\" LIMIT 200";
+    let found = cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.side("dictionary.values", sql.into(), cx)
+        })
+    });
+    let found = found.expect("the panel has asked").expect("rows");
+    let text = |v: &str| Value::Text(v.into());
+    assert_eq!(
+        found.rows,
+        [[text("2"), text("two")], [text("1"), text("one")]]
+    );
+    cx.update(|cx| Area::toggle("dictionary", cx));
     dispatch(cx, window, commands::Rollback);
 
     script(cx, window, "select * from t order by id");
