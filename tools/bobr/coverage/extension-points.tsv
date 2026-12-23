@@ -1,10 +1,10 @@
 point	fate	issue
-com.dbeaver.ai.assistant	registration	BOBR-137
-com.dbeaver.ai.credentialsProvider	registration	BOBR-137
-com.dbeaver.ai.engine	registration	BOBR-137
-com.dbeaver.ai.function	registration	BOBR-137
-com.dbeaver.ai.functionImplementation	registration	BOBR-137
-com.dbeaver.ai.prompt	registration	BOBR-137
+com.dbeaver.ai.assistant	drop	BOBR-137
+com.dbeaver.ai.credentialsProvider	drop	BOBR-137
+com.dbeaver.ai.engine	drop	BOBR-137
+com.dbeaver.ai.function	drop	BOBR-137
+com.dbeaver.ai.functionImplementation	drop	BOBR-137
+com.dbeaver.ai.prompt	drop	BOBR-137
 com.dbeaver.secretController	registration	BOBR-83
 dbeaver.datadam.damService	registration	BOBR-136
 org.eclipse.core.contenttype.contentTypes	core	BOBR-84
@@ -139,8 +139,8 @@ org.jkiss.dbeaver.task	registration	BOBR-130
 org.jkiss.dbeaver.task.ui	ui	BOBR-130
 org.jkiss.dbeaver.toolBarConfiguration	ui	BOBR-101
 org.jkiss.dbeaver.tools	registration	BOBR-130
-org.jkiss.dbeaver.ui.ai.chatView	ui	BOBR-137
-org.jkiss.dbeaver.ui.ai.mcpConnectionsPage	ui	BOBR-137
+org.jkiss.dbeaver.ui.ai.chatView	drop	BOBR-137
+org.jkiss.dbeaver.ui.ai.mcpConnectionsPage	drop	BOBR-137
 org.jkiss.dbeaver.ui.app.config	ui	BOBR-102
 org.jkiss.dbeaver.ui.editors.erd.export.format	ui	BOBR-129
 org.jkiss.dbeaver.ui.editors.erd.notation.style	ui	BOBR-129
