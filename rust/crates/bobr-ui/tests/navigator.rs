@@ -526,3 +526,31 @@ fn folders_and_object_filters_are_changed_from_the_tree(cx: &mut TestAppContext)
     let filter = &state["projects"]["General"]["profiles"]["pg-1"]["filters"][0];
     assert_eq!(filter["exclude"][0], "b*", "{state}");
 }
+
+#[gpui_kit::test]
+fn the_simple_view_shows_objects_without_folders(cx: &mut TestAppContext) {
+    let (root, window, _, fake) = start(cx, "simple");
+    let data = Data::open(root.join("data")).unwrap();
+    data.store
+        .edit_projects(|projects| {
+            let profile = &mut projects["General"]["profiles"]["pg-1"];
+            profile["navigator-hide-folders"] = true.into();
+            profile["navigator-show-only-entities"] = true.into();
+        })
+        .unwrap();
+    let tree = panel(cx, View::Connections);
+    connect(cx);
+    shown(cx, window, &tree);
+    answer_all(cx, &fake);
+    let rows = shown(cx, window, &tree);
+    assert!(
+        rows.contains(&"  a".to_owned()) && rows.contains(&"  other".to_owned()),
+        "{rows:?}"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.trim() == "Databases" || row.trim() == "Roles"),
+        "{rows:?}"
+    );
+}

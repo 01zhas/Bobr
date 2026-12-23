@@ -196,6 +196,11 @@ pub struct Profile {
     pub configuration: Value,
     /// Which objects the connection hides, by the Java class of the objects.
     pub filters: BTreeMap<String, Filters>,
+    /// The navigator settings of DBeaver, `DataSourceNavigatorSettings`.
+    pub show_system: bool,
+    /// Its "Simple" view: tables, views and their containers only, without folders.
+    pub only_entities: bool,
+    pub hide_folders: bool,
 }
 
 /// The projects, connections and files on disk at one moment.
@@ -218,6 +223,9 @@ impl Snapshot {
             let stored = &state["projects"][project];
             for (id, profile) in stored["profiles"].as_object().into_iter().flatten() {
                 let text = |key: &str| profile[key].as_str().unwrap_or_default().to_owned();
+                let flag = |key: &str| {
+                    profile[key].as_bool() == Some(true) || profile[key].as_str() == Some("true")
+                };
                 this.profiles.push(Profile {
                     project: project.clone(),
                     id: id.clone(),
@@ -227,6 +235,9 @@ impl Snapshot {
                     folder: text("folder"),
                     configuration: profile["configuration"].clone(),
                     filters: filters::filters(profile),
+                    show_system: flag("show-system-objects"),
+                    only_entities: flag("navigator-show-only-entities"),
+                    hide_folders: flag("navigator-hide-folders"),
                 });
             }
             for (path, link) in stored["links"].as_object().into_iter().flatten() {
@@ -390,6 +401,21 @@ impl Catalogs {
         let number = self.number(&project, &id);
         self.index.remove(number, under);
     }
+}
+
+/// `PostgreSchema.isSystem`.
+fn is_system_schema(provider: &str, name: &str) -> bool {
+    provider == pg::ID
+        && (name.eq_ignore_ascii_case("information_schema") || name.starts_with("pg_"))
+}
+
+/// Tables, views and what they are made of, and the containers around them.
+fn is_entity(kind: ObjectKind) -> bool {
+    use ObjectKind::*;
+    matches!(
+        kind,
+        Database | Schema | Table | View | ForeignTable | Column | Partition
+    )
 }
 
 /// The kinds which a provider lists under a path, without the rights.
@@ -714,23 +740,69 @@ impl Walk<'_> {
                 node,
             );
         }
-        items.extend(
-            kinds
-                .into_iter()
-                .filter(|kind| !in_database(path) || *kind != ObjectKind::Schema)
-                .map(|kind| {
-                    Item::folder(
-                        Node::Group {
-                            project: project.to_owned(),
-                            id: id.to_owned(),
-                            path: path.to_vec(),
-                            kind,
-                        },
-                        crate::i18n::tr(group_key(kind)),
-                    )
-                }),
-        );
+        let profile = self.snapshot.profile(project, id);
+        let only_entities = profile.is_some_and(|p| p.only_entities);
+        let hide_folders = profile.is_some_and(|p| p.hide_folders);
+        for kind in kinds {
+            if (in_database(path) && kind == ObjectKind::Schema)
+                || (only_entities && !is_entity(kind))
+            {
+                continue;
+            }
+            let (project, id, path) = (project.to_owned(), id.to_owned(), path.to_vec());
+            if hide_folders {
+                let list = List {
+                    project,
+                    id,
+                    path,
+                    kind,
+                };
+                items.extend(self.listed(list, node));
+            } else {
+                items.push(Item::folder(
+                    Node::Group {
+                        project,
+                        id,
+                        path,
+                        kind,
+                    },
+                    crate::i18n::tr(group_key(kind)),
+                ));
+            }
+        }
         items
+    }
+
+    /// What to say under a node whose folders are hidden: the lists under it are still read,
+    /// or one of them failed.
+    fn flat_note(&self, node: &Node, shown: usize) -> Option<Note> {
+        let (project, id, path) = match node {
+            Node::Connection { project, id } if self.catalogs.connected(project, id) => {
+                (project, id, &[][..])
+            }
+            Node::Object { project, id, path } if self.tree.expanded.contains(node) => {
+                (project, id, path.as_slice())
+            }
+            _ => return None,
+        };
+        let only_entities = self.snapshot.profile(project, id)?.only_entities;
+        for kind in children(self.provider(project, id), path) {
+            if only_entities && !is_entity(kind) {
+                continue;
+            }
+            let list = List {
+                project: project.clone(),
+                id: id.clone(),
+                path: path.to_vec(),
+                kind,
+            };
+            match self.catalogs.listed(&list) {
+                None | Some(Listed::Loading(_)) => return Some(Note::Loading),
+                Some(Listed::Failed(error)) => return Some(Note::Error(error.clone())),
+                Some(Listed::Ready { .. }) => {}
+            }
+        }
+        (shown == 0).then_some(Note::Empty)
     }
 
     /// The objects of a list. A list which was not asked for is noted as missing.
@@ -750,9 +822,18 @@ impl Walk<'_> {
                 let database = profile.configuration["database"].as_str();
                 filtering::of(&profile.filters, provider, database, &list.path, list.kind)
             });
+        let show_system = self
+            .snapshot
+            .profile(&list.project, &list.id)
+            .is_some_and(|profile| profile.show_system);
         objects
             .iter()
             .filter(|object| filter.is_none_or(|filter| filter.matches(&object.name)))
+            .filter(|object| {
+                show_system
+                    || object.kind != ObjectKind::Schema
+                    || !is_system_schema(provider, &object.name)
+            })
             .map(|object| {
                 let mut path = list.path.clone();
                 path.push(Segment::new(object.kind, object.name.clone()));
@@ -785,6 +866,15 @@ impl Walk<'_> {
 
     /// What to say under an open node about the list it shows.
     fn note(&self, node: &Node, shown: usize) -> Option<Note> {
+        if let Some((project, id)) = node.connection()
+            && self
+                .snapshot
+                .profile(project, id)
+                .is_some_and(|profile| profile.hide_folders)
+            && !matches!(node, Node::Group { .. })
+        {
+            return self.flat_note(node, shown);
+        }
         let list = match node {
             Node::Connection { project, id } => {
                 if !self.catalogs.connected(project, id) {

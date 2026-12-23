@@ -55,7 +55,7 @@ const NETWORK: &[(&str, &str)] = &[
 pub const NETWORK_SECRETS: [&str; 2] = ["ssh.password", "proxy.password"];
 /// The values of the connection tab after their `behavior.` prefix. All are empty for a new
 /// connection, which then behaves as its type says.
-pub const BEHAVIOR: [&str; 13] = [
+pub const BEHAVIOR: [&str; 15] = [
     "behavior.type",
     "behavior.read-only",
     "behavior.autocommit",
@@ -69,6 +69,8 @@ pub const BEHAVIOR: [&str; 13] = [
     "behavior.command.BEFORE_DISCONNECT",
     "behavior.command.AFTER_DISCONNECT",
     "behavior.commandWait",
+    "behavior.showSystem",
+    "behavior.simpleView",
 ];
 /// Driver properties of the user, one `name=value` a line.
 pub const PROPERTIES: &str = "properties";
@@ -238,6 +240,23 @@ pub fn merge(root: &Path, state: &mut Value) {
             "read-only": read_only,
             "configuration": configuration,
         });
+        // the navigator settings lie beside the configuration in `data-sources.json`
+        let on = |key: &str| profile.settings.get(key).is_some_and(|v| v == "true");
+        for (key, names) in [
+            ("behavior.showSystem", &["show-system-objects"][..]),
+            (
+                "behavior.simpleView",
+                &[
+                    "navigator-show-only-entities",
+                    "navigator-hide-folders",
+                    "navigator-hide-virtual",
+                ],
+            ),
+        ] {
+            for name in names.iter().filter(|_| on(key)) {
+                state["projects"][&profile.project]["profiles"][id][*name] = true.into();
+            }
+        }
         if !filters.is_null() {
             state["projects"][&profile.project]["profiles"][id]["filters"] = filters;
         }

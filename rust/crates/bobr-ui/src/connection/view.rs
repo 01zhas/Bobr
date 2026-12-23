@@ -474,6 +474,8 @@ impl Wizard {
                 self.choice("behavior.type", &["dev", "test", "prod"], true, cx),
             ))
             .child(self.check("behavior.read-only", "connection.read_only", cx))
+            .child(self.check("behavior.showSystem", "connection.show_system", cx))
+            .child(self.check("behavior.simpleView", "connection.simple_view", cx))
             .child(Self::row(
                 label("behavior.autocommit"),
                 self.choice("behavior.autocommit", &["true", "false"], true, cx),

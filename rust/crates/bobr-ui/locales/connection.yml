@@ -212,6 +212,12 @@ connection.queries_hint:
 connection.ignore_errors:
   en: "Go on when one of them fails"
   ru: "Продолжать, если запрос не выполнился"
+connection.show_system:
+  en: "Show system objects"
+  ru: "Показывать системные объекты"
+connection.simple_view:
+  en: "Simple navigator view: tables and views only, without folders"
+  ru: "Простой вид навигатора: таблицы и представления, без папок"
 connection.tab.commands:
   en: "Commands"
   ru: "Команды"
