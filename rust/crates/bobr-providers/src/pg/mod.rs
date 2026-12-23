@@ -4,6 +4,7 @@
 mod admin;
 pub mod agent;
 mod ddl;
+pub mod debug;
 pub mod dump;
 mod form;
 pub mod generate;

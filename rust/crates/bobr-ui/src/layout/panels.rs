@@ -109,6 +109,8 @@ pub(crate) enum Request {
         project: String,
         id: String,
     },
+    /// The debugger of a function.
+    Debug(ObjectRef),
     /// The sessions and locks of the server of an open connection.
     Sessions {
         project: String,

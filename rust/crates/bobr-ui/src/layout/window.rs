@@ -33,6 +33,7 @@ use super::toolbar::{Session, toolbar};
 use super::value::ValuePanel;
 use crate::admin::{AdminPanel, PgAdmin};
 use crate::dashboard::{Choice as Dashboards, view::DashboardPanel};
+use crate::debug::{DebugPanel, PgDebug};
 use crate::erd;
 use crate::git::GitView;
 use crate::i18n::{self, tr};
@@ -64,6 +65,8 @@ pub struct MainWindow {
     exporting: Option<WeakEntity<ExportForm>>,
     importing: Option<WeakEntity<ImportForm>>,
     admin: Vec<WeakEntity<AdminPanel>>,
+    /// The debuggers by connection and function.
+    debuggers: Vec<((u64, ObjectRef), WeakEntity<DebugPanel>)>,
     dashboards: Vec<WeakEntity<DashboardPanel>>,
     /// The tabs of backups and restores, with the generation of their connection.
     tools: Vec<(u64, WeakEntity<DumpPanel>)>,
@@ -140,6 +143,7 @@ impl MainWindow {
                     Request::Dashboard { project, id } => {
                         this.show_dashboard(&project, &id, window, cx)
                     }
+                    Request::Debug(object) => this.show_debugger(object, window, cx),
                     Request::Sessions { project, id } => {
                         this.show_sessions(&project, &id, window, cx)
                     }
@@ -190,6 +194,7 @@ impl MainWindow {
             exporting: None,
             importing: None,
             admin: Vec::new(),
+            debuggers: Vec::new(),
             dashboards: Vec::new(),
             tools: Vec::new(),
             _subscriptions: subscriptions,
@@ -504,6 +509,38 @@ impl MainWindow {
             });
         })
         .detach();
+    }
+
+    /// One tab for each function, so that opening it again does not lose where it stands.
+    fn show_debugger(&mut self, object: ObjectRef, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = crate::connection::active(cx) else {
+            return;
+        };
+        self.debuggers
+            .retain(|(_, panel)| panel.upgrade().is_some());
+        let key = (active.generation, object);
+        let open = self.debuggers.iter().find(|(open, _)| *open == key);
+        let panel = match open.and_then(|(_, panel)| panel.upgrade()) {
+            Some(panel) => panel,
+            None => {
+                let object = &key.1;
+                let source = Arc::new(PgDebug::new(
+                    active.clone(),
+                    object.database.clone(),
+                    object.schema.clone(),
+                    object.name.clone(),
+                ));
+                let panel =
+                    cx.new(|cx| DebugPanel::new(source, &object.schema, &object.name, window, cx));
+                let view = panel_handle(panel.clone());
+                self.area.update(cx, |area, cx| {
+                    area.add_panel_view(view, DockPlacement::Center, None, window, cx);
+                });
+                self.debuggers.push((key, panel.downgrade()));
+                panel
+            }
+        };
+        self.select_panel(panel_handle(panel), window, cx);
     }
 
     fn show_sessions(

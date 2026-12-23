@@ -27,6 +27,7 @@ actions!(
         ExportRows,
         ShowSessions,
         ShowDashboard,
+        DebugFunction,
         BackupDatabase,
         RestoreDatabase,
         RenameRow,

@@ -31,8 +31,8 @@ use super::model::{
     Catalogs, FILE_FOLDERS, List, Node, Note, Row, Snapshot, Tree, View, moved_node,
 };
 use super::{
-    BackupDatabase, CONTEXT, CollapseRow, CompareObjects, CopyName, DeleteRows, DisconnectRow,
-    EditConnection, ExpandRow, ExportRows, FilterObjects, GenerateCall, GenerateDdl,
+    BackupDatabase, CONTEXT, CollapseRow, CompareObjects, CopyName, DebugFunction, DeleteRows,
+    DisconnectRow, EditConnection, ExpandRow, ExportRows, FilterObjects, GenerateCall, GenerateDdl,
     GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect,
     GenerateUpdate, ImportRows, MoveRow, NewFolder, NewObject, OpenProperties, OpenRow, RefreshRow,
     RenameRow, RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowDashboard, ShowDiagram,
@@ -1194,6 +1194,7 @@ fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -
                 .menu("DDL", Box::new(GenerateDdl))
         })
         .menu(tr("navigator.new_object"), Box::new(NewObject))
+        .menu(tr("navigator.debug"), Box::new(DebugFunction))
         .menu(tr("navigator.show_sessions"), Box::new(ShowSessions))
         .menu(tr("navigator.show_dashboard"), Box::new(ShowDashboard))
         .menu(tr("navigator.backup"), Box::new(BackupDatabase))
@@ -1287,6 +1288,14 @@ impl Render for TreePanel {
             }))
             .on_action(cx.listener(|this, _: &RestoreDatabase, window, cx| {
                 this.database_tool(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DebugFunction, window, cx| {
+                if let Some(Node::Object { path, .. }) = this.tree.cursor.as_ref()
+                    && let Some(object) = object_of(path)
+                    && object.kind == ObjectKind::Procedure
+                {
+                    panels::request(Request::Debug(object), window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ShowSessions, window, cx| {
                 let node = this.tree.cursor.as_ref().and_then(Node::connection);

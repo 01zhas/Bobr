@@ -233,6 +233,27 @@ impl Active {
         if let Some(session) = sessions.get(key) {
             return Ok(*session);
         }
+        let session = self.new_session(key, change)?;
+        sessions.insert(key.to_owned(), session);
+        Ok(session)
+    }
+
+    /// A session which the caller closes. It is on the database `database`, or on that of the
+    /// connection without one.
+    pub fn own_session(&self, database: Option<&str>) -> Result<Session, String> {
+        let database = database.unwrap_or_default();
+        self.new_session(database, |settings| {
+            if !database.is_empty() {
+                settings.database = Some(database.to_owned());
+            }
+        })
+    }
+
+    fn new_session(
+        &self,
+        key: &str,
+        change: impl FnOnce(&mut Settings),
+    ) -> Result<Session, String> {
         let mut settings = self.login.settings.clone();
         let parts = [&settings.host, &settings.port, &settings.server];
         let typed = settings.url.as_deref().is_some_and(|url| !url.is_empty());
@@ -256,7 +277,6 @@ impl Active {
             self.login.jars.clone(),
         )?;
         bootstrap::run(&self.worker, session, &self.driver, &self.behavior)?;
-        sessions.insert(key.to_owned(), session);
         Ok(session)
     }
 }

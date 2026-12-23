@@ -7,6 +7,7 @@ pub mod cli;
 pub mod components;
 pub mod connection;
 pub mod dashboard;
+pub mod debug;
 pub mod diagnostics;
 pub mod editor;
 pub mod erd;

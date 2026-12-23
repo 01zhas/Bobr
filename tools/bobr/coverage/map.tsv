@@ -6,8 +6,8 @@ bundle	org.jkiss.dbeaver.data.gis	core	BOBR-132,BOBR-236	rust/crates/bobr-ui/tes
 bundle	org.jkiss.dbeaver.data.gis.view	ui	BOBR-132,BOBR-236	rust/crates/bobr-ui/tests/gis.rs	rust
 bundle	org.jkiss.dbeaver.data.transfer	core	BOBR-90,BOBR-94,BOBR-95,BOBR-97,BOBR-120,BOBR-126	rust/crates/bobr-core/tests/csv.rs,rust/crates/bobr-transfer/tests/pipeline.rs,rust/crates/bobr-transfer/tests/csv.rs,rust/crates/bobr-transfer/tests/database.rs,rust/crates/bobr-transfer/tests/formats.rs,rust/crates/bobr-transfer/tests/xlsx.rs	partial
 bundle	org.jkiss.dbeaver.data.transfer.ui	ui	BOBR-126	rust/crates/bobr-ui/tests/transfer.rs	partial
-bundle	org.jkiss.dbeaver.debug.core	core	BOBR-134		java
-bundle	org.jkiss.dbeaver.debug.ui	ui	BOBR-134,BOBR-139		java
+bundle	org.jkiss.dbeaver.debug.core	core	BOBR-134	rust/crates/bobr-providers/tests/pg_live.rs	partial
+bundle	org.jkiss.dbeaver.debug.ui	ui	BOBR-134,BOBR-139	rust/crates/bobr-ui/tests/debug.rs	partial
 bundle	org.jkiss.dbeaver.ext.altibase	provider	BOBR-124		java
 bundle	org.jkiss.dbeaver.ext.altibase.ui	ui	BOBR-124		java
 bundle	org.jkiss.dbeaver.ext.athena	provider	BOBR-121		java
@@ -74,8 +74,8 @@ bundle	org.jkiss.dbeaver.ext.oracle.ui	ui	BOBR-115		java
 bundle	org.jkiss.dbeaver.ext.phoenix	provider	BOBR-124		java
 bundle	org.jkiss.dbeaver.ext.polardbx	provider	BOBR-114		java
 bundle	org.jkiss.dbeaver.ext.postgresql	provider	BOBR-113	rust/crates/bobr-providers/tests/pg_live.rs	partial
-bundle	org.jkiss.dbeaver.ext.postgresql.debug.core	core	BOBR-134		java
-bundle	org.jkiss.dbeaver.ext.postgresql.debug.ui	ui	BOBR-134		java
+bundle	org.jkiss.dbeaver.ext.postgresql.debug.core	core	BOBR-134	rust/crates/bobr-providers/tests/pg_live.rs	partial
+bundle	org.jkiss.dbeaver.ext.postgresql.debug.ui	ui	BOBR-134	rust/crates/bobr-ui/tests/debug.rs	partial
 bundle	org.jkiss.dbeaver.ext.postgresql.ui	ui	BOBR-113	rust/crates/bobr-ui/tests/objects.rs	partial
 bundle	org.jkiss.dbeaver.ext.snowflake	provider	BOBR-121		java
 bundle	org.jkiss.dbeaver.ext.snowflake.ui	ui	BOBR-121		java

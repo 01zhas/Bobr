@@ -1151,3 +1151,123 @@ fn generated_statements_are_taken() {
     assert_eq!(calls[0][0], "SELECT bobr_gen.f(:p1);");
     run(&worker, session, "drop schema bobr_gen cascade");
 }
+
+/// Needs a server with `plugin_debugger` preloaded; without it the test only says so.
+#[test]
+fn steps_through_a_function_and_stops_nobody_else() {
+    use bobr_providers::pg::debug::{Debugger, State, Step};
+
+    let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+        return;
+    };
+    let (address, database) = url
+        .trim_start_matches("jdbc:postgresql://")
+        .split_once('/')
+        .expect("jdbc:postgresql://host:port/database");
+    let (host, port) = address.split_once(':').expect("host:port");
+    let user = env("BOBR_JDBC_PG_USER");
+    let worker = Arc::new(Supervisor::new(Launch {
+        java: "java".into(),
+        classpath: env("BOBR_JDBC_WORKER_CLASSES").into(),
+        options: vec!["-Xmx256m".to_owned()],
+        start_timeout: TIMEOUT,
+    }));
+    let open = || {
+        connect(
+            &worker,
+            &[
+                ("host", host),
+                ("port", port),
+                ("database", database),
+                ("user", user.as_str()),
+                ("sslmode", "disable"),
+            ],
+        )
+        .expect("connected")
+    };
+    let controller = open();
+    let loaded = query(
+        &worker,
+        controller,
+        "select current_setting('shared_preload_libraries') like '%plugin_debugger%'",
+    )
+    .expect("the setting");
+    if loaded[0][0] != Value::Bool(true) {
+        eprintln!("skipped: plugin_debugger is not preloaded");
+        return;
+    }
+    run(
+        &worker,
+        controller,
+        "create extension if not exists pldbgapi",
+    );
+    run(
+        &worker,
+        controller,
+        "create or replace function public.bobr_add_up(n int) returns int language plpgsql \
+         as $$\ndeclare\n  total int := 0;\nbegin\n  for i in 1..n loop\n    \
+         total := total + i;\n  end loop;\n  return total;\nend $$",
+    );
+    let start = |call: &str| {
+        Debugger::start(
+            worker.clone(),
+            open(),
+            open(),
+            "public",
+            "bobr_add_up",
+            call,
+        )
+    };
+
+    // a call which does not reach the function is not waited for
+    assert!(start("select 1").is_err());
+    assert!(start("select nothing").is_err());
+
+    let (debugger, state) = start("select public.bobr_add_up(3)").expect("stopped");
+    let State::Stopped(stopped) = state else {
+        panic!("{state:?}");
+    };
+    assert_eq!(stopped.stack[0].line, 5);
+    assert!(
+        stopped.source[4].contains("for i in 1..n loop"),
+        "{stopped:?}"
+    );
+    // another session runs the function to its end
+    let other = query(&worker, open(), "select public.bobr_add_up(2)");
+    assert!(other.is_ok(), "{other:?}");
+    let State::Stopped(next) = debugger.step(Step::Over).expect("a step") else {
+        panic!("still inside");
+    };
+    assert_eq!(next.stack[0].line, 6);
+    assert!(
+        next.variables
+            .iter()
+            .any(|[name, _, value]| name == "n" && value == "3"),
+        "{next:?}"
+    );
+    let function = next.stack[0].function;
+    debugger.breakpoint(function, 8, true).expect("set");
+    let State::Stopped(end) = debugger.step(Step::Continue).expect("continued") else {
+        panic!("the breakpoint");
+    };
+    assert_eq!(end.stack[0].line, 8);
+    assert_eq!(
+        debugger.step(Step::Continue).expect("to the end"),
+        State::Finished("6".into())
+    );
+
+    // a breakpoint which was removed does not keep the step waiting after the function returned
+    let (debugger, _) = start("select public.bobr_add_up(3)").expect("again");
+    debugger.breakpoint(function, 6, true).expect("set");
+    debugger.step(Step::Continue).expect("to the breakpoint");
+    debugger.step(Step::Continue).expect("round the loop");
+    debugger.breakpoint(function, 6, false).expect("removed");
+    assert_eq!(
+        debugger.step(Step::Continue).expect("to the end"),
+        State::Finished("6".into())
+    );
+
+    let (debugger, _) = start("select public.bobr_add_up(3)").expect("again");
+    debugger.abort().expect("aborted");
+    run(&worker, controller, "drop function public.bobr_add_up(int)");
+}
