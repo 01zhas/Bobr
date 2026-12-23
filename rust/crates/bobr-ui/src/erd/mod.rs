@@ -17,5 +17,9 @@
 
 //! ER diagrams of a PostgreSQL schema or of selected tables, `model.erd` and `ui.editors.erd`.
 
+pub mod doc;
+mod draw;
+pub mod export;
+pub mod list;
 pub mod model;
 pub mod view;

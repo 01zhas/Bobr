@@ -1026,6 +1026,8 @@ dependencies = [
  "layout-rs",
  "lsp-types",
  "quick-xml",
+ "resvg",
+ "roxmltree",
  "rust-i18n",
  "serde",
  "serde_json",

@@ -17,12 +17,15 @@
 
 //! ER diagrams: what is read from the catalog rows, where cards stand and what is kept.
 
-use bobr_ui::erd::model::{Diagram, Saved, query, read};
+use bobr_ui::erd::doc::{Attributes, History, Logical, Notation, Note, Saved};
+use bobr_ui::erd::export::{erd, graphml, raster, read_erd, svg};
+use bobr_ui::erd::model::{Diagram, Scope, query, read};
 
 fn column(table: &str, name: &str, key: bool, place: &str) -> Vec<String> {
     let text = |v: bool| v.to_string();
     [
         "c",
+        "s",
         table,
         name,
         "integer",
@@ -30,6 +33,7 @@ fn column(table: &str, name: &str, key: bool, place: &str) -> Vec<String> {
         &text(key),
         "",
         "",
+        "table",
         place,
     ]
     .map(str::to_owned)
@@ -37,9 +41,21 @@ fn column(table: &str, name: &str, key: bool, place: &str) -> Vec<String> {
 }
 
 fn key(table: &str, name: &str, from: &str, to: &str, far: &str, place: &str) -> Vec<String> {
-    ["f", table, name, from, to, far, "false", "false", place]
-        .map(str::to_owned)
-        .to_vec()
+    [
+        "f",
+        "s",
+        table,
+        name,
+        from,
+        "s",
+        to,
+        far,
+        "false false",
+        "a",
+        place,
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 /// Two tables which refer to each other, a composite key and a self reference.
@@ -84,7 +100,7 @@ fn cycles_composite_keys_and_self_references_are_read_and_laid_out() {
         }
     }
     assert!(diagram.relations.iter().all(|r| diagram.route(r).is_some()));
-    let svg = diagram.svg();
+    let svg = svg(&diagram, &[]);
     assert_eq!(svg.matches("<polyline").count(), 3);
     assert_eq!(svg.matches("font-weight=\"bold\"").count(), 3 + 3);
 }
@@ -96,10 +112,11 @@ fn saved_places_are_kept_and_a_vanished_table_is_marked() {
     diagram.tables[0].x = 1000.;
     diagram.tables[0].y = 7.;
     diagram.tables[1].hidden = true;
-    let saved = diagram.keep(Saved::default());
+    let mut saved = Saved::default();
+    saved.place(&diagram);
 
     // "a" is gone and "c" is new
-    let mut changed: Vec<_> = rows().into_iter().filter(|r| r[1] != "a").collect();
+    let mut changed: Vec<_> = rows().into_iter().filter(|r| r[2] != "a").collect();
     changed.insert(0, column("c", "id", true, "1"));
     let mut again = read("s", &changed);
     again.restore(&saved, None);
@@ -115,17 +132,142 @@ fn saved_places_are_kept_and_a_vanished_table_is_marked() {
 
     // a diagram of a selection neither shows nor forgets the others
     let asked = vec!["lonely".to_owned()];
-    let only: Vec<_> = rows().into_iter().filter(|r| r[1] == "lonely").collect();
+    let only: Vec<_> = rows().into_iter().filter(|r| r[2] == "lonely").collect();
     let mut selection = read("s", &only);
     selection.restore(&saved, Some(&asked));
     assert_eq!(selection.tables.len(), 1);
-    assert_eq!(selection.keep(saved.clone()).positions, saved.positions);
+    let mut kept = saved.clone();
+    kept.place(&selection);
+    assert_eq!(kept.positions, saved.positions);
 }
 
 #[test]
 fn names_are_quoted_in_the_query() {
     let tables = vec!["o'k".to_owned()];
-    let sql = query("s'; drop table x; --", Some(&tables));
+    let sql = query(Scope::Schema("s'; drop table x; --", Some(&tables)));
     assert!(sql.contains("E's''; drop table x; --'"), "{sql}");
     assert!(sql.contains("c.relname IN (E'o''k')"), "{sql}");
+}
+
+#[test]
+fn a_relation_and_a_key_of_the_diagram_show_on_the_cards() {
+    let mut diagram = read("s", &rows());
+    let mut saved = Saved::default();
+    saved.keys.insert("lonely".to_owned(), vec![]);
+    saved.relate(Logical {
+        name: String::new(),
+        from: "a".to_owned(),
+        from_columns: vec!["id".to_owned()],
+        to: "b".to_owned(),
+        to_columns: vec!["a_id".to_owned()],
+    });
+    saved.style.attributes = Attributes::Keys;
+    saved.visibility.insert("b".to_owned(), Attributes::None);
+    diagram.restore(&saved, None);
+    assert_eq!(diagram.relations.len(), 4);
+    assert!(diagram.relations[3].logical && diagram.dashed(&diagram.relations[3]));
+    assert_eq!(diagram.relations[3].name, "logical_1");
+    let shown = |name: &str| diagram.table(name).map(|t| t.rows.len());
+    assert_eq!((shown("a"), shown("b")), (Some(2), Some(0)));
+    // restoring again adds nothing twice
+    diagram.restore(&saved, None);
+    assert_eq!(diagram.relations.len(), 4);
+}
+
+#[test]
+fn notations_draw_signs_and_bends_shape_a_line() {
+    let mut diagram = read("s", &rows());
+    let mut saved = Saved::default();
+    diagram.restore(&saved, None);
+    saved.place(&diagram);
+    let relation = diagram.relations[0].clone();
+    let line = diagram.route(&relation).expect("shown");
+    assert!(diagram.marks(&relation, &line).is_empty());
+    saved.style.notation = Notation::CrowsFoot;
+    saved.bends.insert(relation.id(), vec![(500., 500.)]);
+    diagram.restore(&saved, None);
+    let line = diagram.route(&relation).expect("shown");
+    assert_eq!((line.len(), line[1]), (3, (500., 500.)));
+    assert_eq!(diagram.marks(&relation, &line).len(), 4);
+    saved.style.notation = Notation::Idef1x;
+    diagram.restore(&saved, None);
+    assert!(!diagram.marks(&relation, &line).is_empty());
+}
+
+#[test]
+fn changes_are_taken_back_and_done_again() {
+    let mut history = History::default();
+    let first = Saved::default();
+    let mut second = first.clone();
+    second.hidden.insert("a".to_owned());
+    history.push(first.clone());
+    assert_eq!(history.undo(&second), Some(first.clone()));
+    assert_eq!(history.redo(&first), Some(second.clone()));
+    assert_eq!(history.redo(&second), None);
+}
+
+#[test]
+fn an_erd_file_keeps_tables_notes_and_relations() {
+    let mut diagram = read("", &rows());
+    let mut saved = Saved {
+        name: Some("mine <1>".to_owned()),
+        ..Saved::default()
+    };
+    saved.notes.push(Note {
+        text: "a < b & c".to_owned(),
+        x: 1.,
+        y: 2.,
+        width: 100.,
+        height: 50.,
+        ..Note::default()
+    });
+    saved.colors.insert("s.a".to_owned(), "#0a0b0c".to_owned());
+    saved.relate(Logical {
+        name: "mine".to_owned(),
+        from: "s.a".to_owned(),
+        from_columns: vec!["id".to_owned()],
+        to: "s.b".to_owned(),
+        to_columns: vec!["a_id".to_owned()],
+    });
+    diagram.restore(&saved, None);
+    saved.place(&diagram);
+    let text = erd(&diagram, &saved, "mine <1>", "c1");
+    let back = read_erd(&text).expect("our own file");
+    assert_eq!(back.name.as_deref(), Some("mine <1>"));
+    assert_eq!(back.members.len(), 3);
+    assert_eq!(back.notes, saved.notes);
+    assert_eq!(back.colors, saved.colors);
+    assert_eq!(back.relations, saved.relations);
+    for (name, &(x, y)) in &back.positions {
+        let table = diagram.table(name).expect(name);
+        assert_eq!((table.x as i32, table.y as i32), (x as i32, y as i32));
+    }
+    assert!(graphml(&diagram).contains("<edge "));
+    assert!(read_erd("<other/>").is_err());
+}
+
+#[test]
+fn a_picture_is_written_in_the_format_of_its_name() {
+    let mut diagram = read("s", &rows());
+    diagram.restore(&Saved::default(), None);
+    let folder = std::env::temp_dir().join(format!("bobr-erd-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    for (name, start) in [
+        ("a.png", &b"\x89PNG"[..]),
+        ("a.gif", b"GIF8"),
+        ("a.bmp", b"BM"),
+    ] {
+        let file = folder.join(name);
+        raster(&svg(&diagram, &[]), &file).expect("drawn");
+        assert!(std::fs::read(&file).expect("written").starts_with(start));
+    }
+    _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_diagram_of_ones_own_asks_for_its_tables_only() {
+    let members = [("s".to_owned(), "a".to_owned())];
+    let sql = query(Scope::Tables(&members));
+    assert!(sql.contains("IN ((E's', E'a'))"), "{sql}");
+    assert!(query(Scope::Tables(&[])).contains("AND false"));
 }

@@ -95,6 +95,17 @@ pub(crate) enum Request {
         schema: String,
         tables: Option<Vec<String>>,
     },
+    /// The list of the diagrams of the user's own; a new one starts with `chosen`.
+    Diagrams {
+        database: Option<String>,
+        chosen: Vec<(String, String)>,
+    },
+    /// A diagram of the user's own.
+    OwnDiagram {
+        database: Option<String>,
+        name: String,
+        file: std::path::PathBuf,
+    },
     /// Compare objects of the navigator by their properties.
     Compare(std::sync::Arc<Vec<crate::objects::compare::Target>>),
 }

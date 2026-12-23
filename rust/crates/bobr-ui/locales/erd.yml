@@ -12,8 +12,8 @@ erd.arrange:
   en: "Arrange"
   ru: "Разложить"
 erd.export:
-  en: "Export SVG"
-  ru: "Экспорт в SVG"
+  en: "Export"
+  ru: "Экспорт"
 erd.exported:
   en: "Saved"
   ru: "Сохранено"
@@ -29,3 +29,132 @@ erd.broken:
 erd.select:
   en: "Select a schema or tables of one schema"
   ru: "Выберите схему или таблицы одной схемы"
+navigator.diagrams:
+  en: "Diagrams…"
+  ru: "Диаграммы…"
+erd.add_note:
+  en: "Note"
+  ru: "Заметка"
+erd.note_text:
+  en: "Note"
+  ru: "Заметка"
+erd.add_table:
+  en: "Add table"
+  ru: "Добавить таблицу"
+erd.filter_tables:
+  en: "Filter tables"
+  ru: "Фильтр таблиц"
+erd.view:
+  en: "View"
+  ru: "Вид"
+erd.print:
+  en: "Print"
+  ru: "Печать"
+erd.search:
+  en: "Search the diagram"
+  ru: "Поиск по диаграмме"
+erd.columns_all:
+  en: "All columns"
+  ru: "Все колонки"
+erd.columns_keys:
+  en: "Keys only"
+  ru: "Только ключи"
+erd.columns_primary:
+  en: "Primary key"
+  ru: "Первичный ключ"
+erd.columns_none:
+  en: "No columns"
+  ru: "Без колонок"
+erd.columns_default:
+  en: "As the diagram"
+  ru: "Как у диаграммы"
+erd.types:
+  en: "Data types"
+  ru: "Типы данных"
+erd.required:
+  en: "NOT NULL"
+  ru: "NOT NULL"
+erd.comments:
+  en: "Comments"
+  ru: "Комментарии"
+erd.sorted:
+  en: "Sort columns"
+  ru: "Колонки по алфавиту"
+erd.schema_names:
+  en: "Schema names"
+  ru: "Имена со схемой"
+erd.views:
+  en: "Views"
+  ru: "Представления"
+erd.partitions:
+  en: "Partitions"
+  ru: "Партиции"
+erd.notation_numbers:
+  en: "1 / N"
+  ru: "1 / N"
+erd.notation_crow:
+  en: "Crow's foot"
+  ru: "Вороньи лапки"
+erd.notation_idef:
+  en: "IDEF1X"
+  ru: "IDEF1X"
+erd.straight:
+  en: "Straight lines"
+  ru: "Прямые линии"
+erd.colour_deletes:
+  en: "Colour by ON DELETE"
+  ru: "Цвет по ON DELETE"
+erd.colour_schemas:
+  en: "Colour schemas"
+  ru: "Цвет по схемам"
+erd.grid:
+  en: "Grid"
+  ru: "Сетка"
+erd.snap:
+  en: "Snap to grid"
+  ru: "Привязка к сетке"
+erd.overview:
+  en: "Overview"
+  ru: "Обзор"
+erd.no_colour:
+  en: "No colour"
+  ru: "Без цвета"
+erd.front:
+  en: "To front"
+  ru: "На передний план"
+erd.back:
+  en: "To back"
+  ru: "На задний план"
+erd.key:
+  en: "Logical key"
+  ru: "Логический ключ"
+erd.link_from:
+  en: "Link from"
+  ru: "Связать отсюда"
+erd.link_to:
+  en: "Link to these"
+  ru: "Связать с этими"
+erd.link_count:
+  en: "Pick as many columns as at the other end"
+  ru: "Выберите столько же колонок, сколько на другом конце"
+erd.delete:
+  en: "Delete"
+  ru: "Удалить"
+erd.name:
+  en: "Name of the diagram"
+  ru: "Название диаграммы"
+erd.name_needed:
+  en: "Type a name"
+  ru: "Введите название"
+erd.create:
+  en: "Create"
+  ru: "Создать"
+erd.import:
+  en: "Import .erd…"
+  ru: "Импорт .erd…"
+erd.deleted:
+  en: "The diagram was deleted"
+  ru: "Диаграмма удалена"
+erd.unknown_format:
+  en: "No export to this format"
+  ru: "Экспорт в этот формат не поддерживается"

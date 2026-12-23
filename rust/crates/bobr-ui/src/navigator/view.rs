@@ -34,7 +34,7 @@ use super::{
     BackupDatabase, CONTEXT, CollapseRow, CompareObjects, CopyName, DeleteRows, DisconnectRow,
     EditConnection, ExpandRow, ExportRows, ImportRows, MoveRow, NewObject, OpenProperties, OpenRow,
     RefreshRow, RenameRow, RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowDiagram,
-    ShowSessions, ToggleFavorite,
+    ShowDiagrams, ShowSessions, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -633,6 +633,34 @@ impl TreePanel {
         panels::request(request, window, cx);
     }
 
+    /// The list of the user's own diagrams; the selected tables are offered for a new one.
+    fn diagrams(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut database = None;
+        let mut chosen = Vec::new();
+        for node in self.rows.iter().map(|row| &row.node) {
+            let cursor = self.tree.cursor.as_ref() == Some(node);
+            if !cursor && !self.tree.selected.contains(node) {
+                continue;
+            }
+            let Node::Object { path, .. } = node else {
+                continue;
+            };
+            let Some(object) = object_of(path) else {
+                continue;
+            };
+            if cursor {
+                database.clone_from(&object.database);
+            }
+            if matches!(
+                object.kind,
+                ObjectKind::Table | ObjectKind::ForeignTable | ObjectKind::View
+            ) {
+                chosen.push((object.schema, object.name));
+            }
+        }
+        panels::request(Request::Diagrams { database, chosen }, window, cx);
+    }
+
     /// The selected objects and folders of open PostgreSQL connections, in the order of the
     /// tree, are what gets compared.
     fn compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1093,6 +1121,7 @@ fn commands(menu: PopupMenu) -> PopupMenu {
         .menu(tr("menu.copy"), Box::new(CopyName))
         .menu(tr("navigator.compare"), Box::new(CompareObjects))
         .menu(tr("navigator.diagram"), Box::new(ShowDiagram))
+        .menu(tr("navigator.diagrams"), Box::new(ShowDiagrams))
         .menu(tr("navigator.favorite"), Box::new(ToggleFavorite))
         .menu(tr("transfer.export_menu"), Box::new(ExportRows))
         .menu(tr("transfer.import_menu"), Box::new(ImportRows))
@@ -1198,6 +1227,7 @@ impl Render for TreePanel {
             }))
             .on_action(cx.listener(|this, _: &CompareObjects, window, cx| this.compare(window, cx)))
             .on_action(cx.listener(|this, _: &ShowDiagram, window, cx| this.diagram(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowDiagrams, window, cx| this.diagrams(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleFavorite, _, cx| this.toggle_favorite(cx)))
             .on_action(
                 cx.listener(|this, _: &RenameRow, window, cx| this.ask_path(false, window, cx)),

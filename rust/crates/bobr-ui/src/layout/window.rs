@@ -97,6 +97,27 @@ impl MainWindow {
                         schema,
                         tables,
                     } => this.show_diagram(database, schema, tables, window, cx),
+                    Request::Diagrams { database, chosen } => {
+                        this.list_diagrams(database, chosen, window, cx)
+                    }
+                    Request::OwnDiagram {
+                        database,
+                        name,
+                        file,
+                    } => {
+                        let Some(active) = crate::connection::active(cx) else {
+                            return;
+                        };
+                        let target = erd::view::Target {
+                            title: name,
+                            connection: active.id.clone(),
+                            database,
+                            schema: String::new(),
+                            tables: None,
+                            file,
+                        };
+                        this.open_diagram(target, window, cx);
+                    }
                     Request::Transfer { object, into } => {
                         this.transfer_table(object, into, window, cx)
                     }
@@ -583,8 +604,7 @@ impl MainWindow {
         .detach();
     }
 
-    /// The ER diagram of the active connection. Like the properties it reads on the main
-    /// session of its database.
+    /// The ER diagram of a schema or of selected tables of the active connection.
     fn show_diagram(
         &mut self,
         database: Option<String>,
@@ -596,20 +616,35 @@ impl MainWindow {
         let Some(active) = crate::connection::active(cx) else {
             return;
         };
-        if self.busy(window, cx) {
-            return;
-        }
         let root = Self::data(cx).root().to_owned();
-        let file = erd::model::file(&root, &active.id, database.as_deref(), &schema);
         let target = erd::view::Target {
             title: match &tables {
                 Some(names) => format!("{schema}: {}", names.join(", ")),
                 None => schema.clone(),
             },
-            database: database.clone(),
-            tables: tables.clone(),
-            file,
+            connection: active.id.clone(),
+            file: erd::model::file(&root, &active.id, database.as_deref(), &schema),
+            database,
+            schema,
+            tables,
         };
+        self.open_diagram(target, window, cx);
+    }
+
+    /// Opens a diagram, or shows the tab which already has it. Like the properties it reads
+    /// on the main session of its database.
+    fn open_diagram(
+        &mut self,
+        target: erd::view::Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = crate::connection::active(cx) else {
+            return;
+        };
+        if self.busy(window, cx) {
+            return;
+        }
         self.diagrams.retain(|panel| panel.upgrade().is_some());
         let open = self
             .diagrams
@@ -623,6 +658,7 @@ impl MainWindow {
             return;
         }
         let from = active.clone();
+        let database = target.database.clone();
         let session = cx.background_spawn(async move { from.session_of(database.as_deref()) });
         cx.spawn_in(window, async move |this, cx| {
             let session = session.await;
@@ -633,10 +669,10 @@ impl MainWindow {
                         session,
                         Duration::from_secs(60),
                     );
-                    let load: erd::view::Load = Arc::new(move || {
-                        let sql = erd::model::query(&schema, tables.as_deref());
-                        let rows = source.rows(sql).map_err(|error| error.to_string())?;
-                        Ok(erd::model::read(&schema, &rows))
+                    let load: erd::view::Load = Arc::new(move |sql| {
+                        source
+                            .rows(sql.to_owned())
+                            .map_err(|error| error.to_string())
                     });
                     let panel = cx.new(|cx| erd::view::DiagramPanel::new(target, load, cx));
                     this.diagrams.push(panel.downgrade());
@@ -651,6 +687,26 @@ impl MainWindow {
             });
         })
         .detach();
+    }
+
+    /// The list of the diagrams of the user's own of the active connection.
+    fn list_diagrams(
+        &mut self,
+        database: Option<String>,
+        chosen: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = crate::connection::active(cx) else {
+            return;
+        };
+        let root = Self::data(cx).root().to_owned();
+        let list = cx
+            .new(|cx| erd::list::DiagramList::new(&root, &active.id, database, chosen, window, cx));
+        let title = tr("navigator.diagrams");
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title(title.clone()).child(list.clone())
+        });
     }
 
     /// Shows the properties window of a database object, opening one if there is none.

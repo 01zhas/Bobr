@@ -20,6 +20,7 @@ actions!(
         OpenRow,
         OpenProperties,
         ShowDiagram,
+        ShowDiagrams,
         NewObject,
         ImportRows,
         ExportRows,
