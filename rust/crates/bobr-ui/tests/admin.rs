@@ -213,7 +213,7 @@ fn a_tab_which_is_no_longer_drawn_stops_reading(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_job_is_made_of_its_form_and_deleted_only_when_confirmed(cx: &mut TestAppContext) {
-    use bobr_providers::pg::agent::{AgentJob, JobChange, NewJob};
+    use bobr_providers::pg::agent::{AgentJob, JobChange, NewJob, Schedule};
     use bobr_ui::admin::Page;
 
     #[derive(Default)]
@@ -282,7 +282,8 @@ fn a_job_is_made_of_its_form_and_deleted_only_when_confirmed(cx: &mut TestAppCon
                 name: "weekly".into(),
                 database: "sales".into(),
                 sql: "select 1".into(),
-                daily: Some((3, 30)),
+                batch: false,
+                when: Schedule::parse("03:30"),
             }),
         ]
     );

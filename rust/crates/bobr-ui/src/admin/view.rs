@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bobr_providers::pg::agent::{AgentJob, JobChange, NewJob};
+use bobr_providers::pg::agent::{AgentJob, JobChange, NewJob, Schedule};
 use bobr_providers::pg::{Lock, ServerSession, Stop};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, panel_handle, register_panel};
@@ -139,21 +139,19 @@ fn job_row(job: &AgentJob) -> Vec<String> {
     ]
 }
 
-/// What the fields of a new job say; the time is `HH:MM` or empty.
-fn new_job(values: &[String]) -> Option<NewJob> {
+/// What the fields of a new job say; the time is `HH:MM`, a line of cron or empty.
+fn new_job(values: &[String], batch: bool) -> Option<NewJob> {
     let value = |at: usize| values.get(at).map_or("", |text| text.trim()).to_owned();
-    let daily = match value(3).as_str() {
+    let when = match value(3).as_str() {
         "" => None,
-        time => {
-            let (hour, minute) = time.split_once(':')?;
-            Some((hour.parse().ok()?, minute.parse().ok()?))
-        }
+        text => Some(Schedule::parse(text)?),
     };
     Some(NewJob {
         name: value(0),
         database: value(1),
         sql: value(2),
-        daily,
+        batch,
+        when,
     })
 }
 
@@ -227,6 +225,8 @@ pub struct AdminView {
     job: Option<i32>,
     /// The fields of a new job, while its form is open.
     job_form: Option<Vec<Entity<InputState>>>,
+    /// The step of the form is a batch of the shell.
+    batch: bool,
     /// A job which waits for the user to confirm that it is to be deleted.
     deleting: Option<AgentJob>,
     selected: Option<(String, String)>,
@@ -306,6 +306,7 @@ impl AdminView {
             job_table,
             job: None,
             job_form: None,
+            batch: false,
             deleting: None,
             selected: None,
             shown: Vec::new(),
@@ -418,6 +419,7 @@ impl AdminView {
 
     /// Opens or closes the form of a new job.
     pub fn toggle_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.batch = false;
         self.job_form = match self.job_form {
             Some(_) => None,
             None => Some(
@@ -440,6 +442,12 @@ impl AdminView {
         if let Some(input) = self.job_form.as_ref().and_then(|form| form.get(field)) {
             input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
         }
+    }
+
+    /// Says whether the step of the form is SQL or a batch of the shell.
+    pub fn toggle_batch(&mut self, cx: &mut Context<Self>) {
+        self.batch = !self.batch;
+        cx.notify();
     }
 
     /// Makes the job of the form.
@@ -482,7 +490,7 @@ impl AdminView {
             .iter()
             .map(|field| field.read(cx).value().to_string())
             .collect();
-        let job = new_job(&values);
+        let job = new_job(&values, self.batch);
         if job.is_none() {
             self.message = Some(tr("admin.bad_time"));
             cx.notify();
@@ -944,6 +952,16 @@ impl Render for AdminView {
                     fields
                         .iter()
                         .map(|field| div().w(px(220.)).child(Input::new(field).small())),
+                )
+                .child(
+                    Button::new("step-kind")
+                        .small()
+                        .label(tr(if self.batch {
+                            "admin.step_batch"
+                        } else {
+                            "admin.step_sql"
+                        }))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_batch(cx))),
                 )
                 .child(
                     Button::new("create-job")

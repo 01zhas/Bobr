@@ -22,14 +22,106 @@ pub struct AgentJob {
     pub schedules: String,
 }
 
-/// A new job of one SQL step.
+/// When a schedule runs. An empty list stands for every one, as `*` of cron.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Schedule {
+    pub minutes: Vec<u8>,
+    pub hours: Vec<u8>,
+    /// 1 to 31; 32 is the last day of a month.
+    pub month_days: Vec<u8>,
+    pub months: Vec<u8>,
+    /// 0 is Sunday.
+    pub week_days: Vec<u8>,
+}
+
+impl Schedule {
+    /// Reads `HH:MM`, a daily run, or the five fields of cron: minute, hour, day of the month,
+    /// month and day of the week, each `*` or a list of numbers, ranges and `*/step`. Unlike
+    /// cron, the extension runs only on a day which fits both kinds of days.
+    pub fn parse(text: &str) -> Option<Schedule> {
+        let fields: Vec<&str> = text.split_whitespace().collect();
+        match fields[..] {
+            [time] => {
+                let (hour, minute) = time.split_once(':')?;
+                Some(Schedule {
+                    minutes: vec![minute.parse().ok().filter(|m| *m < 60)?],
+                    hours: vec![hour.parse().ok().filter(|h| *h < 24)?],
+                    ..Schedule::default()
+                })
+            }
+            [minutes, hours, month_days, months, week_days] => Some(Schedule {
+                minutes: numbers(minutes, 0, 59)?,
+                hours: numbers(hours, 0, 23)?,
+                month_days: numbers(month_days, 1, 32)?,
+                months: numbers(months, 1, 12)?,
+                week_days: numbers(week_days, 0, 6)?,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The five arrays of flags of the extension, in the order of `COLUMNS`.
+    fn flags(&self) -> String {
+        [
+            (&self.minutes, 0, 59),
+            (&self.hours, 0, 23),
+            (&self.month_days, 1, 32),
+            (&self.months, 1, 12),
+            (&self.week_days, 0, 6),
+        ]
+        .map(|(set, first, last)| {
+            let set: Vec<String> = set.iter().map(u8::to_string).collect();
+            format!(
+                "array(select i = any('{{{}}}'::int[]) from pg_catalog.generate_series({first}, \
+                 {last}) i order by i)",
+                set.join(",")
+            )
+        })
+        .join(", ")
+    }
+}
+
+const COLUMNS: &str = "jscminutes, jschours, jscmonthdays, jscmonths, jscweekdays";
+
+/// One field of cron; `None` when it is not one, or names a number outside `first..=last`.
+fn numbers(field: &str, first: u8, last: u8) -> Option<Vec<u8>> {
+    if field == "*" {
+        return Some(Vec::new());
+    }
+    let mut found = Vec::new();
+    for part in field.split(',') {
+        let (range, step) = match part.split_once('/') {
+            Some((range, step)) => (range, step.parse().ok().filter(|s| *s > 0)?),
+            None => (part, 1usize),
+        };
+        let (from, to): (u8, u8) = match range.split_once('-') {
+            Some((from, to)) => (from.parse().ok()?, to.parse().ok()?),
+            None if range == "*" => (first, last),
+            None => {
+                let at = range.parse().ok()?;
+                (at, at)
+            }
+        };
+        if from < first || to > last || from > to {
+            return None;
+        }
+        found.extend((from..=to).step_by(step));
+    }
+    found.sort_unstable();
+    found.dedup();
+    Some(found)
+}
+
+/// A new job of one step.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewJob {
     pub name: String,
     pub database: String,
     pub sql: String,
-    /// The hour and minute of a daily run; a job without one runs only by hand.
-    pub daily: Option<(u8, u8)>,
+    /// The step is a batch of the shell of the agent's host, not SQL; it has no database.
+    pub batch: bool,
+    /// A job without a schedule runs only by hand.
+    pub when: Option<Schedule>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,13 +145,19 @@ const INSTALLED: &str = "select (pg_catalog.to_regclass('pgagent.pga_job') is no
 const JOBS: &str = "select j.jobid::text, j.jobname, j.jobenabled::text, j.joblastrun::text, \
     j.jobnextrun::text, (select l.jlgstatus::text from pgagent.pga_joblog l \
     where l.jlgjobid = j.jobid order by l.jlgid desc limit 1), \
-    (select pg_catalog.string_agg(s.jstname || ' [' || s.jstdbname || ']: ' || s.jstcode, '; ' \
-    order by s.jstname) from pgagent.pga_jobstep s where s.jstjobid = j.jobid), \
+    (select pg_catalog.string_agg(s.jstname || case s.jstkind when 'b' then ' (batch): ' \
+    else ' [' || s.jstdbname || ']: ' end || s.jstcode, '; ' order by s.jstname) from pgagent.pga_jobstep s where s.jstjobid = j.jobid), \
     (select pg_catalog.string_agg(c.jscname || ' h=' || coalesce((select \
     pg_catalog.string_agg((i - 1)::text, ',' order by i) from \
     pg_catalog.generate_subscripts(c.jschours, 1) i where c.jschours[i]), '*') || ' m=' || \
     coalesce((select pg_catalog.string_agg((i - 1)::text, ',' order by i) from \
-    pg_catalog.generate_subscripts(c.jscminutes, 1) i where c.jscminutes[i]), '*'), '; ' \
+    pg_catalog.generate_subscripts(c.jscminutes, 1) i where c.jscminutes[i]), '*') || \
+    coalesce(' d=' || (select pg_catalog.string_agg(i::text, ',' order by i) from \
+    pg_catalog.generate_subscripts(c.jscmonthdays, 1) i where c.jscmonthdays[i]), '') || \
+    coalesce(' mon=' || (select pg_catalog.string_agg(i::text, ',' order by i) from \
+    pg_catalog.generate_subscripts(c.jscmonths, 1) i where c.jscmonths[i]), '') || \
+    coalesce(' w=' || (select pg_catalog.string_agg((i - 1)::text, ',' order by i) from \
+    pg_catalog.generate_subscripts(c.jscweekdays, 1) i where c.jscweekdays[i]), ''), '; ' \
     order by c.jscname) from pgagent.pga_schedule c where c.jscjobid = j.jobid) \
     from pgagent.pga_job j order by j.jobname, j.jobid";
 
@@ -172,45 +270,44 @@ fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::InvalidArgument, message)
 }
 
-/// The hours and minutes of a daily schedule, as the arrays of flags of the extension.
-fn daily(time: (u8, u8)) -> Result<String, Error> {
-    let (hour, minute) = time;
-    if hour >= 24 || minute >= 60 {
-        return Err(invalid("There is no such time of the day"));
-    }
-    Ok(format!(
-        "array(select i = {hour} from pg_catalog.generate_series(0, 23) i order by i), \
-         array(select i = {minute} from pg_catalog.generate_series(0, 59) i order by i)"
-    ))
+/// The columns of a step of this kind: its kind, statement and database.
+fn step(parts: &NewJob) -> String {
+    let (kind, database) = match parts.batch {
+        true => ('b', ""),
+        false => ('s', parts.database.trim()),
+    };
+    format!(
+        "'{kind}', {}, {}",
+        literal(parts.sql.trim()),
+        literal(database)
+    )
 }
 
 fn add(id: i32, parts: &NewJob) -> Result<String, Error> {
     let (name, database, sql) = (parts.name.trim(), parts.database.trim(), parts.sql.trim());
-    if name.is_empty() || (sql.is_empty() && parts.daily.is_none()) {
+    if name.is_empty() || (sql.is_empty() && parts.when.is_none()) {
         return Err(invalid(
             "A step or a schedule needs a name and a statement or a time",
         ));
     }
-    if !sql.is_empty() && database.is_empty() {
+    if !sql.is_empty() && !parts.batch && database.is_empty() {
         return Err(invalid("A step needs a database"));
     }
     let name = literal(name);
     let step = (!sql.is_empty()).then(|| {
         format!(
             "insert into pgagent.pga_jobstep(jstjobid, jstname, jstkind, jstcode, jstdbname) \
-             values ({id}, {name}, 's', {}, {})",
-            literal(sql),
-            literal(database)
+             values ({id}, {name}, {})",
+            step(parts)
         )
     });
-    let schedule = match parts.daily {
-        Some(time) => Some(format!(
-            "insert into pgagent.pga_schedule(jscjobid, jscname, jschours, jscminutes) \
-             select {id}, {name}, {}",
-            daily(time)?
-        )),
-        None => None,
-    };
+    let schedule = parts.when.as_ref().map(|when| {
+        format!(
+            "insert into pgagent.pga_schedule(jscjobid, jscname, {COLUMNS}) select {id}, \
+             {name}, {}",
+            when.flags()
+        )
+    });
     Ok(match (step, schedule) {
         (Some(step), Some(schedule)) => format!("with step as ({step} returning 1) {schedule}"),
         (step, schedule) => step.or(schedule).unwrap_or_default(),
@@ -219,7 +316,7 @@ fn add(id: i32, parts: &NewJob) -> Result<String, Error> {
 
 fn edit(id: i32, parts: &NewJob) -> Result<String, Error> {
     let (name, database, sql) = (parts.name.trim(), parts.database.trim(), parts.sql.trim());
-    if name.is_empty() || (sql.is_empty() && database.is_empty() && parts.daily.is_none()) {
+    if name.is_empty() || (sql.is_empty() && database.is_empty() && parts.when.is_none()) {
         return Err(invalid("A change needs a name and what becomes of it"));
     }
     let name = literal(name);
@@ -239,11 +336,11 @@ fn edit(id: i32, parts: &NewJob) -> Result<String, Error> {
         ));
         counted.push("(select pg_catalog.count(*) from step)");
     }
-    if let Some(time) = parts.daily {
+    if let Some(when) = &parts.when {
         parts_of.push(format!(
-            "plan as (update pgagent.pga_schedule set (jschours, jscminutes) = (select {}) \
+            "plan as (update pgagent.pga_schedule set ({COLUMNS}) = (select {}) \
              where jscjobid = {id} and jscname = {name} returning 1)",
-            daily(time)?
+            when.flags()
         ));
         counted.push("(select pg_catalog.count(*) from plan)");
     }
@@ -256,27 +353,52 @@ fn edit(id: i32, parts: &NewJob) -> Result<String, Error> {
 
 fn create(job: &NewJob) -> Result<String, Error> {
     let (name, database, sql) = (job.name.trim(), job.database.trim(), job.sql.trim());
-    if name.is_empty() || database.is_empty() || sql.is_empty() {
+    if name.is_empty() || sql.is_empty() || (database.is_empty() && !job.batch) {
         return Err(invalid("A job needs a name, a database and a statement"));
     }
-    let schedule = match job.daily {
-        None => "select pg_catalog.count(*) from step".to_owned(),
-        Some(time) => format!(
-            ", plan as (insert into pgagent.pga_schedule(jscjobid, jscname, jschours, \
-             jscminutes) select jobid, {}, {} from job) select pg_catalog.count(*) from step",
+    let schedule = match &job.when {
+        None => " select pg_catalog.count(*) from step".to_owned(),
+        Some(when) => format!(
+            ", plan as (insert into pgagent.pga_schedule(jscjobid, jscname, {COLUMNS}) \
+             select jobid, {}, {} from job) select pg_catalog.count(*) from step",
             literal(name),
-            daily(time)?
+            when.flags()
         ),
     };
-    let separator = if job.daily.is_some() { "" } else { " " };
     Ok(format!(
         "with job as (insert into pgagent.pga_job(jobjclid, jobname) select jclid, {name} \
          from pgagent.pga_jobclass where jclname = 'Routine Maintenance' returning jobid), \
          step as (insert into pgagent.pga_jobstep(jstjobid, jstname, jstkind, jstcode, \
-         jstdbname) select jobid, {name}, 's', {sql}, {database} from job returning 1)\
-         {separator}{schedule}",
+         jstdbname) select jobid, {name}, {step} from job returning 1){schedule}",
         name = literal(name),
-        sql = literal(sql),
-        database = literal(database),
+        step = step(job),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_schedule_is_a_time_or_the_fields_of_cron() {
+        let daily = Schedule::parse("03:30").unwrap();
+        assert_eq!((daily.hours, daily.minutes), (vec![3], vec![30]));
+        let cron = Schedule::parse("*/20 8-9 1,32 * 1-5/2").unwrap();
+        assert_eq!(cron.minutes, [0, 20, 40]);
+        assert_eq!(cron.hours, [8, 9]);
+        assert_eq!(cron.month_days, [1, 32]);
+        assert!(cron.months.is_empty());
+        assert_eq!(cron.week_days, [1, 3, 5]);
+        for wrong in [
+            "",
+            "24:00",
+            "3",
+            "60 * * * *",
+            "* * 0 * *",
+            "* * * *",
+            "a * * * *",
+        ] {
+            assert_eq!(Schedule::parse(wrong), None, "{wrong}");
+        }
+    }
 }

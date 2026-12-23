@@ -984,7 +984,7 @@ fn backs_up_and_restores_into_a_new_database() {
 #[test]
 #[ignore = "needs the worker and a PostgreSQL server with pgAgent"]
 fn makes_lists_and_deletes_a_job_of_pgagent() {
-    use bobr_providers::pg::agent::{self, JobChange, NewJob};
+    use bobr_providers::pg::agent::{self, JobChange, NewJob, Schedule};
     let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
         return;
     };
@@ -1021,13 +1021,14 @@ fn makes_lists_and_deletes_a_job_of_pgagent() {
         name: "bobr's job".into(),
         database: database.into(),
         sql: "select 'a;b'".into(),
-        daily: Some((3, 30)),
+        when: Schedule::parse("03:30"),
+        ..NewJob::default()
     }));
     change(JobChange::Create(NewJob {
         name: "by hand".into(),
         database: database.into(),
         sql: "select 1".into(),
-        daily: None,
+        ..NewJob::default()
     }));
     let jobs = list();
     assert_eq!(jobs.len(), 2);
@@ -1044,7 +1045,8 @@ fn makes_lists_and_deletes_a_job_of_pgagent() {
             name: "more".into(),
             database: database.into(),
             sql: "select 2".into(),
-            daily: Some((4, 0)),
+            when: Schedule::parse("04:00"),
+            ..NewJob::default()
         },
     ));
     let grown = list().remove(0);
@@ -1057,7 +1059,8 @@ fn makes_lists_and_deletes_a_job_of_pgagent() {
             name: "more".into(),
             database: String::new(),
             sql: "select 3".into(),
-            daily: Some((5, 15)),
+            when: Schedule::parse("05:15"),
+            ..NewJob::default()
         },
     ));
     let edited = list().remove(0);
@@ -1077,6 +1080,29 @@ fn makes_lists_and_deletes_a_job_of_pgagent() {
     );
     assert!(agent::change(&worker, session, &unknown, TIMEOUT).is_err());
     change(JobChange::Remove(job.id, "more".into()));
+    // a batch of the shell, on the days of a cron line
+    change(JobChange::Add(
+        job.id,
+        NewJob {
+            name: "shell".into(),
+            sql: "true".into(),
+            batch: true,
+            when: Schedule::parse("*/30 6 1,32 2 0,6"),
+            ..NewJob::default()
+        },
+    ));
+    let shell = list().remove(0);
+    assert!(
+        shell.steps.contains("shell (batch): true"),
+        "{}",
+        shell.steps
+    );
+    assert!(
+        shell.schedules.contains("h=6 m=0,30 d=1,32 mon=2 w=0,6"),
+        "{}",
+        shell.schedules
+    );
+    change(JobChange::Remove(job.id, "shell".into()));
     let back = list().remove(0);
     assert_eq!(
         (back.steps, back.schedules),
