@@ -44,7 +44,7 @@ pub trait Format {
         out: &mut dyn Write,
     ) -> Result<(), Error>;
 
-    fn footer(&mut self, _out: &mut dyn Write) -> Result<(), Error> {
+    fn footer(&mut self, _columns: &[Column], _out: &mut dyn Write) -> Result<(), Error> {
         Ok(())
     }
 }
@@ -164,7 +164,7 @@ fn write(
                 return Err(Stop::Canceled);
             }
             if in_file > 0 && output.full() {
-                format.footer(output)?;
+                format.footer(&columns, output)?;
                 output.next()?;
                 format.header(&columns, output)?;
                 in_file = 0;
@@ -175,7 +175,7 @@ fn write(
         }
         progress(*rows);
     }
-    format.footer(output)?;
+    format.footer(&columns, output)?;
     output.close()?;
     Ok(())
 }

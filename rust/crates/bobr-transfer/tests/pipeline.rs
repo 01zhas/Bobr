@@ -75,7 +75,7 @@ impl Format for Lines {
         writeln!(out, "{n}").map_err(|_| broken())
     }
 
-    fn footer(&mut self, out: &mut dyn Write) -> Result<(), Error> {
+    fn footer(&mut self, _: &[Column], out: &mut dyn Write) -> Result<(), Error> {
         writeln!(out, ".").map_err(|_| broken())
     }
 }

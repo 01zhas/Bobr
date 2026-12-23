@@ -1,6 +1,7 @@
 //! Data transfer of the new client: rows move from a [`Source`] through a [`Format`] to files or
 //! to a stream, one batch at a time.
 
+pub mod csv;
 mod output;
 mod pipeline;
 
