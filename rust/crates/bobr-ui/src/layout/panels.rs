@@ -731,9 +731,7 @@ impl EditorPanel {
             }
             Source::New(_) => {
                 let project = data
-                    .projects()
-                    .into_iter()
-                    .next()
+                    .default_project()
                     .unwrap_or_else(|| super::data::DEFAULT_PROJECT.to_owned());
                 let path = data.new_script_path(&project);
                 self.base = Some(

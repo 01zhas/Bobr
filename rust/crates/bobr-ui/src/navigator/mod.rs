@@ -54,6 +54,13 @@ actions!(
         GenerateCall,
         GenerateCheck,
         GenerateDdl,
+        NewProject,
+        SetActiveProject,
+        NewFile,
+        LoadFiles,
+        SaveFileAs,
+        RevealFile,
+        BindConnection,
     ]
 );
 

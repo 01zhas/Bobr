@@ -667,7 +667,7 @@ impl MainWindow {
         let name = self.session_shown(cx).connection?;
         let project = match Self::active_editor(cx).map(|e| e.read(cx).source.clone()) {
             Some(Source::Script { project, .. }) => Some(project),
-            _ => Self::data(cx).projects().into_iter().next(),
+            _ => Self::data(cx).default_project(),
         };
         let mut profiles = Self::data(cx).profiles().into_iter();
         profiles.find(|p| p.name == name && project.as_ref().is_none_or(|x| *x == p.project))

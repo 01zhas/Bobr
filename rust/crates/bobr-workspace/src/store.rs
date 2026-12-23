@@ -163,6 +163,56 @@ impl Store {
         self.save_state(&state)
     }
 
+    /// Creates an empty project. Its name is a folder name.
+    pub fn create_project(&self, name: &str) -> Result<()> {
+        if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
+            return Err(Error::Unsafe(name.to_owned()));
+        }
+        let path = inside(&inside(&self.root, "projects")?, name)?;
+        if path.exists() || !self.state()?["projects"][name].is_null() {
+            return Err(Error::Exists(name.to_owned()));
+        }
+        fs::create_dir_all(&path).map_err(|error| io(&path, error))?;
+        self.edit_projects(|projects| projects[name] = json!({}))
+    }
+
+    /// The project new scripts and connections go to, when one was chosen.
+    pub fn active_project(&self) -> Option<String> {
+        self.state().ok()?["active-project"]
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    pub fn set_active_project(&self, name: &str) -> Result<()> {
+        let mut state = self.state()?;
+        state["active-project"] = name.into();
+        self.save_state(&state)
+    }
+
+    /// Creates an empty folder inside a project.
+    pub fn create_folder(&self, project: &str, path: &str) -> Result<()> {
+        let folder = self.file("projects", project, path)?;
+        if folder.exists() {
+            return Err(Error::Exists(path.to_owned()));
+        }
+        fs::create_dir_all(&folder).map_err(|error| io(&folder, error))
+    }
+
+    /// Binds a script to a connection of its project, or unbinds it with `None`.
+    pub fn link(&self, project: &str, path: &str, connection: Option<&str>) -> Result<()> {
+        self.edit_projects(|projects| {
+            let links = member(&mut projects[project], "links");
+            match connection {
+                Some(id) => {
+                    links.entry(path).or_insert_with(|| json!({}))["default-datasource"] = id.into()
+                }
+                None => {
+                    links.remove(path);
+                }
+            }
+        })
+    }
+
     pub fn tabs(&self) -> Result<Vec<Tab>> {
         let state = self.state()?;
         let tabs = state["tabs"].as_array().into_iter().flatten();

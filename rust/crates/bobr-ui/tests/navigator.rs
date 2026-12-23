@@ -554,3 +554,58 @@ fn the_simple_view_shows_objects_without_folders(cx: &mut TestAppContext) {
         "{rows:?}"
     );
 }
+
+#[gpui_kit::test]
+fn projects_and_files_are_made_bound_and_copied_from_the_tree(cx: &mut TestAppContext) {
+    let (root, window, _, _) = start(cx, "projects");
+    let tree = panel(cx, View::Files);
+    let projects = root.join("data/workspace/projects");
+    update(cx, window, &tree, |panel, window, cx| {
+        panel.new_project("Work", cx);
+        panel.new_file_folder("Work", "Scripts", "reports", cx);
+        panel.new_file("Work", "Scripts/reports", "year", window, cx);
+        panel.new_file_folder("Work", "", "notes", cx);
+    });
+    let rows = shown(cx, window, &tree);
+    // An empty folder is shown, and so is the new script in its folder
+    assert!(rows.contains(&"  notes".to_owned()), "{rows:?}");
+    assert!(rows.contains(&"      year.sql".to_owned()), "{rows:?}");
+    assert!(cx.update(sources).contains(&Source::Script {
+        project: "Work".into(),
+        path: "Scripts/reports/year.sql".into(),
+    }));
+
+    let outside = root.join("in.sql");
+    fs::write(&outside, "select 3").unwrap();
+    let copy = root.join("out.sql");
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.load_files("General", "Scripts", std::slice::from_ref(&outside), cx);
+        // A taken name is not replaced
+        fs::write(&outside, "select 4").unwrap();
+        panel.load_files("General", "Scripts", std::slice::from_ref(&outside), cx);
+        panel.save_copy("General", "Scripts/in.sql", &copy, cx);
+        panel.bind_file("General", "Scripts/in.sql", Some("pg-1"), cx);
+    });
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "select 3");
+    assert_eq!(
+        fs::read_to_string(projects.join("General/Scripts/in.sql")).unwrap(),
+        "select 3"
+    );
+    let data = || Data::open(root.join("data")).unwrap();
+    assert_eq!(
+        data().connection_of("General", "Scripts/in.sql"),
+        Some("Local".into())
+    );
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.bind_file("General", "Scripts/in.sql", None, cx);
+    });
+    assert_eq!(data().connection_of("General", "Scripts/in.sql"), None);
+
+    assert_eq!(data().default_project(), Some("General".into()));
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.reveal(Node::Project("Work".into()), cx);
+        panel.set_active_project(cx);
+    });
+    assert_eq!(data().default_project(), Some("Work".into()));
+    fs::remove_dir_all(root).unwrap();
+}

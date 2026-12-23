@@ -69,7 +69,7 @@ impl MainWindow {
                 Scope::Connection(active.project.clone(), active.id.clone()),
                 format!("{}: {}", tr("settings.connection"), active.name),
             ));
-        } else if let Some(project) = Self::data(cx).projects().into_iter().next() {
+        } else if let Some(project) = Self::data(cx).default_project() {
             let name = format!("{}: {project}", tr("settings.project"));
             scopes.push((Scope::Project(project), name));
         }

@@ -1337,9 +1337,7 @@ impl MainWindow {
         match Self::active_editor(cx).map(|editor| editor.read(cx).source.clone()) {
             Some(Source::Script { project, .. }) => project,
             _ => Self::data(cx)
-                .projects()
-                .into_iter()
-                .next()
+                .default_project()
                 .unwrap_or_else(|| super::data::DEFAULT_PROJECT.to_owned()),
         }
     }
@@ -1446,7 +1444,7 @@ impl MainWindow {
         let data = Self::data(cx);
         let project = match Self::active_editor(cx).map(|editor| editor.read(cx).source.clone()) {
             Some(Source::Script { project, .. }) => Some(project),
-            _ => data.projects().into_iter().next(),
+            _ => data.default_project(),
         };
         project.map_or_else(Vec::new, |project| data.connections(&project))
     }

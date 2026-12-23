@@ -209,6 +209,8 @@ pub struct Snapshot {
     pub projects: Vec<String>,
     pub profiles: Vec<Profile>,
     pub files: BTreeMap<String, Vec<String>>,
+    /// The file folders of each project, the empty ones too.
+    pub dirs: BTreeMap<String, Vec<String>>,
     /// The connection folders of each project, the empty ones too.
     pub folders: BTreeMap<String, BTreeSet<String>>,
     links: BTreeMap<(String, String), String>,
@@ -250,6 +252,8 @@ impl Snapshot {
                 }
             }
             this.files.insert(project.clone(), data.scripts(project));
+            this.dirs
+                .insert(project.clone(), data.script_folders(project));
             this.folders.insert(project.clone(), folders::list(stored));
         }
         this.profiles.sort_by(|a, b| a.name.cmp(&b.name));
@@ -671,7 +675,15 @@ impl Walk<'_> {
         } else {
             format!("{folder}/")
         };
-        let mut folders = BTreeSet::new();
+        let mut folders: BTreeSet<&str> = self
+            .snapshot
+            .dirs
+            .get(project)
+            .into_iter()
+            .flatten()
+            .filter_map(|path| path.strip_prefix(&prefix))
+            .filter(|rest| !rest.contains('/'))
+            .collect();
         let mut files = Vec::new();
         for path in self.snapshot.files.get(project).into_iter().flatten() {
             let Some(rest) = path.strip_prefix(&prefix) else {

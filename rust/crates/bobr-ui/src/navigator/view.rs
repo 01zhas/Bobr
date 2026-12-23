@@ -31,13 +31,13 @@ use super::model::{
     Catalogs, FILE_FOLDERS, List, Node, Note, Row, Snapshot, Tree, View, moved_node,
 };
 use super::{
-    BackupDatabase, CONTEXT, CollapseRow, CompareObjects, CopyName, DebugFunction, DeleteRows,
-    DisconnectRow, EditConnection, ExpandRow, ExportRows, FilterObjects, GenerateCall,
+    BackupDatabase, BindConnection, CONTEXT, CollapseRow, CompareObjects, CopyName, DebugFunction,
+    DeleteRows, DisconnectRow, EditConnection, ExpandRow, ExportRows, FilterObjects, GenerateCall,
     GenerateCheck, GenerateDdl, GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin,
-    GenerateMerge, GenerateSelect, GenerateUpdate, ImportRows, MoveRow, NewFolder, NewObject,
-    OpenProperties, OpenRow, RefreshRow, RenameRow, RestoreDatabase, SearchObjects, SelectDown,
-    SelectUp, ShowDashboard, ShowDiagram, ShowDiagrams, ShowSessions, ShowTasks, ShowTools,
-    ToggleFavorite,
+    GenerateMerge, GenerateSelect, GenerateUpdate, ImportRows, LoadFiles, MoveRow, NewFile,
+    NewFolder, NewObject, NewProject, OpenProperties, OpenRow, RefreshRow, RenameRow,
+    RestoreDatabase, RevealFile, SaveFileAs, SearchObjects, SelectDown, SelectUp, SetActiveProject,
+    ShowDashboard, ShowDiagram, ShowDiagrams, ShowSessions, ShowTasks, ShowTools, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -49,6 +49,7 @@ use crate::layout::panels::{self, Request, Shared, Source};
 use crate::objects::pg::PgSource;
 use crate::objects::{ObjectRef, compare, create};
 
+mod files;
 mod manage;
 
 const FAVORITES: &str = "favorites.json";
@@ -1251,6 +1252,18 @@ fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -
         .menu(tr("menu.delete"), Box::new(DeleteRows))
         .menu(tr("navigator.new_folder"), Box::new(NewFolder))
         .menu(tr("navigator.filter_objects"), Box::new(FilterObjects))
+        .submenu(tr("navigator.files"), window, cx, |menu, _, _| {
+            menu.menu(tr("navigator.new_file"), Box::new(NewFile))
+                .menu(tr("navigator.load_files"), Box::new(LoadFiles))
+                .menu(tr("navigator.save_copy"), Box::new(SaveFileAs))
+                .menu(tr("navigator.bind"), Box::new(BindConnection))
+                .menu(tr("navigator.reveal"), Box::new(RevealFile))
+        })
+        .menu(tr("navigator.new_project"), Box::new(NewProject))
+        .menu(
+            tr("navigator.set_active_project"),
+            Box::new(SetActiveProject),
+        )
         .separator()
         .menu(tr("command.new_connection"), Box::new(NewConnection))
         .menu(tr("navigator.edit_connection"), Box::new(EditConnection))
@@ -1404,6 +1417,19 @@ impl Render for TreePanel {
                 this.generate(Generate::Ddl, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleFavorite, _, cx| this.toggle_favorite(cx)))
+            .on_action(
+                cx.listener(|this, _: &NewProject, window, cx| this.ask_new_project(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &SetActiveProject, _, cx| this.set_active_project(cx)))
+            .on_action(cx.listener(|this, _: &NewFile, window, cx| this.ask_new_file(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &LoadFiles, window, cx| this.ask_load_files(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &SaveFileAs, _, cx| this.ask_save_copy(cx)))
+            .on_action(cx.listener(|this, _: &RevealFile, _, cx| this.reveal_in_file_manager(cx)))
+            .on_action(
+                cx.listener(|this, _: &BindConnection, window, cx| this.ask_bind_file(window, cx)),
+            )
             .on_action(
                 cx.listener(|this, _: &RenameRow, window, cx| this.ask_path(false, window, cx)),
             )

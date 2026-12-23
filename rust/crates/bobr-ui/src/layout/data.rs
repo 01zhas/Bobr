@@ -165,7 +165,25 @@ impl Data {
 
     /// Paths of the script files of a project, in name order. Links are not followed.
     pub fn scripts(&self, project: &str) -> Vec<String> {
-        fn walk(directory: &Path, prefix: &str, found: &mut Vec<String>) {
+        self.walk(project).0
+    }
+
+    /// Paths of the folders of a project, the empty ones too, in name order.
+    pub fn script_folders(&self, project: &str) -> Vec<String> {
+        self.walk(project).1
+    }
+
+    /// The chosen project when it still exists, else the first one.
+    pub fn default_project(&self) -> Option<String> {
+        let projects = self.projects();
+        self.store
+            .active_project()
+            .filter(|active| projects.contains(active))
+            .or_else(|| projects.into_iter().next())
+    }
+
+    fn walk(&self, project: &str) -> (Vec<String>, Vec<String>) {
+        fn walk(directory: &Path, prefix: &str, found: &mut (Vec<String>, Vec<String>)) {
             for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
                 let Ok(name) = entry.file_name().into_string() else {
                     continue;
@@ -176,19 +194,23 @@ impl Data {
                 }
                 let path = format!("{prefix}{name}");
                 match entry.file_type() {
-                    Ok(kind) if kind.is_dir() => walk(&entry.path(), &format!("{path}/"), found),
-                    Ok(kind) if kind.is_file() => found.push(path),
+                    Ok(kind) if kind.is_dir() => {
+                        walk(&entry.path(), &format!("{path}/"), found);
+                        found.1.push(path);
+                    }
+                    Ok(kind) if kind.is_file() => found.0.push(path),
                     _ => {}
                 }
             }
         }
-        let mut found = Vec::new();
+        let mut found = (Vec::new(), Vec::new());
         walk(
             &self.root.join("workspace/projects").join(project),
             "",
             &mut found,
         );
-        found.sort();
+        found.0.sort();
+        found.1.sort();
         found
     }
 

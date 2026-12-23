@@ -105,7 +105,11 @@ impl TreePanel {
         }
     }
 
-    fn report(&mut self, result: Result<(), bobr_workspace::Error>, cx: &mut Context<Self>) {
+    pub(super) fn report(
+        &mut self,
+        result: Result<(), bobr_workspace::Error>,
+        cx: &mut Context<Self>,
+    ) {
         if let Err(error) = result {
             cx.global_mut::<crate::layout::panels::Shared>()
                 .log
@@ -116,6 +120,16 @@ impl TreePanel {
     }
 
     pub(super) fn ask_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Among files it is a folder on disk, elsewhere one of connections
+        if let Some((project, parent)) = self.files_at_cursor() {
+            return self.ask_name(
+                "navigator.new_folder",
+                "",
+                window,
+                cx,
+                move |this, name, _, cx| this.new_file_folder(&project, &parent, &name, cx),
+            );
+        }
         let Some((project, parent)) = self.folder_at_cursor() else {
             return;
         };
@@ -124,7 +138,7 @@ impl TreePanel {
             "",
             window,
             cx,
-            move |this, name, cx| {
+            move |this, name, _, cx| {
                 this.add_folder(&project, &parent, &name, cx);
             },
         );
@@ -149,7 +163,7 @@ impl TreePanel {
             "menu.rename"
         };
         let value = if moving { above.clone() } else { name.clone() };
-        self.ask_name(title, &value, window, cx, move |this, typed, cx| {
+        self.ask_name(title, &value, window, cx, move |this, typed, _, cx| {
             let typed = typed.trim_matches('/');
             let join = |above: &str, name: &str| match above {
                 "" => name.to_owned(),
@@ -165,13 +179,13 @@ impl TreePanel {
         true
     }
 
-    fn ask_name(
+    pub(super) fn ask_name(
         &mut self,
         title: &str,
         value: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-        done: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
+        done: impl Fn(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let value = value.to_owned();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
@@ -189,7 +203,7 @@ impl TreePanel {
                         move |_, window, cx| {
                             let typed = input_value.read(cx).value().trim().to_owned();
                             window.close_dialog(cx);
-                            _ = this.update(cx, |this, cx| done(this, typed, cx));
+                            _ = this.update(cx, |this, cx| done(this, typed, window, cx));
                         },
                     ),
                 ))
