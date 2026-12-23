@@ -25,6 +25,9 @@ actions!(
         ToggleValue,
         ResetLayout,
         Preferences,
+        About,
+        ExportDiagnostics,
+        DeveloperInfo,
         CommandPalette,
         Quit,
         NewConnection,
@@ -144,7 +147,16 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
                 entry("command.transaction_log", TransactionLog),
             ],
         ),
-        ("menu.help", vec![entry("command.palette", CommandPalette)]),
+        (
+            "menu.help",
+            vec![
+                entry("command.palette", CommandPalette),
+                None,
+                entry("command.diagnostics", ExportDiagnostics),
+                entry("command.developer_info", DeveloperInfo),
+                entry("command.about", About),
+            ],
+        ),
     ]
 }
 

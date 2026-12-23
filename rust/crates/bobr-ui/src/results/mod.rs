@@ -466,6 +466,11 @@ impl ResultsView {
         self.grid.as_ref()
     }
 
+    pub fn set_fetch_size(&mut self, size: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.fetch_size
+            .update(cx, |input, cx| input.set_value(size, window, cx));
+    }
+
     /// Rows of one page, as typed; the default when that is no positive number.
     pub fn fetch_size(&self, cx: &App) -> usize {
         let typed = self.fetch_size.read(cx).value().trim().parse().ok();

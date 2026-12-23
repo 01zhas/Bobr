@@ -152,6 +152,9 @@ import.run:
 import.close:
   en: "Close"
   ru: "Закрыть"
+import.preferences:
+  en: "Preferences"
+  ru: "Настройки"
 import.connections:
   en: "New connections"
   ru: "Новых подключений"

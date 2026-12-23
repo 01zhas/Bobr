@@ -34,6 +34,7 @@ use crate::grid::{Grid, GridEvent, GridView};
 use crate::i18n::tr;
 use crate::results::panels::Rows;
 use crate::results::{ResultsEvent, ResultsView};
+use crate::settings::model::{CONFIRM_DANGEROUS, FETCH_SIZE, Scope};
 
 /// How long a commit or rollback may take before the worker is stopped.
 const TRANSACTION_WAIT: Duration = Duration::from_secs(60);
@@ -45,7 +46,7 @@ const TABS: usize = 10;
 const KEY_ROWS: u64 = 64;
 
 pub(super) struct Console {
-    java: Java,
+    pub(super) java: Java,
     /// Counts the connections, so that late answers of an earlier one are dropped.
     generation: u64,
     /// What the console knows of each connection, by its generation.
@@ -825,6 +826,8 @@ impl MainWindow {
             return;
         };
         let generation = active.generation;
+        // Without the question the statement goes as if it was already answered
+        let approved = approved || !Self::confirms(&active, cx);
         if self.busy_on(Some(generation), window, cx) {
             return;
         }
@@ -1021,6 +1024,13 @@ impl MainWindow {
         self.console.last_number += 1;
         let number = self.console.last_number;
         let view = cx.new(|cx| ResultsView::new(window, cx));
+        if let Some(active) = self.open_for(Some(editor), cx) {
+            let values = Self::data(cx).values();
+            let size = values.effective(&Self::scope(&active), FETCH_SIZE);
+            view.update(cx, |view, cx| {
+                view.set_fetch_size(size.to_string(), window, cx)
+            });
+        }
         let place = editor.read(cx).results.len();
         view.update(cx, |view, _| view.number = place);
         cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
@@ -1038,6 +1048,15 @@ impl MainWindow {
         });
         editor.update(cx, |editor, cx| editor.add_result(view, cx));
         number
+    }
+
+    fn scope(active: &Active) -> Scope {
+        Scope::Connection(active.project.clone(), active.id.clone())
+    }
+
+    fn confirms(active: &Active, cx: &App) -> bool {
+        let values = Self::data(cx).values();
+        values.effective(&Self::scope(active), CONFIRM_DANGEROUS) != false
     }
 
     /// The number of the tab of results at the place, a new one if there are not so many.

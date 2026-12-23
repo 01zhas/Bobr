@@ -12,14 +12,15 @@ use gpui_kit::component::menu::AppMenuBar;
 use gpui_kit::component::{ActiveTheme as _, ThemeMode, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, PathPromptOptions, Pixels, SharedString,
-    Subscription, Task, WeakEntity, Window, div, point, px, size,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, PathPromptOptions, Pixels, Subscription,
+    Task, WeakEntity, Window, div, point, px, size,
 };
 use serde_json::{Value, json};
 
 mod console;
 mod history;
 pub(crate) mod save;
+mod settings;
 mod transfer;
 
 use super::commands::*;
@@ -992,68 +993,6 @@ impl MainWindow {
         window.refresh();
     }
 
-    fn preferences(&mut self, _: &Preferences, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let current = this.read(cx).settings.clone();
-            let choice = |id: &'static str, label: String, settings: Settings| {
-                let this = this.clone();
-                let selected = settings == current;
-                Button::new(SharedString::from(format!("{id}-{label}")))
-                    .label(label)
-                    .map(|button| if selected { button.primary() } else { button })
-                    .on_click(move |_, window, cx| {
-                        let settings = settings.clone();
-                        this.update(cx, |this, cx| this.change_settings(settings, window, cx));
-                    })
-            };
-            let appearance = [
-                (Appearance::System, tr("settings.system")),
-                (Appearance::Light, tr("settings.light")),
-                (Appearance::Dark, tr("settings.dark")),
-            ]
-            .map(|(appearance, label)| {
-                let settings = Settings {
-                    appearance,
-                    ..current.clone()
-                };
-                choice("appearance", label, settings)
-            });
-            let locale = [
-                (None, tr("settings.system")),
-                (Some("en"), "English".to_owned()),
-                (Some("ru"), "Русский".to_owned()),
-            ]
-            .map(|(locale, label)| {
-                let settings = Settings {
-                    locale: locale.map(str::to_owned),
-                    ..current.clone()
-                };
-                choice("locale", label, settings)
-            });
-            let scale = [1.0f32, 1.25, 1.5, 2.0].map(|scale| {
-                let settings = Settings {
-                    scale,
-                    ..current.clone()
-                };
-                choice("scale", format!("{}%", scale * 100.), settings)
-            });
-            let group = |title: String, buttons: Vec<Button>| {
-                v_flex()
-                    .gap_1()
-                    .child(title)
-                    .child(h_flex().gap_2().children(buttons))
-            };
-            dialog.title(tr("command.preferences")).child(
-                v_flex()
-                    .gap_3()
-                    .child(group(tr("settings.appearance"), appearance.into()))
-                    .child(group(tr("settings.language"), locale.into()))
-                    .child(group(tr("settings.scale"), scale.into())),
-            )
-        });
-    }
-
     fn new_connection(&mut self, _: &NewConnection, window: &mut Window, cx: &mut Context<Self>) {
         let data = Self::data(cx);
         let project = match Self::active_editor(cx).map(|editor| editor.read(cx).source.clone()) {
@@ -1178,6 +1117,9 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::reset_layout))
             .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::preferences))
+            .on_action(cx.listener(Self::about))
+            .on_action(cx.listener(Self::export_diagnostics))
+            .on_action(cx.listener(Self::developer_info))
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::connect))
             .on_action(cx.listener(Self::reconnect))

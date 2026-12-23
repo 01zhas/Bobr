@@ -17,7 +17,7 @@
 
 //! The dialog which asks for the workspace of DBeaver and for consent to take its passwords.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -29,6 +29,7 @@ use gpui_kit::{App, Context, Entity, PathPromptOptions, Window, div, px};
 use super::import::{Report, default_workspace, run};
 use super::model::Saved;
 use crate::i18n::tr;
+use crate::layout::data::Data;
 
 pub struct ImportDialog {
     data: PathBuf,
@@ -101,10 +102,26 @@ impl ImportDialog {
             })
         });
         self.message = Some(match done {
-            Ok(report) => summary(&report),
+            Ok(report) => match self.preferences(&path) {
+                Ok(count) => format!(
+                    "{}\n{}: {count}",
+                    summary(&report),
+                    tr("import.preferences")
+                ),
+                Err(error) => format!("{}\n{error}", summary(&report)),
+            },
             Err(error) => error,
         });
         cx.notify();
+    }
+
+    /// Takes over the preferences of the workspace and returns how many were read.
+    fn preferences(&self, workspace: &Path) -> Result<usize, bobr_workspace::Error> {
+        let data = Data::open(&self.data)?;
+        let mut values = data.values();
+        let count = crate::settings::import::preferences(workspace, &mut values);
+        data.save_values(values)?;
+        Ok(count)
     }
 
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {

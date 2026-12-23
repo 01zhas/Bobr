@@ -1,0 +1,274 @@
+/*
+ * DBeaver - Universal Database Manager
+ * Copyright (C) 2010-2026 DBeaver Corp and others
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+//! The parameters and where their values are kept. A connection overrides its project, a project
+//! overrides the global value, and that overrides the default.
+//!
+//! All is in `settings.json`. The global value of a parameter is at the top level, the others are
+//! under `projects` and `connections`. Whatever this file does not know is left as it is.
+
+use serde_json::{Map, Value, json};
+
+pub const FETCH_SIZE: &str = "results.fetch_size";
+pub const CONFIRM_DANGEROUS: &str = "sql.confirm_dangerous";
+pub const DEVELOPER: &str = "general.developer_tools";
+
+/// The value of a parameter and what it may be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Switch(bool),
+    Number {
+        default: u64,
+        min: u64,
+        max: u64,
+    },
+    /// Values with the catalog keys of their names; the first one is the default.
+    Choice(&'static [(&'static str, &'static str)]),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Param {
+    /// The name in `settings.json`.
+    pub key: &'static str,
+    /// Catalog keys.
+    pub group: &'static str,
+    pub title: &'static str,
+    pub kind: Kind,
+    /// Whether a project or a connection may have its own value.
+    pub scoped: bool,
+}
+
+pub const PARAMS: &[Param] = &[
+    Param {
+        key: "appearance",
+        group: "settings.group_interface",
+        title: "settings.appearance",
+        kind: Kind::Choice(&[
+            ("system", "settings.system"),
+            ("light", "settings.light"),
+            ("dark", "settings.dark"),
+        ]),
+        scoped: false,
+    },
+    Param {
+        key: "locale",
+        group: "settings.group_interface",
+        title: "settings.language",
+        kind: Kind::Choice(&[
+            ("system", "settings.system"),
+            ("en", "settings.english"),
+            ("ru", "settings.russian"),
+        ]),
+        scoped: false,
+    },
+    Param {
+        key: "scale",
+        group: "settings.group_interface",
+        title: "settings.scale",
+        kind: Kind::Choice(&[
+            ("1", "settings.scale_100"),
+            ("1.25", "settings.scale_125"),
+            ("1.5", "settings.scale_150"),
+            ("2", "settings.scale_200"),
+        ]),
+        scoped: false,
+    },
+    Param {
+        key: FETCH_SIZE,
+        group: "settings.group_results",
+        title: "settings.fetch_size",
+        kind: Kind::Number {
+            default: 200,
+            min: 1,
+            max: 100_000,
+        },
+        scoped: true,
+    },
+    Param {
+        key: CONFIRM_DANGEROUS,
+        group: "settings.group_sql",
+        title: "settings.confirm_dangerous",
+        kind: Kind::Switch(true),
+        scoped: true,
+    },
+    Param {
+        key: DEVELOPER,
+        group: "settings.group_general",
+        title: "settings.developer",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+];
+
+pub fn param(key: &str) -> Option<&'static Param> {
+    PARAMS.iter().find(|param| param.key == key)
+}
+
+impl Param {
+    pub fn default_value(&self) -> Value {
+        match self.kind {
+            Kind::Switch(on) => on.into(),
+            Kind::Number { default, .. } => default.into(),
+            Kind::Choice(values) => values[0].0.into(),
+        }
+    }
+
+    pub fn accepts(&self, value: &Value) -> bool {
+        match self.kind {
+            Kind::Switch(_) => value.is_boolean(),
+            Kind::Number { min, max, .. } => {
+                value.as_u64().is_some_and(|n| (min..=max).contains(&n))
+            }
+            Kind::Choice(values) => values.iter().any(|(v, _)| value == v),
+        }
+    }
+}
+
+/// Where a value holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Global,
+    Project(String),
+    /// The project and the id of the profile.
+    Connection(String, String),
+}
+
+/// The content of `settings.json`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Values(Map<String, Value>);
+
+impl Values {
+    pub fn from_value(value: Value) -> Self {
+        match value {
+            Value::Object(map) => Self(map),
+            _ => Self::default(),
+        }
+    }
+
+    pub fn into_value(self) -> Value {
+        Value::Object(self.0)
+    }
+
+    fn map(&self, scope: &Scope) -> Option<&Map<String, Value>> {
+        match scope {
+            Scope::Global => Some(&self.0),
+            Scope::Project(project) => self.0.get("projects")?.get(project)?.as_object(),
+            Scope::Connection(project, id) => self
+                .0
+                .get("connections")?
+                .get(format!("{project}/{id}"))?
+                .as_object(),
+        }
+    }
+
+    /// The value set in the scope itself, if it is one the parameter accepts.
+    pub fn own(&self, scope: &Scope, key: &str) -> Option<Value> {
+        let value = self.map(scope)?.get(key)?;
+        // The scale is stored as a number
+        let value = match (key, value.as_f64()) {
+            ("scale", Some(scale)) => scale.to_string().into(),
+            _ => value.clone(),
+        };
+        param(key)?.accepts(&value).then_some(value)
+    }
+
+    /// The value which holds in the scope.
+    pub fn effective(&self, scope: &Scope, key: &str) -> Value {
+        let wider = match scope {
+            Scope::Global => None,
+            Scope::Project(_) => Some(Scope::Global),
+            Scope::Connection(project, _) => Some(Scope::Project(project.clone())),
+        };
+        self.own(scope, key).unwrap_or_else(|| match wider {
+            Some(wider) => self.effective(&wider, key),
+            None => param(key).map_or(Value::Null, Param::default_value),
+        })
+    }
+
+    /// Sets the value of the scope, or with `None` removes it, so that the wider one holds.
+    pub fn set(&mut self, scope: &Scope, key: &str, value: Option<Value>) {
+        let value = match (key, value) {
+            ("scale", Some(Value::String(scale))) => scale.parse::<f64>().ok().map(Value::from),
+            (_, value) => value,
+        };
+        let map = match scope {
+            Scope::Global => &mut self.0,
+            Scope::Project(project) => object(object(&mut self.0, "projects"), project),
+            Scope::Connection(project, id) => object(
+                object(&mut self.0, "connections"),
+                &format!("{project}/{id}"),
+            ),
+        };
+        match value {
+            Some(value) => map.insert(key.to_owned(), value),
+            None => map.remove(key),
+        };
+    }
+
+    /// Keeps preferences of another program, without replacing those which are already there.
+    pub fn keep_imported(&mut self, imported: impl IntoIterator<Item = (String, String)>) {
+        let map = object(&mut self.0, "imported");
+        for (key, value) in imported {
+            map.entry(key).or_insert_with(|| json!(value));
+        }
+    }
+
+    pub fn imported(&self) -> usize {
+        self.0
+            .get("imported")
+            .and_then(Value::as_object)
+            .map_or(0, Map::len)
+    }
+}
+
+/// The object under the key, made if there is none.
+fn object<'a>(map: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
+    let value = map.entry(key.to_owned()).or_insert_with(|| json!({}));
+    if !value.is_object() {
+        *value = json!({});
+    }
+    value.as_object_mut().expect("an object")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrower_scopes_override_and_reset_one_by_one() {
+        let mut values = Values::from_value(json!({"unknown": 7, "scale": 1.5}));
+        let global = Scope::Global;
+        let project = Scope::Project("p".into());
+        let connection = Scope::Connection("p".into(), "c".into());
+        assert_eq!(values.effective(&connection, FETCH_SIZE), 200);
+        values.set(&global, FETCH_SIZE, Some(10.into()));
+        values.set(&project, FETCH_SIZE, Some(20.into()));
+        values.set(&connection, FETCH_SIZE, Some(30.into()));
+        assert_eq!(values.effective(&connection, FETCH_SIZE), 30);
+        values.set(&connection, FETCH_SIZE, None);
+        assert_eq!(values.effective(&connection, FETCH_SIZE), 20);
+        assert_eq!(values.effective(&global, FETCH_SIZE), 10);
+        // A value out of range does not hold
+        values.set(&project, FETCH_SIZE, Some(0.into()));
+        assert_eq!(values.effective(&connection, FETCH_SIZE), 10);
+        assert_eq!(values.own(&global, "scale"), Some("1.5".into()));
+        values.set(&global, "scale", Some("2".into()));
+        let stored = values.into_value();
+        assert_eq!(stored["scale"], 2.0);
+        assert_eq!(stored["unknown"], 7);
+    }
+}

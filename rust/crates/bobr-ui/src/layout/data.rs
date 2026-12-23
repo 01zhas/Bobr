@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bobr_workspace::{Store, write_atomic};
-use serde_json::{Value, json};
+use serde_json::Value;
+
+use crate::settings::model::{Scope, Values};
 
 /// Changed when the panels change so much that an old layout cannot be restored.
 pub const LAYOUT_VERSION: usize = 2;
@@ -80,36 +82,53 @@ impl Data {
         write_atomic(&self.root.join(name), format!("{value:#}\n").as_bytes())
     }
 
+    /// The content of `settings.json`.
+    pub fn values(&self) -> Values {
+        Values::from_value(self.read_json("settings.json").unwrap_or_default())
+    }
+
+    pub fn save_values(&self, values: Values) -> Result<(), bobr_workspace::Error> {
+        self.write_json("settings.json", &values.into_value())
+    }
+
+    /// The global settings of the look.
     pub fn settings(&self) -> Settings {
-        let value = self.read_json("settings.json").unwrap_or_default();
+        let values = self.values();
+        let text = |key: &str| values.effective(&Scope::Global, key);
         Settings {
-            appearance: match value["appearance"].as_str() {
+            appearance: match text("appearance").as_str() {
                 Some("light") => Appearance::Light,
                 Some("dark") => Appearance::Dark,
                 _ => Appearance::System,
             },
-            locale: value["locale"].as_str().map(str::to_owned),
-            scale: value["scale"]
-                .as_f64()
-                .filter(|scale| (0.5..=3.0).contains(scale))
-                .map_or(1.0, |scale| scale as f32),
+            locale: text("locale")
+                .as_str()
+                .filter(|locale| *locale != "system")
+                .map(str::to_owned),
+            scale: text("scale")
+                .as_str()
+                .and_then(|scale| scale.parse().ok())
+                .unwrap_or(1.0),
         }
     }
 
+    /// Writes the look; the other settings stay.
     pub fn save_settings(&self, settings: &Settings) -> Result<(), bobr_workspace::Error> {
         let appearance = match settings.appearance {
             Appearance::System => "system",
             Appearance::Light => "light",
             Appearance::Dark => "dark",
         };
-        self.write_json(
-            "settings.json",
-            &json!({
-                "appearance": appearance,
-                "locale": settings.locale,
-                "scale": settings.scale,
-            }),
-        )
+        let mut values = self.values();
+        let locale = settings.locale.as_deref().unwrap_or("system");
+        values.set(&Scope::Global, "appearance", Some(appearance.into()));
+        values.set(&Scope::Global, "locale", Some(locale.into()));
+        values.set(
+            &Scope::Global,
+            "scale",
+            Some(settings.scale.to_string().into()),
+        );
+        self.save_values(values)
     }
 
     /// The saved `{"dock": …, "window": [x, y, width, height]}`, if it can be read.

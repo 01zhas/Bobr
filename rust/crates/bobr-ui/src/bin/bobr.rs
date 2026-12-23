@@ -60,6 +60,7 @@ fn main() -> ExitCode {
                 window.set_window_title("Bobr");
                 cx.new(|cx| {
                     let mut main = MainWindow::new(data, window, cx);
+                    main.first_run(window, cx);
                     for file in files {
                         main.open_file(file, window, cx);
                     }
