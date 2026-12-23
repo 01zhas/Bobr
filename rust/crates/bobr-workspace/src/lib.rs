@@ -7,6 +7,8 @@
 
 pub mod behavior;
 mod files;
+pub mod filters;
+pub mod folders;
 pub mod legacy;
 pub mod secrets;
 mod store;
