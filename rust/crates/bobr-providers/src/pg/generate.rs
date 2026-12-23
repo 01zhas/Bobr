@@ -131,6 +131,23 @@ pub fn read(tables: &[(String, String)], rows: &[Vec<String>]) -> Vec<Table> {
         .collect()
 }
 
+/// One row for each overload of a routine: the statement which checks it with the extension
+/// plpgsql_check, its optional parameters in a comment.
+pub fn check_query(schema: &str, name: &str) -> String {
+    let (schema, name) = (literal(schema), literal(name));
+    format!(
+        "SELECT 'SELECT * FROM plpgsql_check_function(' \
+         || pg_catalog.quote_literal(pg_catalog.quote_ident(n.nspname) || '.' \
+         || pg_catalog.quote_ident(p.proname) || '(' \
+         || pg_catalog.oidvectortypes(p.proargtypes) || ')') \
+         || E'\\n/* , fatal_errors => true, other_warnings => true, extra_warnings => true, ' \
+         || E'performance_warnings => false, security_warnings => false, ' \
+         || E'relid => 0 (of a trigger function) */\\n);' \
+         FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+         WHERE n.nspname = {schema} AND p.proname = {name} ORDER BY p.oid"
+    )
+}
+
 /// One row for each overload of a routine: the statement which calls it, its parameters as
 /// named ones. A procedure is given `NULL` for an `OUT` parameter, a function none.
 pub fn call_query(schema: &str, name: &str) -> String {

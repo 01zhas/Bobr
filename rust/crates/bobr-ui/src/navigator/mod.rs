@@ -52,6 +52,7 @@ actions!(
         GenerateJoin,
         GenerateInnerJoin,
         GenerateCall,
+        GenerateCheck,
         GenerateDdl,
     ]
 );

@@ -25,6 +25,8 @@ pub enum Generate {
     Join,
     InnerJoin,
     Call,
+    /// `CHECK` with the extension plpgsql_check.
+    Check,
     Ddl,
 }
 
@@ -47,12 +49,14 @@ pub(crate) fn script(
                 .collect();
             Ok(scripts?.join("\n"))
         }
-        Generate::Call => {
+        Generate::Call | Generate::Check => {
+            let query = match what {
+                Generate::Call => pg::generate::call_query,
+                _ => pg::generate::check_query,
+            };
             let mut calls = Vec::new();
             for o in objects {
-                let rows = source
-                    .rows(pg::generate::call_query(&o.schema, &o.name))
-                    .map_err(failed)?;
+                let rows = source.rows(query(&o.schema, &o.name)).map_err(failed)?;
                 calls.extend(rows.into_iter().filter_map(|row| row.into_iter().next()));
             }
             Ok(calls.join("\n"))

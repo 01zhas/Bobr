@@ -432,6 +432,15 @@ impl AdminView {
         }
     }
 
+    /// Writes the statement, the database or the time of the form over the step and the
+    /// schedule of its name in the selected job.
+    pub fn edit_in_job(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.selected_job().map(|job| job.id);
+        if let (Some(id), Some(parts)) = (id, self.filled_job(cx)) {
+            self.change(JobChange::Edit(id, parts), window, cx);
+        }
+    }
+
     /// Takes the step and the schedule with the name of the form out of the selected job.
     pub fn remove_from_job(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.selected_job().map(|job| job.id);
@@ -463,7 +472,10 @@ impl AdminView {
         self.stopping = true;
         self.message = None;
         cx.notify();
-        let made = matches!(change, JobChange::Create(_) | JobChange::Add(..));
+        let made = matches!(
+            change,
+            JobChange::Create(_) | JobChange::Add(..) | JobChange::Edit(..)
+        );
         let run = cx.background_spawn(async move { source.change(&change) });
         cx.spawn_in(window, async move |this, cx| {
             let result = run.await;
@@ -769,6 +781,15 @@ impl Render for AdminView {
                             .label(tr("admin.add_to_job"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add_to_job(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("edit-in-job")
+                            .small()
+                            .disabled(self.stopping)
+                            .label(tr("admin.edit_in_job"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.edit_in_job(window, cx)),
                             ),
                     )
                     .child(

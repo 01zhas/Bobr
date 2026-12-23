@@ -32,11 +32,12 @@ use super::model::{
 };
 use super::{
     BackupDatabase, CONTEXT, CollapseRow, CompareObjects, CopyName, DebugFunction, DeleteRows,
-    DisconnectRow, EditConnection, ExpandRow, ExportRows, FilterObjects, GenerateCall, GenerateDdl,
-    GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect,
-    GenerateUpdate, ImportRows, MoveRow, NewFolder, NewObject, OpenProperties, OpenRow, RefreshRow,
-    RenameRow, RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowDashboard, ShowDiagram,
-    ShowDiagrams, ShowSessions, ShowTasks, ShowTools, ToggleFavorite,
+    DisconnectRow, EditConnection, ExpandRow, ExportRows, FilterObjects, GenerateCall,
+    GenerateCheck, GenerateDdl, GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin,
+    GenerateMerge, GenerateSelect, GenerateUpdate, ImportRows, MoveRow, NewFolder, NewObject,
+    OpenProperties, OpenRow, RefreshRow, RenameRow, RestoreDatabase, SearchObjects, SelectDown,
+    SelectUp, ShowDashboard, ShowDiagram, ShowDiagrams, ShowSessions, ShowTasks, ShowTools,
+    ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -611,7 +612,7 @@ impl TreePanel {
             let fits = object.under.is_none()
                 && match what {
                     Generate::Ddl => true,
-                    Generate::Call => object.kind == ObjectKind::Procedure,
+                    Generate::Call | Generate::Check => object.kind == ObjectKind::Procedure,
                     _ => matches!(
                         object.kind,
                         ObjectKind::Table | ObjectKind::ForeignTable | ObjectKind::View
@@ -1225,6 +1226,7 @@ fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -
                 .menu("SIMPLE JOIN", Box::new(GenerateJoin))
                 .menu("INNER JOIN", Box::new(GenerateInnerJoin))
                 .menu("CALL", Box::new(GenerateCall))
+                .menu("CHECK (plpgsql_check)", Box::new(GenerateCheck))
                 .menu("DDL", Box::new(GenerateDdl))
         })
         .menu(tr("navigator.new_object"), Box::new(NewObject))
@@ -1394,6 +1396,9 @@ impl Render for TreePanel {
             }))
             .on_action(cx.listener(|this, _: &GenerateCall, window, cx| {
                 this.generate(Generate::Call, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GenerateCheck, window, cx| {
+                this.generate(Generate::Check, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GenerateDdl, window, cx| {
                 this.generate(Generate::Ddl, window, cx);

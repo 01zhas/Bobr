@@ -1043,6 +1043,32 @@ fn makes_lists_and_deletes_a_job_of_pgagent() {
     let grown = list().remove(0);
     assert!(grown.steps.contains("select 2"), "{}", grown.steps);
     assert!(grown.schedules.contains("h=4 m=0"), "{}", grown.schedules);
+    // the step and its time are changed where they are
+    change(JobChange::Edit(
+        job.id,
+        NewJob {
+            name: "more".into(),
+            database: String::new(),
+            sql: "select 3".into(),
+            daily: Some((5, 15)),
+        },
+    ));
+    let edited = list().remove(0);
+    assert!(edited.steps.contains("select 3"), "{}", edited.steps);
+    assert!(
+        edited.schedules.contains("h=5 m=15"),
+        "{}",
+        edited.schedules
+    );
+    let unknown = JobChange::Edit(
+        job.id,
+        NewJob {
+            name: "nothing".into(),
+            sql: "select 4".into(),
+            ..NewJob::default()
+        },
+    );
+    assert!(agent::change(&worker, session, &unknown, TIMEOUT).is_err());
     change(JobChange::Remove(job.id, "more".into()));
     let back = list().remove(0);
     assert_eq!(
@@ -1058,6 +1084,69 @@ fn makes_lists_and_deletes_a_job_of_pgagent() {
     }
     assert!(list().is_empty());
     run(&worker, session, "drop extension pgagent cascade");
+}
+
+/// "CHECK" of a procedure: the server takes the generated statement.
+#[test]
+fn a_procedure_is_checked_with_plpgsql_check() {
+    let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+        return;
+    };
+    let (address, database) = url
+        .trim_start_matches("jdbc:postgresql://")
+        .split_once('/')
+        .expect("jdbc:postgresql://host:port/database");
+    let (host, port) = address.split_once(':').expect("host:port");
+    let user = env("BOBR_JDBC_PG_USER");
+    let worker = Supervisor::new(Launch {
+        java: "java".into(),
+        classpath: env("BOBR_JDBC_WORKER_CLASSES").into(),
+        options: vec!["-Xmx256m".to_owned()],
+        start_timeout: TIMEOUT,
+    });
+    let session = connect(
+        &worker,
+        &[
+            ("host", host),
+            ("port", port),
+            ("database", database),
+            ("user", &user),
+        ],
+    )
+    .expect("connected");
+    if query(
+        &worker,
+        session,
+        "create extension if not exists plpgsql_check",
+    )
+    .is_err()
+    {
+        eprintln!("plpgsql_check is not on the server; nothing checked");
+        return;
+    }
+    run(
+        &worker,
+        session,
+        "create or replace procedure public.bobr_checked(a integer) language plpgsql \
+         as $$ begin perform missing_column; end $$",
+    );
+    let made = query(
+        &worker,
+        session,
+        &bobr_providers::pg::generate::check_query("public", "bobr_checked"),
+    )
+    .expect("generated");
+    let bobr_data::Value::Text(sql) = &made[0][0] else {
+        panic!("{made:?}");
+    };
+    let found = query(&worker, session, sql).expect("checked");
+    assert!(format!("{found:?}").contains("missing_column"), "{found:?}");
+    run(
+        &worker,
+        session,
+        "drop procedure public.bobr_checked(integer)",
+    );
+    run(&worker, session, "drop extension plpgsql_check");
 }
 
 /// "Generate SQL": what is read of tables, and that the server takes the statements.

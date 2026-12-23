@@ -242,4 +242,16 @@ fn a_job_is_made_of_its_form_and_deleted_only_when_confirmed(cx: &mut TestAppCon
         source.0.lock().unwrap().last(),
         Some(&JobChange::Remove(7, "more".into()))
     );
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.fill_form(2, "select 2", window, cx);
+            view.edit_in_job(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(matches!(
+        source.0.lock().unwrap().last(),
+        Some(JobChange::Edit(7, parts)) if parts.sql == "select 2"
+    ));
 }

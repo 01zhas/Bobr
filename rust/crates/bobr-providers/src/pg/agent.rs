@@ -40,6 +40,9 @@ pub enum JobChange {
     Create(NewJob),
     /// Adds to a job a step, a daily schedule, or both, under one name.
     Add(i32, NewJob),
+    /// Gives the step of this name another statement and database, the schedule of this name
+    /// another time, or both. What is not given stays.
+    Edit(i32, NewJob),
     /// Takes the steps and schedules of this name out of a job.
     Remove(i32, String),
 }
@@ -86,7 +89,16 @@ pub fn change(
     change: &JobChange,
     timeout: Duration,
 ) -> Result<(), Error> {
-    read(worker, session, &change.statement()?, timeout).map(|_| ())
+    let found = read(worker, session, &change.statement()?, timeout)?;
+    // an edit counts what it found by the name
+    let missed = found
+        .first()
+        .and_then(|row| row.first())
+        .is_some_and(|n| n == "0");
+    if matches!(change, JobChange::Edit(..)) && missed {
+        return Err(invalid("The job has no step or schedule of this name"));
+    }
+    Ok(())
 }
 
 /// Every job. An error says when the extension is not in this database.
@@ -143,6 +155,7 @@ impl JobChange {
             JobChange::Delete(id) => format!("delete from pgagent.pga_job where jobid = {id}"),
             JobChange::Create(job) => create(job)?,
             JobChange::Add(id, parts) => add(*id, parts)?,
+            JobChange::Edit(id, parts) => edit(*id, parts)?,
             JobChange::Remove(id, name) => {
                 let name = literal(name.trim());
                 format!(
@@ -202,6 +215,43 @@ fn add(id: i32, parts: &NewJob) -> Result<String, Error> {
         (Some(step), Some(schedule)) => format!("with step as ({step} returning 1) {schedule}"),
         (step, schedule) => step.or(schedule).unwrap_or_default(),
     })
+}
+
+fn edit(id: i32, parts: &NewJob) -> Result<String, Error> {
+    let (name, database, sql) = (parts.name.trim(), parts.database.trim(), parts.sql.trim());
+    if name.is_empty() || (sql.is_empty() && database.is_empty() && parts.daily.is_none()) {
+        return Err(invalid("A change needs a name and what becomes of it"));
+    }
+    let name = literal(name);
+    let columns = [("jstcode", sql), ("jstdbname", database)];
+    let set: Vec<String> = columns
+        .iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(column, value)| format!("{column} = {}", literal(value)))
+        .collect();
+    let mut parts_of = Vec::new();
+    let mut counted = Vec::new();
+    if !set.is_empty() {
+        parts_of.push(format!(
+            "step as (update pgagent.pga_jobstep set {} where jstjobid = {id} \
+             and jstname = {name} returning 1)",
+            set.join(", ")
+        ));
+        counted.push("(select pg_catalog.count(*) from step)");
+    }
+    if let Some(time) = parts.daily {
+        parts_of.push(format!(
+            "plan as (update pgagent.pga_schedule set (jschours, jscminutes) = (select {}) \
+             where jscjobid = {id} and jscname = {name} returning 1)",
+            daily(time)?
+        ));
+        counted.push("(select pg_catalog.count(*) from plan)");
+    }
+    Ok(format!(
+        "with {} select {}",
+        parts_of.join(", "),
+        counted.join(" + ")
+    ))
 }
 
 fn create(job: &NewJob) -> Result<String, Error> {
