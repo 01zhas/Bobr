@@ -60,8 +60,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple Silicon and Intel
-        runner: [macos-15, macos-15-intel]
+        # Apple Silicon first; Intel (macos-15-intel) is added once this one passes
+        runner: [macos-26]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
