@@ -1272,3 +1272,119 @@ fn steps_through_a_function_and_stops_nobody_else() {
     debugger.abort().expect("aborted");
     run(&worker, controller, "drop function public.bobr_add_up(int)");
 }
+
+#[test]
+fn attaches_to_a_call_of_another_session() {
+    use bobr_providers::pg::debug::{Debugger, State, Step};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+        return;
+    };
+    let (address, database) = url
+        .trim_start_matches("jdbc:postgresql://")
+        .split_once('/')
+        .expect("jdbc:postgresql://host:port/database");
+    let (host, port) = address.split_once(':').expect("host:port");
+    let user = env("BOBR_JDBC_PG_USER");
+    let worker = Arc::new(Supervisor::new(Launch {
+        java: "java".into(),
+        classpath: env("BOBR_JDBC_WORKER_CLASSES").into(),
+        options: vec!["-Xmx256m".to_owned()],
+        start_timeout: TIMEOUT,
+    }));
+    let open = || {
+        connect(
+            &worker,
+            &[
+                ("host", host),
+                ("port", port),
+                ("database", database),
+                ("user", user.as_str()),
+                ("sslmode", "disable"),
+            ],
+        )
+        .expect("connected")
+    };
+    let setup = open();
+    let loaded = query(
+        &worker,
+        setup,
+        "select current_setting('shared_preload_libraries') like '%plugin_debugger%'",
+    )
+    .expect("the setting");
+    if loaded[0][0] != Value::Bool(true) {
+        eprintln!("skipped: plugin_debugger is not preloaded");
+        return;
+    }
+    run(&worker, setup, "create extension if not exists pldbgapi");
+    run(
+        &worker,
+        setup,
+        "create or replace function public.bobr_twice(n int) returns int language plpgsql \
+         as $$\nbegin\n  return n * 2;\nend $$",
+    );
+    let other = open();
+    let pid = query(&worker, other, "select pg_backend_pid()").expect("pid")[0][0].clone();
+    let Value::Int(pid) = pid else {
+        panic!("{pid:?}");
+    };
+    let attach = |cancel: Arc<AtomicBool>| {
+        Debugger::attach(
+            worker.clone(),
+            open(),
+            open(),
+            "public",
+            "bobr_twice",
+            Some(pid as u32),
+            cancel,
+        )
+    };
+
+    // a wait which nobody answers is ended
+    let cancel = Arc::new(AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_secs(2));
+            cancel.store(true, Ordering::SeqCst);
+        });
+        assert!(attach(cancel.clone()).is_err());
+    });
+
+    // the other session calls, and is stepped to its end
+    let cancel = Arc::new(AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        let call = scope.spawn(|| {
+            std::thread::sleep(Duration::from_secs(3));
+            query(&worker, other, "select public.bobr_twice(21)")
+        });
+        let (debugger, state) = attach(cancel.clone()).expect("attached");
+        assert!(debugger.attached());
+        let State::Stopped(stopped) = state else {
+            panic!("{state:?}");
+        };
+        assert_eq!(stopped.stack[0].line, 3);
+        // the function returns, but its session stays: the step waits until it is canceled
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_secs(3));
+            cancel.store(true, Ordering::SeqCst);
+        });
+        let ended = debugger.step(Step::Continue);
+        eprintln!("after the last step: {ended:?}");
+        drop(debugger);
+        let called = call.join().expect("the call");
+        eprintln!("the call: {called:?}");
+        assert_eq!(called.expect("not harmed")[0][0], Value::Int(42));
+    });
+    // closing a debugger which stands in their call: what becomes of it
+    std::thread::scope(|scope| {
+        let call = scope.spawn(|| {
+            std::thread::sleep(Duration::from_secs(3));
+            query(&worker, other, "select public.bobr_twice(4)")
+        });
+        let (debugger, _) = attach(Arc::default()).expect("attached again");
+        drop(debugger);
+        eprintln!("the call left alone: {:?}", call.join().expect("the call"));
+    });
+    run(&worker, setup, "drop function public.bobr_twice(int)");
+}

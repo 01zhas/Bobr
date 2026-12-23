@@ -2,11 +2,12 @@
 //! the variables, in a tab of its own.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use bobr_core::{Error, ErrorCode};
-use bobr_jdbc::supervisor::Supervisor;
+use bobr_jdbc::supervisor::{Session, Supervisor};
 use bobr_providers::pg::debug::{Debugger, State, Step, Stopped};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, panel_handle, register_panel};
@@ -25,6 +26,12 @@ pub const PANEL: &str = "debug";
 pub trait Source: Send + Sync + 'static {
     fn start(&self, call: &str) -> Result<State, Error>;
 
+    /// Waits for another session, that of the process `pid` or any one, to call the function.
+    fn attach(&self, pid: Option<u32>) -> Result<State, Error>;
+
+    /// Ends what waits for a call of another session. It returns at once.
+    fn interrupt(&self);
+
     fn step(&self, step: Step) -> Result<State, Error>;
 
     fn breakpoint(&self, function: u32, line: u32, set: bool) -> Result<(), Error>;
@@ -41,6 +48,7 @@ pub struct PgDebug {
     name: String,
     worker: Arc<Supervisor>,
     running: Mutex<Option<Debugger>>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl PgDebug {
@@ -57,6 +65,7 @@ impl PgDebug {
             schema,
             name,
             running: Mutex::new(None),
+            cancel: Arc::default(),
         }
     }
 
@@ -73,17 +82,39 @@ impl PgDebug {
     }
 }
 
+impl PgDebug {
+    fn session(&self) -> Result<Session, Error> {
+        self.active
+            .own_session(self.database.as_deref())
+            .map_err(|message| Error::new(ErrorCode::Database, message))
+    }
+}
+
 impl Source for PgDebug {
+    fn attach(&self, pid: Option<u32>) -> Result<State, Error> {
+        self.cancel.store(false, Ordering::SeqCst);
+        let (debugger, state) = Debugger::attach(
+            self.worker.clone(),
+            self.session()?,
+            self.session()?,
+            &self.schema,
+            &self.name,
+            pid,
+            self.cancel.clone(),
+        )?;
+        *self.running() = matches!(state, State::Stopped(_)).then_some(debugger);
+        Ok(state)
+    }
+
+    fn interrupt(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+
     fn start(&self, call: &str) -> Result<State, Error> {
-        let session = || {
-            self.active
-                .own_session(self.database.as_deref())
-                .map_err(|message| Error::new(ErrorCode::Database, message))
-        };
         let (debugger, state) = Debugger::start(
             self.worker.clone(),
-            session()?,
-            session()?,
+            self.session()?,
+            self.session()?,
             &self.schema,
             &self.name,
             call,
@@ -135,7 +166,20 @@ pub struct DebugView {
     /// Function and line.
     breakpoints: HashSet<(u32, u32)>,
     busy: bool,
+    /// Waits for, or stands in, a call of another session.
+    attached: bool,
+    interrupted: bool,
+    pid: Entity<InputState>,
     message: Option<String>,
+}
+
+/// A tab which is closed does not go on waiting for a call.
+impl Drop for DebugView {
+    fn drop(&mut self) {
+        if self.attached {
+            self.source.interrupt();
+        }
+    }
 }
 
 impl DebugView {
@@ -152,6 +196,9 @@ impl DebugView {
             stopped: None,
             breakpoints: HashSet::new(),
             busy: false,
+            attached: false,
+            interrupted: false,
+            pid: cx.new(|cx| InputState::new(window, cx).placeholder(tr("debug.pid"))),
             message: None,
         }
     }
@@ -185,8 +232,17 @@ impl DebugView {
             let answer = answer.await;
             _ = this.update(cx, |this, cx| {
                 this.busy = false;
+                if std::mem::take(&mut this.interrupted) {
+                    this.end(tr("debug.stopped"));
+                    return cx.notify();
+                }
                 match answer {
                     Ok(Answer::State(State::Stopped(stopped))) => this.stopped = Some(stopped),
+                    // a call of another session gives its result to that session
+                    Ok(Answer::State(State::Finished(result))) if this.attached => {
+                        debug_assert!(result.is_empty());
+                        this.end(tr("debug.ended"));
+                    }
                     Ok(Answer::State(State::Finished(result))) => {
                         this.end(format!("{} {result}", tr("debug.finished")));
                     }
@@ -197,7 +253,10 @@ impl DebugView {
                     Ok(Answer::Breakpoint(function, line, false)) => {
                         this.breakpoints.remove(&(function, line));
                     }
-                    Err(error) => this.message = Some(error.to_string()),
+                    Err(error) => {
+                        this.attached &= this.stopped.is_some();
+                        this.message = Some(error.to_string());
+                    }
                 }
                 cx.notify();
             });
@@ -207,6 +266,7 @@ impl DebugView {
 
     fn end(&mut self, message: String) {
         self.stopped = None;
+        self.attached = false;
         // they belong to the session which is gone
         self.breakpoints.clear();
         self.message = Some(message);
@@ -216,8 +276,29 @@ impl DebugView {
         if self.stopped.is_some() {
             return;
         }
+        if !self.busy {
+            self.attached = false;
+        }
         let call = self.call.read(cx).value().to_string();
         self.run(move |source| source.start(&call).map(Answer::State), cx);
+    }
+
+    /// Waits for a call which another session makes.
+    pub fn attach(&mut self, cx: &mut Context<Self>) {
+        if self.stopped.is_some() || self.busy {
+            return;
+        }
+        let text = self.pid.read(cx).value().trim().to_owned();
+        let pid = match text.parse::<u32>() {
+            Ok(pid) => Some(pid),
+            Err(_) if text.is_empty() => None,
+            Err(_) => {
+                self.message = Some(tr("debug.bad_pid"));
+                return cx.notify();
+            }
+        };
+        self.attached = true;
+        self.run(move |source| source.attach(pid).map(Answer::State), cx);
     }
 
     pub fn step(&mut self, step: Step, cx: &mut Context<Self>) {
@@ -227,7 +308,10 @@ impl DebugView {
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        if self.stopped.is_some() {
+        if self.busy && self.attached {
+            self.interrupted = true;
+            self.source.interrupt();
+        } else if self.stopped.is_some() {
             self.run(|source| source.stop().map(|()| Answer::Stopped), cx);
         }
     }
@@ -294,6 +378,15 @@ impl Render for DebugView {
                     .primary()
                     .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
             )
+            .child(div().w(px(120.)).child(Input::new(&self.pid).small()))
+            .child(
+                button(
+                    "attach",
+                    "debug.attach",
+                    self.stopped.is_none() && !self.busy,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.attach(cx))),
+            )
             .child(
                 button("into", "debug.into", paused)
                     .on_click(cx.listener(|this, _, _, cx| this.step(Step::Into, cx))),
@@ -307,10 +400,11 @@ impl Render for DebugView {
                     .on_click(cx.listener(|this, _, _, cx| this.step(Step::Continue, cx))),
             )
             .child(
-                button("stop", "debug.stop", paused)
+                button("stop", "debug.stop", paused || (self.busy && self.attached))
                     .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
             );
         let note = match &self.message {
+            _ if self.busy && self.attached && self.stopped.is_none() => tr("debug.waiting"),
             _ if self.busy => tr("debug.running"),
             Some(message) => message.clone(),
             None => tr("debug.warning"),

@@ -33,6 +33,13 @@ impl Source for Fake {
         Ok(stopped(1))
     }
 
+    fn attach(&self, pid: Option<u32>) -> Result<State, Error> {
+        self.asked.lock().unwrap().push(format!("attach {pid:?}"));
+        Ok(stopped(1))
+    }
+
+    fn interrupt(&self) {}
+
     fn step(&self, step: Step) -> Result<State, Error> {
         self.asked.lock().unwrap().push(format!("{step:?}"));
         Ok(match step {
@@ -91,8 +98,21 @@ fn steps_and_breakpoints_until_the_function_returns(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, _| {
         view.message().is_some_and(|m| m.ends_with(" 1"))
     }));
+    // the call of another session, whose result goes to that session
+    view.update(cx, |view, cx| view.attach(cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.stopped().is_some()));
+    view.update(cx, |view, cx| view.stop(cx));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.stopped().is_none()));
     assert_eq!(
         *source.asked.lock().unwrap(),
-        ["select f()", "break 42 2 true", "Over", "Continue"]
+        [
+            "select f()",
+            "break 42 2 true",
+            "Over",
+            "Continue",
+            "attach None"
+        ]
     );
 }

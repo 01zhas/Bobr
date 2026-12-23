@@ -1,8 +1,9 @@
 //! Debugging a PL/pgSQL function through the server extension `pldbgapi`.
 //!
 //! One session calls the function and stops inside it; another one, the controller, steps it.
-//! The breakpoint is set for the calling process only, so that nobody else who calls the
-//! function is stopped.
+//! For a call of its own the breakpoint is set for the calling process only, so that nobody else
+//! who calls the function is stopped. [`Debugger::attach`] instead waits for a call which some
+//! other session makes; then the second session here only cancels the waiting.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,7 +54,7 @@ pub enum State {
     Finished(String),
 }
 
-/// The two sessions of one run. They are closed with it: a breakpoint which was not reached stays
+/// The two sessions of one run; of an attached one the second only cancels. They are closed with it: a breakpoint which was not reached stays
 /// until its session ends.
 struct Sessions {
     worker: Arc<Supervisor>,
@@ -80,7 +81,11 @@ fn close(worker: &Supervisor, session: Session) {
 pub struct Debugger {
     sessions: Sessions,
     listener: u32,
-    call: Receiver<Result<String, Error>>,
+    /// The call of its own. An attached debugger has none.
+    call: Option<Receiver<Result<String, Error>>>,
+    /// The process of the controller, and the flag which cancels what it waits for.
+    own: u32,
+    cancel: Arc<AtomicBool>,
 }
 
 fn ask(
@@ -114,6 +119,121 @@ fn number(text: &str) -> Result<u32, Error> {
 }
 
 impl Debugger {
+    /// Checks the server and makes the listener of the controller. Gives it, the functions of
+    /// the name and the process of the controller.
+    fn listen(
+        sessions: &Sessions,
+        schema: &str,
+        name: &str,
+    ) -> Result<(u32, Vec<String>, u32), Error> {
+        let (worker, controller) = (&*sessions.worker, sessions.controller);
+        let refused = |message: &str| Error::new(ErrorCode::InvalidArgument, message);
+        let installed = one(
+            worker,
+            controller,
+            "select pg_catalog.count(*) from pg_catalog.pg_extension \
+             where extname = 'pldbgapi'"
+                .to_owned(),
+        )?;
+        if installed != "1" {
+            return Err(refused(
+                "The server has no debugger: run CREATE EXTENSION pldbgapi in this database",
+            ));
+        }
+        let functions = ask(
+            worker,
+            controller,
+            format!(
+                "select p.oid::text from pg_catalog.pg_proc p join pg_catalog.pg_namespace n \
+                 on n.oid = p.pronamespace where n.nspname = {} and p.proname = {}",
+                literal(schema),
+                literal(name)
+            ),
+            ASKING,
+        )?;
+        if functions.is_empty() {
+            return Err(refused("There is no such function"));
+        }
+        let listener = number(&one(
+            worker,
+            controller,
+            "select pldbg_create_listener()".to_owned(),
+        )?)?;
+        let pid = "select pg_catalog.pg_backend_pid()";
+        let own = number(&one(worker, controller, pid.to_owned())?)?;
+        let functions = functions
+            .into_iter()
+            .filter_map(|row| row.into_iter().next());
+        Ok((listener, functions.collect(), own))
+    }
+
+    /// Waits until some session calls `schema.name`, that of the process `pid` or any one, and
+    /// stops it at the start. Setting `cancel` ends the waiting, and later a step which waits.
+    /// Both sessions have to be new ones, as for [`Debugger::start`].
+    pub fn attach(
+        worker: Arc<Supervisor>,
+        controller: Session,
+        canceller: Session,
+        schema: &str,
+        name: &str,
+        pid: Option<u32>,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<(Self, State), Error> {
+        let sessions = Sessions {
+            worker,
+            controller,
+            target: canceller,
+        };
+        let (listener, functions, own) = Self::listen(&sessions, schema, name)?;
+        let pid = pid.map_or_else(|| "null".to_owned(), |pid| pid.to_string());
+        for function in &functions {
+            one(
+                &sessions.worker,
+                controller,
+                format!("select pldbg_set_global_breakpoint({listener}, {function}, -1, {pid})"),
+            )?;
+        }
+        let debugger = Self {
+            sessions,
+            listener,
+            call: None,
+            own,
+            cancel,
+        };
+        debugger.cancellable(format!("select pldbg_wait_for_target({listener})"))?;
+        let state = debugger.state()?;
+        Ok((debugger, state))
+    }
+
+    /// Whether it waits for calls of others.
+    pub fn attached(&self) -> bool {
+        self.call.is_none()
+    }
+
+    /// A statement of the controller which may wait; of an attached debugger the flag ends it.
+    fn cancellable(&self, sql: String) -> Result<Vec<Vec<String>>, Error> {
+        if !self.attached() {
+            return self.ask(sql, RUNNING);
+        }
+        let done = AtomicBool::new(false);
+        let (worker, own, canceller) = (&*self.sessions.worker, self.own, self.sessions.target);
+        let (flag, finished) = (&*self.cancel, &done);
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                while !finished.load(Ordering::SeqCst) {
+                    if flag.load(Ordering::SeqCst) {
+                        let cancel = format!("select pg_catalog.pg_cancel_backend({own})");
+                        _ = ask(worker, canceller, cancel, ASKING);
+                    }
+                    thread::sleep(Duration::from_millis(200));
+                }
+            });
+            let result = self.ask(sql, RUNNING);
+            done.store(true, Ordering::SeqCst);
+            result
+        })
+    }
+
     /// Runs `call` on `target` and stops it at the start of a function `schema.name`.
     /// The function really runs, with whatever it changes. Both sessions have to be new ones
     /// which nothing else uses: they are closed here or with the debugger.
@@ -131,42 +251,10 @@ impl Debugger {
             target,
         };
         let refused = |message: &str| Error::new(ErrorCode::InvalidArgument, message);
-        let installed = one(
-            &worker,
-            controller,
-            "select pg_catalog.count(*) from pg_catalog.pg_extension \
-             where extname = 'pldbgapi'"
-                .to_owned(),
-        )?;
-        if installed != "1" {
-            return Err(refused(
-                "The server has no debugger: run CREATE EXTENSION pldbgapi in this database",
-            ));
-        }
-        let functions = ask(
-            &worker,
-            controller,
-            format!(
-                "select p.oid::text from pg_catalog.pg_proc p join pg_catalog.pg_namespace n \
-                 on n.oid = p.pronamespace where n.nspname = {} and p.proname = {}",
-                literal(schema),
-                literal(name)
-            ),
-            ASKING,
-        )?;
-        if functions.is_empty() {
-            return Err(refused("There is no such function"));
-        }
-        let listener = number(&one(
-            &worker,
-            controller,
-            "select pldbg_create_listener()".to_owned(),
-        )?)?;
+        let (listener, functions, own) = Self::listen(&sessions, schema, name)?;
         let pid = "select pg_catalog.pg_backend_pid()";
-        let own = number(&one(&worker, controller, pid.to_owned())?)?;
         let caller = number(&one(&worker, target, pid.to_owned())?)?;
-        for function in &functions {
-            let oid = &function[0];
+        for oid in &functions {
             one(
                 &worker,
                 controller,
@@ -211,7 +299,9 @@ impl Debugger {
         let debugger = Self {
             sessions,
             listener,
-            call: received,
+            call: Some(received),
+            own,
+            cancel: Arc::default(),
         };
         let state = debugger.state()?;
         Ok((debugger, state))
@@ -234,7 +324,7 @@ impl Debugger {
             Step::Continue => "pldbg_continue",
         };
         let listener = self.listener;
-        match self.ask(format!("select * from {name}({listener})"), RUNNING) {
+        match self.cancellable(format!("select * from {name}({listener})")) {
             Ok(_) => self.state(),
             // "debugger connection terminated": the function returned. 08006 is its state.
             Err(error) if error.to_string().contains("08006") => self.finished(),
@@ -243,8 +333,11 @@ impl Debugger {
     }
 
     fn finished(&self) -> Result<State, Error> {
-        let result = self
-            .call
+        let Some(call) = &self.call else {
+            // the session of the call stays open: only its end says that it returned
+            return Ok(State::Finished(String::new()));
+        };
+        let result = call
             .recv_timeout(ASKING)
             .map_err(|_| Error::new(ErrorCode::Database, "The call did not come back"))?;
         result.map(State::Finished)
@@ -270,7 +363,9 @@ impl Debugger {
         let listener = self.listener;
         self.ask(format!("select pldbg_abort_target({listener})"), ASKING)?;
         // the call ends with the error which was asked for
-        _ = self.call.recv_timeout(ASKING);
+        if let Some(call) = &self.call {
+            _ = call.recv_timeout(ASKING);
+        }
         Ok(())
     }
 
