@@ -403,6 +403,12 @@ impl EditorPanel {
         }
     }
 
+    /// See [`SqlEditor::metadata_changed`].
+    pub(super) fn metadata_changed(&mut self, cx: &mut Context<Self>) {
+        self.editor
+            .update(cx, |editor, cx| editor.metadata_changed(cx));
+    }
+
     pub(super) fn add_result(&mut self, view: Entity<ResultsView>, cx: &mut Context<Self>) {
         self.results.push(view);
         self.selected = self.results.len() - 1;

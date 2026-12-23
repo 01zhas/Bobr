@@ -909,6 +909,10 @@ impl MainWindow {
             session.pending += ran.sent;
         }
         self.remember(std::mem::take(&mut ran.history), cx);
+        // The statements may have created or changed what the names of the script mean
+        if let Some(tab) = request.tab.upgrade() {
+            tab.update(cx, |tab, cx| tab.metadata_changed(cx));
+        }
         if let Some(at) = ran.error_at.filter(|_| request.jump) {
             self.jump(&request, at, window, cx);
         }

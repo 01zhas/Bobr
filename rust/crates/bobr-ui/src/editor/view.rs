@@ -38,7 +38,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, KeyBinding, Task, Window, actions, div};
 
 use super::buffer::{Document, FileError, LARGE};
-use super::language::{self, Analyzer, LIMIT, Language, Provider};
+use super::language::{self, Analyzer, LIMIT, Language, Provider, Source};
 use crate::i18n::tr;
 use crate::primary;
 
@@ -86,6 +86,8 @@ pub struct SqlEditor {
     bookmarks: GutterDecorationCollection,
     dialect: Option<Dialect>,
     analyzer: Option<Analyzer>,
+    /// The connection whose tables and columns the names are checked against.
+    source: Option<Source>,
     /// Shared with the providers of the language, see [`Provider::epoch`].
     epoch: Arc<AtomicU64>,
     diagnostics: Vec<Diagnostic>,
@@ -143,6 +145,7 @@ impl SqlEditor {
             bookmarks,
             dialect: None,
             analyzer: None,
+            source: None,
             epoch: Arc::default(),
             diagnostics: Vec::new(),
             analysis: Task::ready(()),
@@ -188,6 +191,7 @@ impl SqlEditor {
         self.epoch.fetch_add(1, Ordering::Relaxed);
         let dialect = language.dialect;
         let analyzer = language::analyzer(dialect);
+        self.source = language.connection.clone();
         let provider = language.connection.map(|source| {
             language::provider(Provider {
                 dialect,
@@ -207,6 +211,15 @@ impl SqlEditor {
         self.signature = None;
         self.analyze(cx);
         cx.notify();
+    }
+
+    /// Something was run on the connection: what was read about its objects may be out of date.
+    pub fn metadata_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(source) = &self.source else {
+            return;
+        };
+        source.catalog.invalidate(source.session.connection, &[]);
+        self.analyze(cx);
     }
 
     /// Errors found in the current text.
@@ -233,21 +246,38 @@ impl SqlEditor {
             return;
         };
         let (revision, text) = self.snapshot(cx);
+        let source = self.source.clone();
         self.analysis = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
+            let parsed = analyzer.clone();
             let found = cx.background_executor().spawn(async move {
                 if text.len() > LIMIT {
                     return (text, Vec::new());
                 }
                 let script = text.to_string();
-                let mut document = analyzer.lock().unwrap_or_else(|p| p.into_inner());
+                let mut document = parsed.lock().unwrap_or_else(|p| p.into_inner());
                 document.update(&script);
                 let found: Vec<Diagnostic> = document.diagnostics().collect();
                 (text, found)
             });
-            let (text, found) = found.await;
+            let (text, mut found) = found.await;
             // the editor may be closed by now
-            let _ = this.update(cx, |this, cx| this.mark_errors(revision, &text, found, cx));
+            let marked = this.update(cx, |this, cx| {
+                this.mark_errors(revision, &text, found.clone(), cx)
+            });
+            let Some(source) = source.filter(|_| marked.is_ok() && text.len() <= LIMIT) else {
+                return;
+            };
+            // Names are checked afterwards: syntax errors do not wait for the metadata.
+            let executor = cx.background_executor().clone();
+            let names = language::unknown_names(analyzer, source, executor.clone());
+            let Some(names) = executor.spawn(names).await else {
+                return;
+            };
+            if !names.is_empty() {
+                found.extend(names);
+                let _ = this.update(cx, |this, cx| this.mark_errors(revision, &text, found, cx));
+            }
         });
     }
 

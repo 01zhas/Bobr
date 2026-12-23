@@ -25,11 +25,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bobr_catalog::{Catalog, Load};
-use bobr_sql::analysis::Document;
+use bobr_sql::analysis::{Diagnostic, Document};
 use bobr_sql::completion::{Completion, List, Proposal, ProposalKind, Session};
+use bobr_sql::semantics::Check;
 use bobr_sql::{Dialect, Options};
 use gpui_kit::component::input::{CompletionProvider, Rope, RopeExt as _};
-use gpui_kit::{App, Task, WeakEntity, Window};
+use gpui_kit::{App, BackgroundExecutor, Task, WeakEntity, Window};
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
     CompletionTriggerKind, Documentation, TextEdit,
@@ -53,6 +54,7 @@ pub struct Language {
     pub connection: Option<Source>,
 }
 
+#[derive(Clone)]
 pub struct Source {
     pub session: Session,
     pub catalog: Catalog,
@@ -64,6 +66,38 @@ pub(super) type Analyzer = Arc<Mutex<Document>>;
 
 pub(super) fn analyzer(dialect: Dialect) -> Analyzer {
     Arc::new(Mutex::new(Document::new(dialect, Options::default())))
+}
+
+/// The unknown tables and columns of the script. It reads the metadata it needs, so it runs off
+/// the window thread; `None` when the loads take longer than a minute.
+pub(super) async fn unknown_names(
+    analyzer: Analyzer,
+    source: Source,
+    executor: BackgroundExecutor,
+) -> Option<Vec<Diagnostic>> {
+    let mut check = Check::new(source.session, &source.catalog);
+    let mut waited = Duration::ZERO;
+    loop {
+        let (found, loads) = {
+            let document = analyzer.lock().unwrap_or_else(PoisonError::into_inner);
+            check.run(&document)
+        };
+        if loads.is_empty() && !check.waiting() {
+            return Some(found);
+        }
+        for wanted in loads {
+            let load = source.load.clone();
+            executor.spawn(async move { load(wanted) }).detach();
+        }
+        // The check reads the whole script, so it runs again only once everything answered.
+        while check.waiting() {
+            if waited >= Duration::from_secs(60) {
+                return None;
+            }
+            executor.timer(POLL).await;
+            waited += POLL;
+        }
+    }
 }
 
 pub(super) struct Provider {

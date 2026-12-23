@@ -256,3 +256,28 @@ fn time_to_proposals_in_a_long_script(cx: &mut TestAppContext) {
         println!("{bytes} bytes: {typed:?} for one character with its list");
     }
 }
+
+#[gpui_kit::test]
+fn unknown_names_are_marked_once_the_metadata_is_read(cx: &mut TestAppContext) {
+    let open = open(cx);
+    let messages = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let found = open.editor.read(cx).diagnostics().iter();
+            found.map(|d| d.message.clone()).collect::<Vec<_>>()
+        })
+    };
+    type_text(cx, &open, "select nope from rhub_orders");
+    press(cx, &open, "escape");
+    assert_eq!(messages(cx), ["Column nope not found"]);
+    cx.update(|cx| open.editor.update(cx, |e, cx| e.metadata_changed(cx)));
+    settle(cx);
+    assert_eq!(messages(cx), ["Column nope not found"]);
+    cx.update_window(open.window, |_, window, cx| {
+        open.editor.update(cx, |e, cx| {
+            e.set_text("select id from rhub_orders".to_owned(), window, cx)
+        });
+    })
+    .expect("window");
+    settle(cx);
+    assert_eq!(messages(cx), [""; 0]);
+}

@@ -107,6 +107,11 @@ impl Check {
         }
     }
 
+    /// Whether a load which [`Check::run`] returned has not answered yet.
+    pub fn waiting(&self) -> bool {
+        self.tickets.values().any(|ticket| ticket.get().is_none())
+    }
+
     /// The unknown names of the statements which can be parsed, with offsets of the document in
     /// UTF-16 code units, and the loads the caller has to run to learn more.
     pub fn run(&mut self, document: &Document) -> (Vec<Diagnostic>, Vec<Load>) {
@@ -273,7 +278,10 @@ impl<'a> Pass<'a> {
                 let active = session.schema.clone()?;
                 // `public` is on the search path of PostgreSQL next to the active schema.
                 let public = (postgres && active != "public").then(|| inside("public".into()));
-                [Some(inside(active.into())), public]
+                // The catalog tables are found without their schema.
+                let system =
+                    (postgres && wanted.starts_with("pg_")).then(|| inside("pg_catalog".into()));
+                [Some(inside(active.into())), public, system]
                     .into_iter()
                     .flatten()
                     .collect()
