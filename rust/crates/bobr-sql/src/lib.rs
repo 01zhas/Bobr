@@ -11,6 +11,7 @@ pub mod format;
 mod profile;
 mod scanner;
 pub mod script;
+pub mod semantics;
 mod smart;
 mod splitter;
 

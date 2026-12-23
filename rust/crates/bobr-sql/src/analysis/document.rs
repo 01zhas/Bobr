@@ -17,6 +17,8 @@ pub struct Analyzed {
     pub complete: bool,
     /// The statement with its parameters replaced by names of the same length.
     text: String,
+    /// The names which took the place of the parameters.
+    pub(crate) parameters: Vec<String>,
     pub analysis: Arc<Analysis>,
 }
 
@@ -67,12 +69,14 @@ impl Document {
             };
             // The text sent to the database starts at the element and leaves out the delimiter.
             let mut units: Vec<u16> = element.text.encode_utf16().collect();
+            let mut names = Vec::new();
             for parameter in parameters {
                 let range = parameter.offset..parameter.offset + parameter.length;
                 if let Some(name) = units.get_mut(range) {
                     // `:name` and `${name}` are client syntax which the parser does not know.
                     name.fill(u16::from(b'_'));
                     name[0] = u16::from(b'p');
+                    names.push(String::from_utf16_lossy(name));
                 }
             }
             let text = String::from_utf16_lossy(&units);
@@ -85,6 +89,7 @@ impl Document {
                 length: element.length,
                 complete: element.complete,
                 text,
+                parameters: names,
                 analysis,
             });
         }
