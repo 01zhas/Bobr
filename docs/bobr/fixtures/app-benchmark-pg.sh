@@ -165,10 +165,10 @@ JSON
     paint connect 0,112x298,580 0 xdotool mousemove 913 234 click 1 mousemove 1400 40
     memory idle
     shot connected
-    click 25 183 # the schema public
+    click 25 141 # the schema public
     sleep 3
     shot schema
-    paint tree 0,112x298,580 0 xdotool mousemove 39 204 click 1 mousemove 1400 40
+    paint tree 0,112x298,580 0 xdotool mousemove 39 162 click 1 mousemove 1400 40
     shot tree
 
     xdotool key ctrl+bracketright
@@ -176,14 +176,16 @@ JSON
     xdotool type --delay 30 "SELECT * FROM grid LIMIT 100;"
     sleep 1
     xdotool key Escape
-    # rows of one page, as resultset.maxrows of DBeaver
-    xdotool mousemove 748 966 click 1 key ctrl+a type 200000
-    xdotool key Return
     xdotool mousemove 700 112 click 1 mousemove 1400 40
     sleep 3
     paint small 305,575x1290,405 0 xdotool key ctrl+Return
     memory small
     shot small
+    # rows of one page, as resultset.maxrows of DBeaver; the field is there once there is a result
+    xdotool mousemove 810 966 click 1 key ctrl+a type 200000
+    sleep 0.5
+    xdotool key Return
+    sleep 1
     xdotool mousemove 700 112 click 1 key ctrl+a
     xdotool type --delay 30 "SELECT * FROM grid;"
     xdotool key Escape
