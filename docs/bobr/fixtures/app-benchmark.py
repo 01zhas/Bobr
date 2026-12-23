@@ -13,6 +13,11 @@ import time
 # Both lists and the formula in report() are fixed: numbers of different days are compared with each other
 SPEED = ["start", "connect", "query", "sort", "export"]
 MEMORY = ["idle", "query", "export_peak"]
+# The same for the PostgreSQL scenario of app-benchmark-pg.sh: run.value by the name in the report
+PG_SPEED = ["start", "connect", "tree", "small", "large"]
+PG_MEMORY = {"idle": "idle_pss", "small_query": "small_pss", "large_query": "large_pss"}
+# Shown, but not part of the formula
+PG_SHOWN = {"before_connect": "started_pss", "large_peak": "large_peak"}
 ROWS = 100_000
 EXPORT_ROWS = 1_000_000
 QUIET = 2.0
@@ -170,18 +175,24 @@ def spread(values):
 
 
 def report(root, *names):
+    pg = os.environ.get("BENCH_SCENARIO") == "pg"
+    speed = PG_SPEED if pg else SPEED
     runs = {name: [] for name in names}
     for name in names:
         number = 1
         while os.path.exists(f"{root}/{number}-{name}/result.tsv"):
             run = load(f"{root}/{number}-{name}/result.tsv")
-            run.update(idle=run["idle_pss"], query_memory=run["query_pss"], export_peak=run["export_peak"])
+            if pg:
+                run.update({name: run[value] for name, value in (PG_MEMORY | PG_SHOWN).items()})
+            else:
+                run.update(idle=run["idle_pss"], query_memory=run["query_pss"], export_peak=run["export_peak"])
             runs[name].append(run)
             number += 1
-    memory_names = ["query_memory" if name == "query" else name for name in MEMORY]
+    memory_names = list(PG_MEMORY) if pg else ["query_memory" if name == "query" else name for name in MEMORY]
+    shown = memory_names + (list(PG_SHOWN) if pg else [])
     base = names[0]
     print(f"Runs of each variant: {len(runs[base])}. Median (from - to). Reference: {base}\n")
-    for title, unit, steps in (("Speed", "s", SPEED), ("RAM", "MiB", memory_names)):
+    for title, unit, steps in (("Speed", "s", speed), ("RAM", "MiB", shown)):
         print(f"| {title}, {unit} | " + " | ".join(names) + " |")
         print("|---|" + "---:|" * len(names))
         for step in steps:
@@ -193,7 +204,7 @@ def report(root, *names):
             print(f"| {step} | " + " | ".join(cells) + " |")
         print()
     for name in names[1:]:
-        for title, steps in (("time", SPEED), ("RAM", memory_names)):
+        for title, steps in (("time", speed), ("RAM", memory_names)):
             old = [total(run, steps) for run in runs[base]]
             new = [total(run, steps) for run in runs[name]]
             change = statistics.median(new) / statistics.median(old) - 1
