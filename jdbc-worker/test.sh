@@ -37,3 +37,4 @@ export BOBR_JDBC_SQLITE_JAR BOBR_JDBC_PG_JAR
 cd "$here/../rust"
 BOBR_JDBC_WORKER_CLASSES="$classes" cargo test --locked -p bobr-jdbc --test worker --test script -- --include-ignored
 BOBR_JDBC_WORKER_CLASSES="$classes" cargo test --locked -p bobr-providers --test live --test pg_live -- --include-ignored
+BOBR_JDBC_WORKER_CLASSES="$classes" cargo test --locked -p bobr-transfer --test database -- --include-ignored

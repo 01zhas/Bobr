@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 bobr-core = { path = "../bobr-core" }
 bobr-data = { path = "../bobr-data" }
+bobr-jdbc = { path = "../bobr-jdbc" }
+bobr-sql = { path = "../bobr-sql" }
 encoding_rs = "0.8"
 zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1"

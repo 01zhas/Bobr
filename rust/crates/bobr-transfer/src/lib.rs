@@ -2,6 +2,7 @@
 //! to a stream, one batch at a time.
 
 pub mod csv;
+pub mod database;
 mod output;
 mod pipeline;
 

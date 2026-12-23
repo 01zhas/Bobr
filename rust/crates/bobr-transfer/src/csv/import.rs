@@ -55,6 +55,8 @@ pub struct Record {
     /// The line of the file on which the record starts, from 1.
     pub line: u64,
     pub cells: Vec<Option<String>>,
+    /// The number of cells which the file has there, before padding or dropping.
+    pub found: usize,
 }
 
 fn invalid(line: u64, message: &str) -> Error {
@@ -324,7 +326,7 @@ impl<R: Read> CsvReader<R> {
             let message = format!("{} cells instead of {width}", fields.len());
             return Err(invalid(line, &message));
         }
-        let found = fields.len().min(width);
+        let found = fields.len();
         fields.resize(width, String::new());
         let options = &self.options;
         let cells = fields
@@ -342,6 +344,6 @@ impl<R: Read> CsvReader<R> {
                 (!null).then_some(cell)
             })
             .collect();
-        Ok(Some(Record { line, cells }))
+        Ok(Some(Record { line, cells, found }))
     }
 }
