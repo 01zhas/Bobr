@@ -233,6 +233,9 @@ pub enum Written {
         /// type of each column of the source.
         create: Option<(String, Vec<(String, String)>)>,
         load: Load,
+        /// Columns of the source which get another name in the table; an empty name leaves
+        /// the column out.
+        renames: Vec<(String, String)>,
     },
     Other {
         kind: Kind,
@@ -389,6 +392,20 @@ fn expand(path: &Path, schema: Option<&str>, table: &str, now: &jiff::ZonedDateT
     path.with_file_name(name)
 }
 
+/// `from=to, from=` as the pairs of [`Written::Table::renames`].
+fn renames(text: &str) -> Result<Vec<(String, String)>, String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (from, to) = pair
+                .split_once('=')
+                .ok_or_else(|| tr("transfer.bad_rename"))?;
+            Ok((from.trim().to_owned(), to.trim().to_owned()))
+        })
+        .collect()
+}
+
 /// The settings of CSV and TSV, by the ids of CE. An empty delimiter is that of the format.
 const CSV: [Property; 5] = [
     Property {
@@ -499,6 +516,7 @@ pub struct ExportForm {
     /// Name and type of each column of the source.
     types: Vec<(String, String)>,
     create: bool,
+    renames: Entity<InputState>,
     load: Load,
     step: usize,
     /// The schema and name of the exported table, for the formats which write them.
@@ -592,6 +610,7 @@ impl ExportForm {
             None => String::new(),
         };
         let table = input(into);
+        let renames = input(String::new());
         let mut inputs = BTreeMap::new();
         for property in all_properties() {
             if property.values.is_empty() {
@@ -613,6 +632,7 @@ impl ExportForm {
             table,
             types: from.columns,
             create: false,
+            renames,
             load: Load::default(),
             step: 0,
             schema: from.schema,
@@ -851,6 +871,13 @@ impl ExportForm {
         cx.notify();
     }
 
+    /// Names of columns in the table, as `from=to, from=`.
+    pub fn set_renames(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.renames
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+    }
+
     /// Whether the table is to be created: the confirmation of the statement below it.
     pub fn set_create(&mut self, create: bool, cx: &mut Context<Self>) {
         self.create = create;
@@ -873,8 +900,18 @@ impl ExportForm {
             }
             _ => self.types.clone(),
         };
+        let renamed = renames(&self.renames.read(cx).value())?;
+        let taken: Vec<(String, String)> = taken;
+        let named: Vec<_> = taken
+            .iter()
+            .filter_map(|(column, type_name)| {
+                let name = renamed.iter().find(|(from, _)| from == column);
+                let name = name.map_or(column, |(_, to)| to);
+                (!name.is_empty()).then(|| (name.clone(), type_name.clone()))
+            })
+            .collect();
         let (schema, name) = split_name(&table);
-        let statement = bobr_transfer::database::create_table(schema, name, &taken)
+        let statement = bobr_transfer::database::create_table(schema, name, &named)
             .map_err(|error| error.to_string())?;
         Ok((statement, taken))
     }
@@ -918,6 +955,10 @@ impl ExportForm {
                 Ok(create) => create,
                 Err(message) => return self.finished(message, cx),
             };
+            let renames = match renames(&self.renames.read(cx).value()) {
+                Ok(renames) => renames,
+                Err(message) => return self.finished(message, cx),
+            };
             cx.emit(ExportRequested(ExportJob {
                 scope: self.scope,
                 path: PathBuf::new(),
@@ -926,6 +967,7 @@ impl ExportForm {
                     table,
                     create,
                     load: self.load,
+                    renames,
                 },
                 files: Options::default(),
                 clipboard: false,
@@ -1122,6 +1164,7 @@ impl Render for ExportForm {
                             .children(load)
                             .child(row(tr("transfer.connection"), connection))
                             .child(row(tr("transfer.table"), Input::new(&self.table)))
+                            .child(row(tr("transfer.renames"), Input::new(&self.renames)))
                             .child(flag(
                                 "create".into(),
                                 "transfer.create",

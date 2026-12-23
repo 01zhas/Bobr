@@ -399,6 +399,7 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
         form.update(cx, |form, cx| {
             form.choose_table("other", &format!("public.{made}"), window, cx);
             form.set_create(true, cx);
+            form.set_renames("b=, v=title", window, cx);
             form.set_scope(Scope::Query, cx);
             form.start(cx);
         });
@@ -418,8 +419,8 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
     script(
         cx,
         &format!(
-            "select count(*) from ((table src except table {made}) union all \
-             (table {made} except table src)) d;"
+            "select count(*) from ((select id, v, n from src except select id, title, n from {made}) \
+             union all (select id, title, n from {made} except select id, v, n from src)) d;"
         ),
     );
     assert_eq!(rows(cx), ["[Int(0)]"]);

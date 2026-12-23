@@ -104,6 +104,7 @@ fn copy_into(
     table: &str,
     create: Option<&(String, Vec<(String, String)>)>,
     load: Load,
+    renames: &[(String, String)],
     source: &mut dyn bobr_transfer::Source,
     progress: &Progress,
 ) -> (String, Option<(u64, u64)>) {
@@ -127,13 +128,20 @@ fn copy_into(
             .columns()
             .iter()
             .enumerate()
-            .map(|(at, column)| {
+            .filter_map(|(at, column)| {
+                let renamed = renames.iter().find(|(from, _)| *from == column.name);
+                let name = renamed.map_or(&column.name, |(_, to)| to);
+                (!name.is_empty()).then_some((at, &column.name, name))
+            })
+            .map(|(at, column, name)| {
+                // the types of a table which is created are those of the source
+                let wanted = if create.is_some() { column } else { name };
                 let (_, type_name) = found
                     .iter()
-                    .find(|(name, _)| *name == column.name)
-                    .ok_or_else(|| format!("{} {}", tr("transfer.no_column"), column.name))?;
+                    .find(|(found, _)| found == wanted)
+                    .ok_or_else(|| format!("{} {name}", tr("transfer.no_column")))?;
                 Ok(database::Column {
-                    name: column.name.clone(),
+                    name: name.clone(),
                     type_name: type_name.clone(),
                     source: at,
                 })
@@ -357,12 +365,13 @@ impl MainWindow {
                         table,
                         create,
                         load,
+                        renames,
                         ..
                     },
                     Some(target),
                 ) => {
                     let create = create.as_ref();
-                    copy_into(target, table, create, *load, &mut rows, &progress)
+                    copy_into(target, table, create, *load, renames, &mut rows, &progress)
                 }
                 _ => (export::write(&job, &mut rows, &progress), None),
             }
@@ -436,13 +445,15 @@ impl MainWindow {
                                 table,
                                 create,
                                 load,
+                                renames,
                                 ..
                             },
                             Some(target),
                         ) => {
                             let create = create.as_ref();
-                            let (report, after) =
-                                copy_into(target, table, create, *load, &mut query, &progress);
+                            let (report, after) = copy_into(
+                                target, table, create, *load, renames, &mut query, &progress,
+                            );
                             held = after;
                             report
                         }
