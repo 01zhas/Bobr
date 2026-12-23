@@ -91,6 +91,19 @@ fn secret(label: &str) -> bool {
     matches!(label, "objects.field.password" | "objects.field.connection")
 }
 
+/// The options which a server of a known wrapper starts with, as the wrapper templates of
+/// DBeaver name them.
+fn server_options(wrapper: &str) -> Option<&'static str> {
+    match wrapper {
+        "postgres_fdw" => Some("host 'localhost', port '5432', dbname 'postgres'"),
+        "mysql_fdw" => Some("host 'localhost', port '3306'"),
+        "clickhousedb_fdw" => Some("host 'localhost', port '8123', dbname 'default'"),
+        "oracle_fdw" => Some("dbserver '//localhost:1521/XE'"),
+        "odbc_fdw" => Some("dsn ''"),
+        _ => None,
+    }
+}
+
 /// What a new function does until its source is edited.
 const BODY: &str = "$function$\nBEGIN\n    -- to be written\nEND\n$function$";
 
@@ -348,7 +361,7 @@ impl CreateView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut subscriptions = Vec::new();
-        let fields = fields(kind)
+        let fields: Vec<Entity<InputState>> = fields(kind)
             .iter()
             .map(|label| {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(label)));
@@ -363,6 +376,12 @@ impl CreateView {
                 input
             })
             .collect();
+        // the options follow the name of the server
+        if let (ObjectKind::ForeignServer, Some(options), Some(input)) =
+            (kind, server_options(&schema), fields.get(1))
+        {
+            input.update(cx, |input, cx| input.set_value(options, window, cx));
+        }
         Self {
             kind,
             schema,

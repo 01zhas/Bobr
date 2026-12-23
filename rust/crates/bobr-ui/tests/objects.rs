@@ -793,3 +793,36 @@ fn a_maintenance_tool_is_saved_as_a_task_and_nothing_else_is(cx: &mut TestAppCon
     assert_eq!(kept[0].1, r#"VACUUM "public"."orders""#);
     assert!(source.applied.lock().unwrap().is_empty());
 }
+
+#[gpui_kit::test]
+fn a_server_of_a_known_wrapper_starts_with_its_options(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let source = Arc::new(Fake::default());
+    let mut view = None;
+    cx.open_window(size(px(800.), px(600.)), |window, cx| {
+        let form = cx.new(|cx| {
+            create::CreateView::new(
+                ObjectKind::ForeignServer,
+                "postgres_fdw".into(),
+                String::new(),
+                source.clone(),
+                Box::new(|_, _| {}),
+                window,
+                cx,
+            )
+        });
+        view = Some(form.clone());
+        gpui_kit::base::Root::new(form, window, cx)
+    });
+    let view = view.unwrap();
+    let window = cx.windows()[0];
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.fill(0, "far", window, cx));
+    })
+    .unwrap();
+    assert_eq!(
+        view.read_with(cx, |view, cx| view.preview(cx)).unwrap(),
+        "CREATE SERVER \"far\" FOREIGN DATA WRAPPER \"postgres_fdw\" \
+         OPTIONS (host 'localhost', port '5432', dbname 'postgres')"
+    );
+}
