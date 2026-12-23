@@ -20,7 +20,7 @@ pub use diff::compare;
 pub use model::{Content, Matrix, ObjectRef, Page, Sheet, key_columns, source_text};
 pub use panel::ObjectPanel;
 pub(crate) use panel::register;
-pub use view::ObjectView;
+pub use view::{KeepTask, ObjectView};
 
 /// The title of a folder of the navigator.
 pub(crate) fn group_label(kind: bobr_catalog::ObjectKind) -> String {

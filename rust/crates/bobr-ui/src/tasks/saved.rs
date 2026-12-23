@@ -59,6 +59,10 @@ pub enum Action {
     Script {
         file: PathBuf,
     },
+    /// The statement of a maintenance tool.
+    Sql {
+        sql: String,
+    },
 }
 
 const FORMATS: [(Format, &str); 4] = [
@@ -123,16 +127,18 @@ impl Action {
                 path,
                 clean,
             },
-            Action::Script { .. } => return Ok(None),
+            Action::Script { .. } | Action::Sql { .. } => return Ok(None),
         }))
     }
 
-    pub fn path(&self) -> &Path {
+    /// The file or the statement of the task.
+    pub fn detail(&self) -> String {
         match self {
             Action::Backup { path, .. }
             | Action::BackupAll { path, .. }
             | Action::Restore { path, .. }
-            | Action::Script { file: path } => path,
+            | Action::Script { file: path } => path.display().to_string(),
+            Action::Sql { sql } => sql.clone(),
         }
     }
 }
@@ -301,8 +307,13 @@ fn script(
     cancel: &AtomicBool,
     line: &mut dyn FnMut(&str),
 ) -> Result<(), String> {
-    let file = task.action.path();
-    let text = fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    let text = match &task.action {
+        Action::Sql { sql } => sql.clone(),
+        Action::Script { file } => {
+            fs::read_to_string(file).map_err(|error| format!("{}: {error}", file.display()))?
+        }
+        _ => return Err("The task has no script".to_owned()),
+    };
     let dialect = active.driver.dialect.unwrap_or(bobr_sql::Dialect::Basic);
     let splitter = Splitter::new(dialect, Options::default());
     let runner = Runner {

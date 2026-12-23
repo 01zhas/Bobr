@@ -755,3 +755,31 @@ fn the_query_of_a_materialized_view_is_changed_by_making_it_again() {
         "DROP MATERIALIZED VIEW \"s\".\"v\";\nCREATE MATERIALIZED VIEW \"s\".\"v\" AS\n SELECT 1 AS n"
     ));
 }
+
+#[gpui_kit::test]
+fn a_maintenance_tool_is_saved_as_a_task_and_nothing_else_is(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let source = Arc::new(Fake::default());
+    let (window, view) = open(cx, &source);
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let into = kept.clone();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_keep(Arc::new(move |name, sql| {
+                into.lock().unwrap().push((name.to_owned(), sql.to_owned()));
+                Ok(())
+            }));
+            view.begin(Action::Drop, window, cx);
+            view.save_task(cx);
+            view.cancel(cx);
+            view.begin(Action::Vacuum, window, cx);
+            view.save_task(cx);
+        });
+    })
+    .unwrap();
+    let kept = kept.lock().unwrap();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].0.ends_with(" public.orders"), "{kept:?}");
+    assert_eq!(kept[0].1, r#"VACUUM "public"."orders""#);
+    assert!(source.applied.lock().unwrap().is_empty());
+}

@@ -104,7 +104,24 @@ enum Shown {
     Script(Entity<EditorState>),
 }
 
+/// The tools which DBeaver keeps as tasks.
+fn maintenance(action: Action) -> bool {
+    matches!(
+        action,
+        Action::Truncate
+            | Action::Vacuum
+            | Action::Analyze
+            | Action::Refresh
+            | Action::Enable
+            | Action::Disable
+    )
+}
+
+/// Keeps a statement as a task: its name and the statement.
+pub type KeepTask = Arc<dyn Fn(&str, &str) -> Result<(), String>>;
+
 pub struct ObjectView {
+    keep: Option<KeepTask>,
     object: ObjectRef,
     source: Arc<dyn Source>,
     page: Page,
@@ -137,6 +154,7 @@ impl ObjectView {
             .filter(|page| pages.contains(page))
             .unwrap_or(Page::Properties);
         let mut view = Self {
+            keep: None,
             object,
             source,
             page,
@@ -368,6 +386,38 @@ impl ObjectView {
             .into_any_element()
     }
 
+    pub fn set_keep(&mut self, keep: KeepTask) {
+        self.keep = Some(keep);
+    }
+
+    /// Saves the statement of the open form as a task, when it is one of the maintenance tools.
+    pub fn save_task(&mut self, cx: &mut Context<Self>) {
+        let (Some(keep), Some(action)) = (
+            self.keep.clone(),
+            self.form.as_ref().map(|form| form.action),
+        ) else {
+            return;
+        };
+        if !maintenance(action) {
+            return;
+        }
+        let texts = self.texts(cx);
+        let Ok(sql) = statement(&self.object, self.type_name(), action, &texts) else {
+            return;
+        };
+        let name = format!(
+            "{} {}.{}",
+            tr(action.title()),
+            self.object.schema,
+            self.object.name
+        );
+        let saved = keep(&name, &sql);
+        if let Some(form) = &mut self.form {
+            form.error = Some(saved.err().unwrap_or_else(|| tr("tasks.saved")));
+        }
+        cx.notify();
+    }
+
     pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(action) = self.form.as_ref().map(|form| form.action) else {
             return;
@@ -498,6 +548,15 @@ impl ObjectView {
                             .label(tr("objects.execute"))
                             .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
                     )
+                    .when(self.keep.is_some() && maintenance(form.action), |row| {
+                        row.child(
+                            Button::new("save-task")
+                                .small()
+                                .disabled(!ready)
+                                .label(tr("tasks.save"))
+                                .on_click(cx.listener(|this, _, _, cx| this.save_task(cx))),
+                        )
+                    })
                     .child(
                         Button::new("cancel")
                             .small()

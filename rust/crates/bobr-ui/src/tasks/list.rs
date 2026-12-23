@@ -250,6 +250,7 @@ fn kind(action: &Action) -> String {
         Action::Backup { .. } | Action::BackupAll { .. } => "tasks.backup",
         Action::Restore { .. } => "tasks.restore",
         Action::Script { .. } => "tasks.script",
+        Action::Sql { .. } => "tasks.tool",
     })
 }
 
@@ -274,12 +275,7 @@ impl Render for TasksView {
                 .gap_2()
                 .child(div().w(px(200.)).truncate().child(task.name.clone()))
                 .child(div().w(px(90.)).child(kind(&task.action)))
-                .child(
-                    div()
-                        .flex_1()
-                        .truncate()
-                        .child(task.action.path().display().to_string()),
-                )
+                .child(div().flex_1().truncate().child(task.action.detail()))
                 .child(
                     Button::new(("run", at))
                         .xsmall()
@@ -315,7 +311,7 @@ impl Render for TasksView {
                     "{} {} · {}",
                     tr("tasks.ask_run"),
                     task.name,
-                    task.action.path().display()
+                    task.action.detail()
                 )))
                 .child(
                     Button::new("confirm")

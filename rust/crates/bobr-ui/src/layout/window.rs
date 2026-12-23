@@ -778,7 +778,11 @@ impl MainWindow {
                         session,
                         Duration::from_secs(60),
                     ));
-                    this.open_object(object, source, window, cx);
+                    let keep = statement_saver(&active, object.database.as_deref(), cx);
+                    let panel = this.open_object(object, source, window, cx);
+                    if let Some(view) = panel.read(cx).view().cloned() {
+                        view.update(cx, |view, _| view.set_keep(keep));
+                    }
                 }
                 Err(message) => this.report(message, window, cx),
             });
@@ -1486,6 +1490,29 @@ fn task_saver(active: &crate::connection::Active, database: &str, cx: &App) -> S
             database: database.clone(),
             programs: programs.to_owned(),
             action: Action::of(job),
+        })
+    })
+}
+
+/// Keeps the statements of maintenance tools as tasks of the connection.
+fn statement_saver(
+    active: &crate::connection::Active,
+    database: Option<&str>,
+    cx: &App,
+) -> objects::KeepTask {
+    let store = Store::new(cx.global::<Shared>().data.root());
+    let (project, connection) = (active.project.clone(), active.id.clone());
+    let database = database.unwrap_or_default().to_owned();
+    Arc::new(move |name, sql| {
+        store.save(SavedTask {
+            name: name.to_owned(),
+            project: project.clone(),
+            connection: connection.clone(),
+            database: database.clone(),
+            programs: String::new(),
+            action: Action::Sql {
+                sql: sql.to_owned(),
+            },
         })
     })
 }
