@@ -49,6 +49,9 @@ pub const FORMAT_BLANK_LINES: &str = "sql.format.blank_lines";
 pub const FORMAT_COMMAND: &str = "sql.format.external_command";
 pub const FORMAT_FILE: &str = "sql.format.external_file";
 pub const FORMAT_TIMEOUT: &str = "sql.format.external_timeout";
+pub const PG_TEMPLATES: &str = "postgresql.show_templates";
+pub const PG_STATISTICS: &str = "postgresql.database_statistics";
+pub const PG_LEGACY_TIMEZONE: &str = "postgresql.replace_legacy_timezone";
 
 /// The value of a parameter and what it may be.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -327,6 +330,27 @@ pub const PARAMS: &[Param] = &[
             max: 600_000,
         },
         scoped: false,
+    },
+    Param {
+        key: PG_TEMPLATES,
+        group: "settings.group_postgresql",
+        title: "settings.pg_templates",
+        kind: Kind::Switch(false),
+        scoped: true,
+    },
+    Param {
+        key: PG_STATISTICS,
+        group: "settings.group_postgresql",
+        title: "settings.pg_statistics",
+        kind: Kind::Switch(false),
+        scoped: true,
+    },
+    Param {
+        key: PG_LEGACY_TIMEZONE,
+        group: "settings.group_postgresql",
+        title: "settings.pg_legacy_timezone",
+        kind: Kind::Switch(false),
+        scoped: true,
     },
     Param {
         key: DEVELOPER,

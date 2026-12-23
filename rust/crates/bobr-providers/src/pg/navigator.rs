@@ -212,6 +212,9 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
              pg_catalog.pg_encoding_to_char(d.encoding) as encoding, \
              d.datcollate as collation, d.datname = pg_catalog.current_database() as current, \
              d.datallowconn as connectable, \
+             case when pg_catalog.current_setting('bobr.database_statistics', true) = 'on' \
+             and pg_catalog.has_database_privilege(d.oid, 'CONNECT') then \
+             pg_catalog.pg_size_pretty(pg_catalog.pg_database_size(d.oid)) end as size, \
              pg_catalog.shobj_description(d.oid, 'pg_database') as comment \
              from pg_catalog.pg_database d where not d.datistemplate \
              or pg_catalog.current_setting('bobr.show_templates', true) = 'on'"

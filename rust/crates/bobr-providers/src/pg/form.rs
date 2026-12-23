@@ -69,6 +69,22 @@ const FIELDS: &[Field] = &[
 
 /// The setting under which the navigator of the connection lists template databases.
 pub(super) const TEMPLATES: &str = "bobr.show_templates";
+/// The setting under which the navigator of the connection tells the sizes of databases.
+pub(super) const STATISTICS: &str = "bobr.database_statistics";
+
+/// Adds what the preferences of the client ask of each session of a connection.
+pub fn prefer(settings: &mut Settings, templates: bool, statistics: bool) {
+    let wanted = [(templates, TEMPLATES), (statistics, STATISTICS)];
+    for (_, name) in wanted.into_iter().filter(|(wanted, _)| *wanted) {
+        let option = format!("-c {name}=on");
+        let properties = &mut settings.properties;
+        match properties.iter_mut().find(|(id, _)| id == "options") {
+            Some((_, options)) if options.contains(&option) => {}
+            Some((_, options)) => *options = format!("{options} {option}"),
+            None => properties.push(("options".to_owned(), option)),
+        }
+    }
+}
 
 pub fn form() -> &'static [Field] {
     FIELDS

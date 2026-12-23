@@ -816,6 +816,7 @@ impl MainWindow {
         self.console.generation += 1;
         let generation = self.console.generation;
         let java = self.console.java.clone();
+        let profile = connection::preferred(profile, Self::data(cx).root());
         self.console.connecting = true;
         let editor = Self::active_editor(cx).map(|editor| editor.downgrade());
         let task = cx.background_spawn(async move {

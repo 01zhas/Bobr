@@ -660,7 +660,8 @@ fn connected(
     let said = |lines: Vec<String>| lines.iter().for_each(|line| eprintln!("{line}"));
     said(hooks.run(Moment::BeforeConnect));
     let java = Java::from_environment(data.root());
-    match connection::open(&java, profile, password, 1) {
+    let preferred = connection::preferred(profile.clone(), data.root());
+    match connection::open(&java, &preferred, password, 1) {
         Ok(active) => {
             said(hooks.run(Moment::AfterConnect));
             let result = then(&active);

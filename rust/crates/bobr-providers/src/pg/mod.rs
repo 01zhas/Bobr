@@ -16,7 +16,7 @@ mod sql;
 
 pub use admin::{Lock, ServerSession, Stop, locks, sessions, stop};
 pub use ddl::ddl;
-pub use form::{Field, FieldKind, form, settings};
+pub use form::{Field, FieldKind, form, prefer, settings};
 pub use navigator::{KINDS, children, load, within};
 pub use plan::{Node, Plan, explain, parse as parse_plan};
 pub use sql::{find_object, literal, quote_identifier, search_path, set_search_path};

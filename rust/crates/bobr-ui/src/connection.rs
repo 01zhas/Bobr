@@ -37,6 +37,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Global};
 use serde_json::Value;
 
+use crate::settings::model::{PG_LEGACY_TIMEZONE, PG_STATISTICS, PG_TEMPLATES, Scope, Values};
+
 pub use self::network::{Network, Refusal};
 
 const CONNECT_WAIT: Duration = Duration::from_secs(60);
@@ -320,6 +322,50 @@ fn start(
     })
 }
 
+/// Properties which carry the preferences to [`dial`]; no driver sees them.
+const PREFERRED: [&str; 3] = [PG_TEMPLATES, PG_STATISTICS, PG_LEGACY_TIMEZONE];
+
+/// The profile with the preferences of its connection, as `settings.json` in `root` has them.
+pub fn preferred(mut profile: Profile, root: &Path) -> Profile {
+    let text = std::fs::read(root.join("settings.json")).unwrap_or_default();
+    let values = Values::from_value(serde_json::from_slice(&text).unwrap_or_default());
+    let scope = Scope::Connection(profile.project.clone(), profile.id.clone());
+    for key in PREFERRED {
+        if values.effective(&scope, key) == true {
+            let properties = &mut profile.settings.properties;
+            properties.push((key.to_owned(), String::new()));
+        }
+    }
+    profile
+}
+
+/// Takes the preferences out of the properties and does what they ask of a PostgreSQL
+/// connection; returns the options of the JVM of the worker.
+fn apply_preferences(settings: &mut Settings, postgres: bool) -> Vec<String> {
+    let mut wanted = [false; 3];
+    settings.properties.retain(|(id, _)| {
+        let found = PREFERRED.iter().position(|key| key == id);
+        if let Some(at) = found {
+            wanted[at] = true;
+        }
+        found.is_none()
+    });
+    let mut options = vec!["-Xmx512m".to_owned()];
+    let [templates, statistics, legacy_timezone] = wanted;
+    if postgres {
+        pg::prefer(settings, templates, statistics);
+        let zone = jiff::tz::TimeZone::system();
+        // servers know only one of the two names, as CE replaces them
+        let other = match zone.iana_name() {
+            Some("Asia/Calcutta") if legacy_timezone => Some("Asia/Kolkata"),
+            Some("Asia/Kolkata") if legacy_timezone => Some("Asia/Calcutta"),
+            _ => None,
+        };
+        options.extend(other.map(|zone| format!("-Duser.timezone={zone}")));
+    }
+    options
+}
+
 /// Connects and waits for the answer. The error is for the user; it may quote the database.
 pub fn open(
     java: &Java,
@@ -357,10 +403,12 @@ pub fn dial(
         settings.host = Some(host);
         settings.port = Some(port);
     }
+    let postgres = driver.dialect == Some(bobr_sql::Dialect::PostgreSql);
+    let options = apply_preferences(&mut settings, postgres);
     let worker = Arc::new(Supervisor::new(Launch {
         java: java.java.clone(),
         classpath: java.worker.clone(),
-        options: vec!["-Xmx512m".to_owned()],
+        options,
         start_timeout: CONNECT_WAIT,
     }));
     let jars = java.jars_of(&profile.driver);

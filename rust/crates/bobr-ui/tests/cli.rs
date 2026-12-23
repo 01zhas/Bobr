@@ -240,6 +240,20 @@ fn a_script_of_a_file_and_of_the_input_is_written_as_csv() {
     let dropped = run(&root, &["run", "-c", "local", "--yes"], drop_it);
     assert!(dropped.status.success(), "{}", text(&dropped.stderr));
 
+    // the preferences of PostgreSQL reach the session
+    let preferred =
+        r#"{"postgresql.show_templates": true, "postgresql.database_statistics": true}"#;
+    fs::write(root.join("settings.json"), preferred).unwrap();
+    let read = "SELECT current_setting('bobr.show_templates') AS t, \
+                current_setting('bobr.database_statistics') AS s";
+    let asked = run(&root, &["run", "-c", "local", "-e", read], "");
+    assert_eq!(
+        text(&asked.stdout),
+        "\"t\",\"s\"\non,on\n",
+        "{}",
+        text(&asked.stderr)
+    );
+
     let unreachable = data("closed", "1", &user);
     let refused = run(&unreachable, &["run", "-c", "local", "-e", "SELECT 1"], "");
     assert_eq!(refused.status.code(), Some(4));
