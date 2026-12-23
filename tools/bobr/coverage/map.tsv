@@ -73,10 +73,10 @@ bundle	org.jkiss.dbeaver.ext.oracle	provider	BOBR-115		java
 bundle	org.jkiss.dbeaver.ext.oracle.ui	ui	BOBR-115		java
 bundle	org.jkiss.dbeaver.ext.phoenix	provider	BOBR-124		excluded
 bundle	org.jkiss.dbeaver.ext.polardbx	provider	BOBR-114		excluded
-bundle	org.jkiss.dbeaver.ext.postgresql	provider	BOBR-113,BOBR-265	rust/crates/bobr-providers/tests/pg_live.rs	partial
+bundle	org.jkiss.dbeaver.ext.postgresql	provider	BOBR-113,BOBR-265,BOBR-271	rust/crates/bobr-providers/tests/pg_live.rs	partial
 bundle	org.jkiss.dbeaver.ext.postgresql.debug.core	core	BOBR-134,BOBR-264	rust/crates/bobr-providers/tests/pg_live.rs	partial
 bundle	org.jkiss.dbeaver.ext.postgresql.debug.ui	ui	BOBR-134,BOBR-264	rust/crates/bobr-ui/tests/debug.rs	partial
-bundle	org.jkiss.dbeaver.ext.postgresql.ui	ui	BOBR-113,BOBR-265	rust/crates/bobr-ui/tests/objects.rs	partial
+bundle	org.jkiss.dbeaver.ext.postgresql.ui	ui	BOBR-113,BOBR-265,BOBR-271	rust/crates/bobr-ui/tests/objects.rs	partial
 bundle	org.jkiss.dbeaver.ext.snowflake	provider	BOBR-121		excluded
 bundle	org.jkiss.dbeaver.ext.snowflake.ui	ui	BOBR-121		excluded
 bundle	org.jkiss.dbeaver.ext.spanner	provider	BOBR-121		excluded
@@ -149,8 +149,8 @@ bundle	org.jkiss.dbeaver.ui.editors.erd	ui	BOBR-232	rust/crates/bobr-ui/tests/er
 bundle	org.jkiss.dbeaver.ui.editors.hex	ui	BOBR-107,BOBR-254	rust/crates/bobr-ui/tests/viewers.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.image	ui	BOBR-107,BOBR-254	rust/crates/bobr-ui/tests/viewers.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.json	ui	BOBR-107,BOBR-254	rust/crates/bobr-ui/tests/viewers.rs	partial
-bundle	org.jkiss.dbeaver.ui.editors.locks	ui	BOBR-133,BOBR-265	rust/crates/bobr-ui/tests/admin.rs	partial
-bundle	org.jkiss.dbeaver.ui.editors.session	ui	BOBR-133,BOBR-265	rust/crates/bobr-ui/tests/admin.rs	partial
+bundle	org.jkiss.dbeaver.ui.editors.locks	ui	BOBR-133,BOBR-265,BOBR-271	rust/crates/bobr-ui/tests/admin.rs	partial
+bundle	org.jkiss.dbeaver.ui.editors.session	ui	BOBR-133,BOBR-265,BOBR-271	rust/crates/bobr-ui/tests/admin.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.sql	ui	BOBR-75,BOBR-91,BOBR-92,BOBR-99,BOBR-104,BOBR-108,BOBR-122,BOBR-131,BOBR-141,BOBR-251,BOBR-252	rust/crates/bobr-ui/tests/console.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.sql.terminal	ui	BOBR-108,BOBR-131,BOBR-252	rust/crates/bobr-ui/tests/console.rs	partial
 bundle	org.jkiss.dbeaver.ui.editors.xml	ui	BOBR-107,BOBR-254	rust/crates/bobr-ui/tests/viewers.rs	partial

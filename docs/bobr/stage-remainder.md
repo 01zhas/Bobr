@@ -8,8 +8,8 @@
 | `data.transfer, data.transfer.ui` | Несколько таблиц, большие значения в файлы, форматы, шаблоны импорта, выбор колонок | 263 |
 | `model.cli, headless` | @export в bobr-cli: сжатие, части, буфер, переменные | 263 |
 | `debug.core, debug.ui, ext.postgresql.debug.*` | Чужой сеанс, точки останова до запуска | 264 |
-| `ext.postgresql, ext.postgresql.ui` | pgAgent, внешние обёртки, DDL подписок; остальное в записях о переносе | 265 |
-| `ui.editors.session, ui.editors.locks` | Интервал, фильтры, детали и план сеанса | 265 |
+| `ext.postgresql, ext.postgresql.ui` | Переименование шага pgAgent и свойства задания, мастер обёрток из сохранённого подключения | 271 |
+| `ui.editors.session, ui.editors.locks` | Граф ожиданий, несколько сеансов сразу, запрос сеанса в редакторе | 271 |
 | `ext.generic, ext.generic.ui` | Произвольный JDBC-драйвер | 213, 249 |
 | `model` | Остаток не составлен полностью; чередование строк, градиенты, фильтры, преобразователи | 210, 239, 247 |
 | `model.jdbc` | Refcursor, уровень изоляции | 213, 248 |
