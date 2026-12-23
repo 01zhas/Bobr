@@ -502,6 +502,45 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     cx.update(|cx| Area::toggle("dictionary", cx));
     dispatch(cx, window, commands::Rollback);
 
+    // A cell of an enum type offers the labels of the type
+    script(
+        cx,
+        window,
+        "create type pg_temp.mood as enum ('sad', 'ok');\n\
+         create temporary table feel(m pg_temp.mood);\n\
+         insert into feel values ('ok');\n\
+         select * from feel;",
+    );
+    let view = cx.update(|cx| main.read(cx).result_views(cx).pop().unwrap());
+    cx.update(|cx| {
+        let grid = view.read(cx).grid().unwrap().clone();
+        grid.update(cx, |grid, cx| {
+            grid.update(cx, |d| d.grid.select(Place { row: 0, column: 0 }))
+        });
+        Area::toggle("dictionary", cx);
+    });
+    for _ in 0..3 {
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    let sql = "SELECT e.enumlabel::text FROM pg_catalog.pg_attribute a \
+               JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
+               JOIN pg_catalog.pg_enum e \
+               ON e.enumtypid = CASE t.typtype WHEN 'd' THEN t.typbasetype ELSE t.oid END \
+               WHERE a.attrelid = pg_catalog.to_regclass('feel') AND a.attname = 'm' \
+               ORDER BY e.enumsortorder";
+    let found = cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            view.side("dictionary.values", sql.into(), cx)
+        })
+    });
+    let found = found.expect("the panel has asked").expect("rows");
+    let label = |v: &str| [Value::Text(v.into())];
+    assert_eq!(found.rows, [label("sad"), label("ok")]);
+    cx.update(|cx| Area::toggle("dictionary", cx));
+    dispatch(cx, window, commands::Rollback);
+
     script(cx, window, "select * from t order by id");
     // "Generate SQL" writes the statements of the selected rows into a new script
     cx.update(|cx| {

@@ -1,6 +1,6 @@
-//! The values of the table which the foreign key of the selected cell refers to, each with its
-//! description, `ReferenceValueEditor` of DBeaver. PostgreSQL only, for a result of one table and
-//! a key of one column.
+//! The values which the selected cell can take, `ReferenceValueEditor` of DBeaver: the rows which
+//! its foreign key refers to, each with its description, or the labels of its enum type.
+//! PostgreSQL only, for a result of one table and a key of one column.
 
 use std::collections::HashMap;
 
@@ -60,6 +60,20 @@ fn keys_query(table: &str) -> Option<String> {
          JOIN pg_catalog.pg_attribute f ON f.attrelid = k.confrelid AND f.attnum = k.confkey[1] \
          WHERE k.contype = 'f' AND cardinality(k.conkey) = 1 \
          AND k.conrelid = pg_catalog.to_regclass({table})"
+    ))
+}
+
+/// The labels of the enum type of the column, in their order; no rows for another type.
+fn enum_query(table: &str, column: &str) -> Option<String> {
+    let literal = |text: &str| changes::literal(&Value::Text(text.to_owned()), Dialect::Postgres);
+    let (table, column) = (literal(table)?, literal(column)?);
+    Some(format!(
+        "SELECT e.enumlabel::text FROM pg_catalog.pg_attribute a \
+         JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
+         JOIN pg_catalog.pg_enum e \
+         ON e.enumtypid = CASE t.typtype WHEN 'd' THEN t.typbasetype ELSE t.oid END \
+         WHERE a.attrelid = pg_catalog.to_regclass({table}) AND a.attname = {column} \
+         ORDER BY e.enumsortorder"
     ))
 }
 
@@ -237,10 +251,10 @@ impl Render for DictionaryPanel {
             let value = grid.table.row(row)?.swap_remove(column);
             Some((column, grid.columns.names[column].clone(), value.text()))
         });
-        let Some(query) = view
+        let Some((table, query)) = view
             .source()
             .and_then(source_table)
-            .and_then(|table| keys_query(&table))
+            .and_then(|table| keys_query(&table).map(|query| (table, query)))
         else {
             return message(tr("results.references.one_table"), cx);
         };
@@ -250,27 +264,36 @@ impl Render for DictionaryPanel {
             Some(Err(error)) => return message(error, cx),
             Some(Ok(rows)) => keys(&rows),
         };
-        let found = cell.and_then(|(column, name, value)| {
-            let key = keys.into_iter().find(|key| key.column == name)?;
-            Some((key, column, value))
-        });
-        let Some((key, column, current)) = found else {
+        let Some((at, column, current)) = cell else {
             return message(tr("results.dictionary.no_key"), cx);
         };
-        let Some(sql) = values_query(&key, &self.search, current.as_deref()) else {
+        let key = keys.into_iter().find(|key| key.column == column);
+        let sql = match &key {
+            Some(key) => values_query(key, &self.search, current.as_deref()),
+            None => enum_query(&table, &column),
+        };
+        let Some(sql) = sql else {
             return message(tr("results.dictionary.no_key"), cx);
         };
         let body = match self.view.update(cx, |view, cx| view.side(VALUES, sql, cx)) {
             None => message(tr("results.panel.reading"), cx),
             Some(Err(error)) => message(error, cx),
+            Some(Ok(rows)) if key.is_none() && rows.rows.is_empty() => {
+                return message(tr("results.dictionary.no_key"), cx);
+            }
             Some(Ok(rows)) => {
                 // one query at a time: this one waits for the values
-                self.label(&key, column, cx);
+                if let Some(key) = &key {
+                    self.label(key, at, cx);
+                }
+                let described = key
+                    .as_ref()
+                    .is_some_and(|key| key.description != key.referred);
                 let values = rows.rows.iter().enumerate().map(|(at, row)| {
                     let text = |column: usize| row.get(column).and_then(Value::text);
                     let value = text(0).unwrap_or_default();
                     let label = match text(1) {
-                        Some(description) if key.description != key.referred => {
+                        Some(description) if described => {
                             format!("{value}  {description}")
                         }
                         _ => value.clone(),
@@ -299,8 +322,11 @@ impl Render for DictionaryPanel {
             .size_full()
             .gap_1()
             .p_1()
-            .child(format!("{} ({})", key.table, key.description))
-            .child(Input::new(&self.input).xsmall())
+            .child(match &key {
+                Some(key) => format!("{} ({})", key.table, key.description),
+                None => column,
+            })
+            .children(key.is_some().then(|| Input::new(&self.input).xsmall()))
             .children(self.problem.clone())
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
