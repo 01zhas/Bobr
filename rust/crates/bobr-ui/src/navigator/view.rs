@@ -68,6 +68,7 @@ fn object_of(path: &[Segment]) -> Option<ObjectRef> {
                     | EventTrigger
                     | Publication
                     | ForeignWrapper
+                    | Subscription
             ) =>
         {
             ("", object)
@@ -80,6 +81,13 @@ fn object_of(path: &[Segment]) -> Option<ObjectRef> {
             ) =>
         {
             (&*schema.name, object)
+        }
+        [schema, relation, child]
+            if matches!(relation.kind, Table | ForeignTable | View)
+                && matches!(child.kind, Column | Key | Index | Trigger | Rule | Policy) =>
+        {
+            let found = ObjectRef::new(child.kind, &*schema.name, &*child.name);
+            return Some(found.under(relation.clone()).in_database(database));
         }
         _ => return None,
     };
@@ -1242,6 +1250,8 @@ mod tests {
             Some(ObjectRef::new(ForeignServer, "w", "s"))
         );
         assert_eq!(found(&[(Role, "r")]), Some(ObjectRef::new(Role, "", "r")));
-        assert_eq!(found(&[(Schema, "s"), (Table, "t"), (Column, "c")]), None);
+        let column = found(&[(Schema, "s"), (Table, "t"), (Column, "c")]);
+        let table = Segment::new(Table, "t");
+        assert_eq!(column, Some(ObjectRef::new(Column, "s", "c").under(table)));
     }
 }

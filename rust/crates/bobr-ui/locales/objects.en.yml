@@ -92,3 +92,15 @@ objects.compare.too_big: There are too many objects to compare. Select fewer
 objects.compare.gone: The object is not there any more. Refresh the navigator
 objects.compare.cancelled: The comparison was stopped
 objects.compare.select: Select two or more objects of open PostgreSQL connections
+objects.action.owner: "Change owner"
+objects.action.type: "Change type"
+objects.action.default: "Default"
+objects.action.set_not_null: "Require a value"
+objects.action.drop_not_null: "Allow NULL"
+objects.action.truncate: "Truncate"
+objects.action.vacuum: "Vacuum"
+objects.action.analyze: "Analyze"
+objects.action.refresh: "Refresh data"
+objects.action.enable: "Enable"
+objects.action.disable: "Disable"
+objects.field.default: "Default expression"

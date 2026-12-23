@@ -21,30 +21,76 @@ pub enum Action {
     /// What a role may do: `LOGIN`, `CREATEDB` and the like.
     Attributes,
     Password,
+    Owner,
+    /// The type of a column.
+    Type,
+    /// The default of a column. An empty one removes it.
+    Default,
+    SetNotNull,
+    DropNotNull,
+    Truncate,
+    Vacuum,
+    Analyze,
+    /// Reads a materialized view or the tables of a subscription anew.
+    Refresh,
+    Enable,
+    Disable,
     Drop,
 }
 
 impl Action {
-    pub fn of(kind: ObjectKind) -> &'static [Action] {
+    /// What may be asked of `object`; `type_name` is as in [`statement`].
+    pub fn of(object: &ObjectRef, type_name: &str) -> &'static [Action] {
         use Action::*;
-        match kind {
-            ObjectKind::Table | ObjectKind::ForeignTable => {
-                &[Rename, Comment, AddColumn, DropColumn, Grant, Revoke, Drop]
-            }
-            ObjectKind::View
-            | ObjectKind::Procedure
-            | ObjectKind::Aggregate
-            | ObjectKind::Schema
-            | ObjectKind::Database
-            | ObjectKind::Sequence => &[Rename, Comment, Grant, Revoke, Drop],
-            ObjectKind::Role => &[Rename, Comment, Attributes, Password, Join, Leave, Drop],
-            ObjectKind::DataType => &[Rename, Comment, Drop],
-            ObjectKind::Tablespace
-            | ObjectKind::Extension
-            | ObjectKind::EventTrigger
-            | ObjectKind::Publication
-            | ObjectKind::ForeignWrapper
-            | ObjectKind::ForeignServer => &[Comment, Drop],
+        use ObjectKind as Kind;
+        if let Some(relation) = &object.under {
+            return match object.kind {
+                Kind::Column if relation.kind == Kind::View => &[Rename, Comment, Default],
+                Kind::Column => &[
+                    Rename,
+                    Comment,
+                    Type,
+                    SetNotNull,
+                    DropNotNull,
+                    Default,
+                    Drop,
+                ],
+                Kind::Trigger => &[Rename, Comment, Enable, Disable, Drop],
+                Kind::Key | Kind::Index | Kind::Rule | Kind::Policy => &[Rename, Comment, Drop],
+                _ => &[],
+            };
+        }
+        match object.kind {
+            Kind::Table if type_name == "FOREIGN TABLE" => &[
+                Rename, Comment, Owner, AddColumn, DropColumn, Grant, Revoke, Truncate, Analyze,
+                Drop,
+            ],
+            Kind::Table => &[
+                Rename, Comment, Owner, AddColumn, DropColumn, Grant, Revoke, Truncate, Vacuum,
+                Analyze, Drop,
+            ],
+            Kind::ForeignTable => &[
+                Rename, Comment, Owner, AddColumn, DropColumn, Grant, Revoke, Truncate, Analyze,
+                Drop,
+            ],
+            Kind::View if type_name == "MATERIALIZED VIEW" => &[
+                Rename, Comment, Owner, Grant, Revoke, Refresh, Vacuum, Analyze, Drop,
+            ],
+            Kind::View
+            | Kind::Procedure
+            | Kind::Aggregate
+            | Kind::Schema
+            | Kind::Database
+            | Kind::Sequence => &[Rename, Comment, Owner, Grant, Revoke, Drop],
+            Kind::Role => &[Rename, Comment, Attributes, Password, Join, Leave, Drop],
+            Kind::DataType
+            | Kind::Tablespace
+            | Kind::Publication
+            | Kind::ForeignWrapper
+            | Kind::ForeignServer => &[Rename, Comment, Owner, Drop],
+            Kind::Extension => &[Comment, Drop],
+            Kind::EventTrigger => &[Comment, Owner, Enable, Disable, Drop],
+            Kind::Subscription => &[Owner, Refresh, Enable, Disable, Drop],
             _ => &[],
         }
     }
@@ -61,6 +107,17 @@ impl Action {
             Action::Leave => "objects.action.leave",
             Action::Attributes => "objects.action.attributes",
             Action::Password => "objects.action.password",
+            Action::Owner => "objects.action.owner",
+            Action::Type => "objects.action.type",
+            Action::Default => "objects.action.default",
+            Action::SetNotNull => "objects.action.set_not_null",
+            Action::DropNotNull => "objects.action.drop_not_null",
+            Action::Truncate => "objects.action.truncate",
+            Action::Vacuum => "objects.action.vacuum",
+            Action::Analyze => "objects.action.analyze",
+            Action::Refresh => "objects.action.refresh",
+            Action::Enable => "objects.action.enable",
+            Action::Disable => "objects.action.disable",
             Action::Drop => "objects.action.drop",
         }
     }
@@ -73,16 +130,18 @@ impl Action {
             Action::AddColumn => &["objects.field.column", "objects.field.type"],
             Action::DropColumn => &["objects.field.column"],
             Action::Grant | Action::Revoke => &["objects.field.privilege", "objects.field.role"],
-            Action::Join | Action::Leave => &["objects.field.role"],
+            Action::Join | Action::Leave | Action::Owner => &["objects.field.role"],
+            Action::Type => &["objects.field.type"],
+            Action::Default => &["objects.field.default"],
             Action::Attributes => &["objects.field.attributes"],
             Action::Password => &["objects.field.password"],
-            Action::Drop => &[],
+            _ => &[],
         }
     }
 
     /// Whether data is lost which the database cannot give back.
     pub fn irreversible(self) -> bool {
-        matches!(self, Action::Drop | Action::DropColumn)
+        matches!(self, Action::Drop | Action::DropColumn | Action::Truncate)
     }
 }
 
@@ -131,6 +190,9 @@ pub fn statement(
     fields: &[String],
 ) -> Result<String, Refusal> {
     use ObjectKind as Kind;
+    if let Some(relation) = &object.under {
+        return child_statement(object, &relation.name, action, fields);
+    }
     let keyword = match (object.kind, type_name) {
         // covers functions, procedures and aggregates
         (Kind::Procedure | Kind::Aggregate, _) => "ROUTINE",
@@ -150,6 +212,7 @@ pub fn statement(
         (Kind::Publication, _) => "PUBLICATION",
         (Kind::ForeignWrapper, _) => "FOREIGN DATA WRAPPER",
         (Kind::ForeignServer, _) => "SERVER",
+        (Kind::Subscription, _) => "SUBSCRIPTION",
         _ => return Err("objects.refused.unread"),
     };
     // a foreign server has its wrapper where others have their schema
@@ -158,13 +221,7 @@ pub fn statement(
     } else {
         format!("{}.{}", quote(&object.schema), quote(&object.name))
     };
-    let field = |at: usize| {
-        fields
-            .get(at)
-            .map(String::as_str)
-            .filter(|text| !text.trim().is_empty())
-            .ok_or("objects.refused.empty")
-    };
+    let field = |at: usize| filled(fields, at);
     let role = |name: &str| {
         if name.eq_ignore_ascii_case("public") {
             "PUBLIC".to_owned()
@@ -185,11 +242,7 @@ pub fn statement(
             format!("COMMENT ON {keyword} {target} IS {comment}")
         }
         Action::AddColumn => {
-            let (name, data_type) = (field(0)?, field(1)?.trim());
-            // a type is SQL of its own, so it must not end the statement
-            if data_type.contains(';') || data_type.contains("--") || data_type.contains("/*") {
-                return Err("objects.refused.type");
-            }
+            let (name, data_type) = (field(0)?, fragment(field(1)?)?);
             format!(
                 "ALTER {keyword} {target} ADD COLUMN {} {data_type}",
                 quote(name)
@@ -231,6 +284,109 @@ pub fn statement(
         Action::Attributes => format!("ALTER ROLE {target} WITH {}", attributes(field(0)?)?),
         // the server makes the verifier it stores out of this text
         Action::Password => format!("ALTER ROLE {target} PASSWORD {}", literal(field(0)?)),
+        Action::Owner => format!("ALTER {keyword} {target} OWNER TO {}", role(field(0)?)),
+        Action::Truncate => format!("TRUNCATE TABLE {target}"),
+        Action::Vacuum => format!("VACUUM {target}"),
+        Action::Analyze => format!("ANALYZE {target}"),
+        Action::Refresh if object.kind == Kind::Subscription => {
+            format!("ALTER SUBSCRIPTION {target} REFRESH PUBLICATION")
+        }
+        Action::Refresh => format!("REFRESH MATERIALIZED VIEW {target}"),
+        Action::Enable => format!("ALTER {keyword} {target} ENABLE"),
+        Action::Disable => format!("ALTER {keyword} {target} DISABLE"),
         Action::Drop => format!("DROP {keyword} {target}"),
+        // these are of a column, which `child_statement` takes
+        Action::Type | Action::Default | Action::SetNotNull | Action::DropNotNull => {
+            return Err("objects.refused.unread");
+        }
+    })
+}
+
+fn filled(fields: &[String], at: usize) -> Result<&str, Refusal> {
+    fields
+        .get(at)
+        .map(String::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .ok_or("objects.refused.empty")
+}
+
+/// A type or an expression is SQL of its own, so it must not end the statement.
+fn fragment(text: &str) -> Result<&str, Refusal> {
+    let text = text.trim();
+    if text.contains(';') || text.contains("--") || text.contains("/*") {
+        return Err("objects.refused.type");
+    }
+    Ok(text)
+}
+
+/// The statement for what belongs to the table or view called `relation`.
+fn child_statement(
+    object: &ObjectRef,
+    relation: &str,
+    action: Action,
+    fields: &[String],
+) -> Result<String, Refusal> {
+    use ObjectKind as Kind;
+    let schema = quote(&object.schema);
+    let table = format!("{schema}.{}", quote(relation));
+    let name = quote(&object.name);
+    let keyword = match object.kind {
+        Kind::Column => "COLUMN",
+        Kind::Key => "CONSTRAINT",
+        Kind::Index => "INDEX",
+        Kind::Trigger => "TRIGGER",
+        Kind::Rule => "RULE",
+        Kind::Policy => "POLICY",
+        _ => return Err("objects.refused.unread"),
+    };
+    Ok(match (action, object.kind) {
+        (Action::Rename, kind) => {
+            let new = quote(filled(fields, 0)?);
+            match kind {
+                Kind::Column | Kind::Key => {
+                    format!("ALTER TABLE {table} RENAME {keyword} {name} TO {new}")
+                }
+                Kind::Index => format!("ALTER INDEX {schema}.{name} RENAME TO {new}"),
+                _ => format!("ALTER {keyword} {name} ON {table} RENAME TO {new}"),
+            }
+        }
+        (Action::Comment, kind) => {
+            let comment = fields.first().map(String::as_str).unwrap_or_default();
+            let comment = if comment.is_empty() {
+                "NULL".to_owned()
+            } else {
+                literal(comment)
+            };
+            let target = match kind {
+                Kind::Column => format!("{table}.{name}"),
+                Kind::Index => format!("{schema}.{name}"),
+                _ => format!("{name} ON {table}"),
+            };
+            format!("COMMENT ON {keyword} {target} IS {comment}")
+        }
+        (Action::Type, Kind::Column) => {
+            let data_type = fragment(filled(fields, 0)?)?;
+            format!("ALTER TABLE {table} ALTER COLUMN {name} TYPE {data_type}")
+        }
+        (Action::Default, Kind::Column) => {
+            match fragment(fields.first().map(String::as_str).unwrap_or_default())? {
+                "" => format!("ALTER TABLE {table} ALTER COLUMN {name} DROP DEFAULT"),
+                value => format!("ALTER TABLE {table} ALTER COLUMN {name} SET DEFAULT {value}"),
+            }
+        }
+        (Action::SetNotNull, Kind::Column) => {
+            format!("ALTER TABLE {table} ALTER COLUMN {name} SET NOT NULL")
+        }
+        (Action::DropNotNull, Kind::Column) => {
+            format!("ALTER TABLE {table} ALTER COLUMN {name} DROP NOT NULL")
+        }
+        (Action::Enable, Kind::Trigger) => format!("ALTER TABLE {table} ENABLE TRIGGER {name}"),
+        (Action::Disable, Kind::Trigger) => format!("ALTER TABLE {table} DISABLE TRIGGER {name}"),
+        (Action::Drop, Kind::Column | Kind::Key) => {
+            format!("ALTER TABLE {table} DROP {keyword} {name}")
+        }
+        (Action::Drop, Kind::Index) => format!("DROP INDEX {schema}.{name}"),
+        (Action::Drop, _) => format!("DROP {keyword} {name} ON {table}"),
+        _ => return Err("objects.refused.unread"),
     })
 }

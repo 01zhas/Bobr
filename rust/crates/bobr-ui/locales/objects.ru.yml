@@ -92,3 +92,15 @@ objects.compare.too_big: Объектов слишком много для ср�
 objects.compare.gone: Объекта больше нет. Обновите навигатор
 objects.compare.cancelled: Сравнение остановлено
 objects.compare.select: Выберите два или больше объектов в открытых подключениях PostgreSQL
+objects.action.owner: "Сменить владельца"
+objects.action.type: "Сменить тип"
+objects.action.default: "По умолчанию"
+objects.action.set_not_null: "Запретить NULL"
+objects.action.drop_not_null: "Разрешить NULL"
+objects.action.truncate: "Очистить"
+objects.action.vacuum: "Vacuum"
+objects.action.analyze: "Analyze"
+objects.action.refresh: "Обновить данные"
+objects.action.enable: "Включить"
+objects.action.disable: "Отключить"
+objects.field.default: "Значение по умолчанию"

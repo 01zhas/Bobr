@@ -535,3 +535,70 @@ fn a_schema_is_compared_without_running_anything(cx: &mut TestAppContext) {
     assert!(text.contains("-- No differences."), "{text}");
     assert!(source.applied.lock().unwrap().is_empty());
 }
+
+#[test]
+fn a_column_and_what_hangs_on_a_table_are_changed_on_their_table() {
+    let child = |kind, name: &str| {
+        ObjectRef::new(kind, "public", name).under(Segment::new(ObjectKind::Table, "orders"))
+    };
+    let made = |object: &ObjectRef, type_name: &str, action, fields: &[&str]| {
+        let fields: Vec<String> = fields.iter().map(|field| (*field).to_owned()).collect();
+        assert!(
+            Action::of(object, type_name).contains(&action),
+            "{action:?}"
+        );
+        statement(object, type_name, action, &fields).unwrap()
+    };
+    let column = child(ObjectKind::Column, "Note");
+    let trigger = child(ObjectKind::Trigger, "audit");
+    let index = child(ObjectKind::Index, "orders_day");
+    let key = child(ObjectKind::Key, "orders_pkey");
+    let matview = ObjectRef::new(ObjectKind::View, "public", "totals");
+    assert_eq!(
+        [
+            made(&column, "", Action::Type, &["varchar(10)"]),
+            made(&column, "", Action::Default, &["'new'"]),
+            made(&column, "", Action::Default, &[""]),
+            made(&column, "", Action::SetNotNull, &[]),
+            made(&column, "", Action::DropNotNull, &[]),
+            made(&column, "", Action::Comment, &["it's"]),
+            made(&column, "", Action::Rename, &["Text"]),
+            made(&column, "", Action::Drop, &[]),
+            made(&trigger, "", Action::Disable, &[]),
+            made(&trigger, "", Action::Rename, &["log"]),
+            made(&trigger, "", Action::Drop, &[]),
+            made(&index, "", Action::Rename, &["orders_by_day"]),
+            made(&index, "", Action::Drop, &[]),
+            made(&key, "", Action::Comment, &[""]),
+            made(&key, "", Action::Drop, &[]),
+            made(&table(), "TABLE", Action::Owner, &["ann"]),
+            made(&table(), "TABLE", Action::Vacuum, &[]),
+            made(&table(), "TABLE", Action::Truncate, &[]),
+            made(&matview, "MATERIALIZED VIEW", Action::Refresh, &[]),
+        ],
+        [
+            r#"ALTER TABLE "public"."orders" ALTER COLUMN "Note" TYPE varchar(10)"#,
+            r#"ALTER TABLE "public"."orders" ALTER COLUMN "Note" SET DEFAULT 'new'"#,
+            r#"ALTER TABLE "public"."orders" ALTER COLUMN "Note" DROP DEFAULT"#,
+            r#"ALTER TABLE "public"."orders" ALTER COLUMN "Note" SET NOT NULL"#,
+            r#"ALTER TABLE "public"."orders" ALTER COLUMN "Note" DROP NOT NULL"#,
+            r#"COMMENT ON COLUMN "public"."orders"."Note" IS E'it''s'"#,
+            r#"ALTER TABLE "public"."orders" RENAME COLUMN "Note" TO "Text""#,
+            r#"ALTER TABLE "public"."orders" DROP COLUMN "Note""#,
+            r#"ALTER TABLE "public"."orders" DISABLE TRIGGER "audit""#,
+            r#"ALTER TRIGGER "audit" ON "public"."orders" RENAME TO "log""#,
+            r#"DROP TRIGGER "audit" ON "public"."orders""#,
+            r#"ALTER INDEX "public"."orders_day" RENAME TO "orders_by_day""#,
+            r#"DROP INDEX "public"."orders_day""#,
+            r#"COMMENT ON CONSTRAINT "orders_pkey" ON "public"."orders" IS NULL"#,
+            r#"ALTER TABLE "public"."orders" DROP CONSTRAINT "orders_pkey""#,
+            r#"ALTER TABLE "public"."orders" OWNER TO "ann""#,
+            r#"VACUUM "public"."orders""#,
+            r#"TRUNCATE TABLE "public"."orders""#,
+            r#"REFRESH MATERIALIZED VIEW "public"."totals""#,
+        ]
+    );
+    let shut = ["1; drop table x".to_owned()];
+    assert!(statement(&column, "", Action::Default, &shut).is_err());
+    assert!(Action::Truncate.irreversible());
+}

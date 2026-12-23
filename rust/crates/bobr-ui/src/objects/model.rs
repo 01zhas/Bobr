@@ -11,6 +11,8 @@ pub struct ObjectRef {
     pub kind: ObjectKind,
     /// The database it was found in, when that is not the one of the connection.
     pub database: Option<String>,
+    /// The table or view of a column, constraint, index, trigger, rule or policy.
+    pub under: Option<Segment>,
 }
 
 impl ObjectRef {
@@ -20,7 +22,13 @@ impl ObjectRef {
             name: name.into(),
             kind,
             database: None,
+            under: None,
         }
+    }
+
+    pub fn under(mut self, relation: Segment) -> Self {
+        self.under = Some(relation);
+        self
     }
 
     pub fn in_database(mut self, database: Option<&str>) -> Self {
@@ -30,6 +38,10 @@ impl ObjectRef {
 
     /// The path of what the object is listed under: nothing, a schema or a wrapper.
     fn parent(&self) -> Vec<Segment> {
+        if let Some(relation) = &self.under {
+            let schema = Segment::new(ObjectKind::Schema, self.schema.as_str());
+            return vec![schema, relation.clone()];
+        }
         let above = match self.kind {
             ObjectKind::Schema
             | ObjectKind::Database

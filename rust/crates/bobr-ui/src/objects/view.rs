@@ -312,15 +312,24 @@ impl ObjectView {
     }
 
     fn actions(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let buttons = Action::of(self.object.kind).iter().map(|action| {
-            let action = *action;
-            Button::new(action.title())
-                .xsmall()
-                .ghost()
-                .label(tr(action.title()))
-                .on_click(cx.listener(move |this, _, window, cx| this.begin(action, window, cx)))
-        });
-        h_flex().px_2().gap_1().children(buttons).into_any_element()
+        let buttons = Action::of(&self.object, self.type_name())
+            .iter()
+            .map(|action| {
+                let action = *action;
+                Button::new(action.title())
+                    .xsmall()
+                    .ghost()
+                    .label(tr(action.title()))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.begin(action, window, cx)),
+                    )
+            });
+        h_flex()
+            .px_2()
+            .gap_1()
+            .flex_wrap()
+            .children(buttons)
+            .into_any_element()
     }
 
     fn form_view(&self, form: &Form, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
