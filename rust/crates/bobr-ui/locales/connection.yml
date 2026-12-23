@@ -32,6 +32,12 @@ connection.field.sslcert:
 connection.field.sslkey:
   en: "Client private key"
   ru: "Ключ клиента"
+connection.field.role:
+  en: "Session role"
+  ru: "Роль сеанса"
+connection.field.show_templates:
+  en: "Show template databases"
+  ru: "Показывать шаблонные базы"
 connection.save_password:
   en: "Save password"
   ru: "Сохранить пароль"

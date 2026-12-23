@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bobr_catalog::Request;
 use bobr_catalog::compare::{Name, Schema};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -17,7 +18,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global, Subscription, Window, div, px};
 
 use super::{
-    Action, Content, ObjectRef, Page, Sheet, Source, compare, key_columns, source_text, statement,
+    Action, Content, Matrix, ObjectRef, Page, Sheet, Source, compare, key_columns, source_text,
+    statement,
 };
 use crate::components::icon;
 use crate::i18n::tr;
@@ -108,6 +110,8 @@ pub struct ObjectView {
     page: Page,
     /// The pages read since the last refresh.
     pages: HashMap<Page, Content>,
+    /// The roles of the server, for the rows of the matrix of rights.
+    roles: Vec<String>,
     shown: Option<Shown>,
     /// Answers of reads which began before a refresh are dropped.
     generation: u64,
@@ -137,6 +141,7 @@ impl ObjectView {
             source,
             page,
             pages: HashMap::new(),
+            roles: Vec::new(),
             shown: None,
             generation: 0,
             form: None,
@@ -296,6 +301,73 @@ impl ObjectView {
     }
 
     /// Runs the statement of the preview.
+    /// The rights of the object by role, on the page of the privileges.
+    pub fn matrix(&self) -> Option<Matrix> {
+        match self.pages.get(&self.page) {
+            Some(Content::Rows { sheet, .. }) if self.page == Page::Privileges => {
+                Matrix::new(self.object.kind, sheet, &self.roles)
+            }
+            _ => None,
+        }
+    }
+
+    /// A click in the matrix: the form which gives the right, or takes it away, filled in.
+    pub fn toggle(&mut self, role: &str, right: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let matrix = self.matrix();
+        let held = matrix.is_some_and(|matrix| {
+            let at = matrix.rights.iter().position(|one| *one == right);
+            let row = matrix.roles.iter().find(|(name, _)| name == role);
+            at.zip(row)
+                .is_some_and(|(at, (_, cells))| cells[at].is_some())
+        });
+        let action = if held { Action::Revoke } else { Action::Grant };
+        self.begin(action, window, cx);
+        self.fill(0, right, window, cx);
+        self.fill(1, role, window, cx);
+    }
+
+    fn matrix_view(&self, matrix: Matrix, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let cell = |text: String| div().w(px(96.)).child(text);
+        let head = h_flex()
+            .child(div().w(px(160.)))
+            .children(matrix.rights.iter().map(|right| cell((*right).to_owned())));
+        let rows = matrix
+            .roles
+            .into_iter()
+            .enumerate()
+            .map(|(row, (role, cells))| {
+                let buttons = matrix.rights.iter().zip(cells).enumerate();
+                h_flex()
+                    .child(div().w(px(160.)).child(role.clone()))
+                    .children(buttons.map(|(at, (right, held))| {
+                        let role = role.clone();
+                        let label = match held {
+                            None => "·",
+                            Some(false) => "✓",
+                            Some(true) => "✓+",
+                        };
+                        div().w(px(96.)).child(
+                            Button::new(("right", row * matrix.rights.len() + at))
+                                .xsmall()
+                                .ghost()
+                                .label(label)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.toggle(&role, right, window, cx);
+                                })),
+                        )
+                    }))
+            });
+        v_flex()
+            .id("matrix")
+            .max_h(px(260.))
+            .overflow_y_scroll()
+            .p_2()
+            .text_xs()
+            .child(head)
+            .children(rows)
+            .into_any_element()
+    }
+
     pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(action) = self.form.as_ref().map(|form| form.action) else {
             return;
@@ -493,16 +565,31 @@ impl ObjectView {
                 }
                 _ => Vec::new(),
             };
-            (content, keys)
+            let roles = match page {
+                Page::Privileges if object.kind != bobr_catalog::ObjectKind::Role => {
+                    let request = Request::List(bobr_catalog::ObjectKind::Role);
+                    match Content::of(Page::Properties, source.load(Vec::new(), request)) {
+                        Content::Rows { sheet, .. } => {
+                            sheet.rows.into_iter().map(|row| row[0].clone()).collect()
+                        }
+                        _ => Vec::new(),
+                    }
+                }
+                _ => Vec::new(),
+            };
+            (content, keys, roles)
         });
         let generation = self.generation;
         cx.spawn_in(window, async move |this, cx| {
-            let (content, keys) = read.await;
+            let (content, keys, roles) = read.await;
             _ = this.update_in(cx, |this, window, cx| {
                 if this.generation != generation {
                     return;
                 }
                 this.pages.insert(page, content);
+                if page == Page::Privileges {
+                    this.roles = roles;
+                }
                 if this.page == page {
                     this.build(window, cx);
                     if let Some(Shown::Table(table)) = &this.shown {
@@ -687,6 +774,9 @@ impl Render for ObjectView {
                                 })),
                         ),
                 )
+            })
+            .when_some(self.matrix(), |view, matrix| {
+                view.child(self.matrix_view(matrix, cx))
             })
             .child(div().flex_1().min_h_0().child(self.body(cx)))
     }

@@ -194,6 +194,29 @@ pub(super) fn attributes(text: &str) -> Result<String, Refusal> {
     Ok(words.join(" "))
 }
 
+/// The rights an object of this kind can give, and the word which names it in `GRANT`.
+pub(super) fn rights(kind: ObjectKind) -> (&'static [&'static str], &'static str) {
+    use ObjectKind as Kind;
+    match kind {
+        Kind::Procedure | Kind::Aggregate => (&["EXECUTE"], "ROUTINE"),
+        Kind::Schema => (&["USAGE", "CREATE"], "SCHEMA"),
+        Kind::Database => (&["CONNECT", "CREATE", "TEMPORARY"], "DATABASE"),
+        Kind::Sequence => (&["USAGE", "SELECT", "UPDATE"], "SEQUENCE"),
+        _ => (
+            &[
+                "SELECT",
+                "INSERT",
+                "UPDATE",
+                "DELETE",
+                "TRUNCATE",
+                "REFERENCES",
+                "TRIGGER",
+            ],
+            "TABLE",
+        ),
+    }
+}
+
 /// The statement of `action` with the texts of its fields. `type_name` is the `type` property of
 /// the object as the provider reads it, such as `MATERIALIZED VIEW`.
 pub fn statement(
@@ -272,24 +295,7 @@ pub fn statement(
                 .split(',')
                 .map(|one| one.trim().to_ascii_uppercase())
                 .collect();
-            let (known, on): (&[&str], &str) = match object.kind {
-                Kind::Procedure | Kind::Aggregate => (&["EXECUTE"], "ROUTINE"),
-                Kind::Schema => (&["USAGE", "CREATE"], "SCHEMA"),
-                Kind::Database => (&["CONNECT", "CREATE", "TEMPORARY"], "DATABASE"),
-                Kind::Sequence => (&["USAGE", "SELECT", "UPDATE"], "SEQUENCE"),
-                _ => (
-                    &[
-                        "SELECT",
-                        "INSERT",
-                        "UPDATE",
-                        "DELETE",
-                        "TRUNCATE",
-                        "REFERENCES",
-                        "TRIGGER",
-                    ],
-                    "TABLE",
-                ),
-            };
+            let (known, on) = rights(object.kind);
             let all = asked == ["ALL"];
             if !all && !asked.iter().all(|one| known.contains(&one.as_str())) {
                 return Err("objects.refused.privilege");

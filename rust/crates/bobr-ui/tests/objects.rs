@@ -7,8 +7,8 @@ use bobr_catalog::{Answer, Object, ObjectKind, Request, Segment};
 use bobr_core::{Error, ErrorCode};
 use bobr_ui::layout::{self, MainWindow, data::Data};
 use bobr_ui::objects::{
-    Action, Content, ObjectRef, ObjectView, Page, Sheet, Source, compare, create, key_columns,
-    source_text, statement,
+    Action, Content, Matrix, ObjectRef, ObjectView, Page, Sheet, Source, compare, create,
+    key_columns, source_text, statement,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{Entity, TestAppContext, px, size};
@@ -709,4 +709,31 @@ fn several_rights_are_given_at_once_and_a_foreign_schema_is_imported() {
         statement(&server, "", Action::ImportSchema, &asked).unwrap(),
         r#"IMPORT FOREIGN SCHEMA "far" LIMIT TO ("a", "b") FROM SERVER "srv" INTO "public""#
     );
+}
+
+#[test]
+fn the_matrix_marks_the_rights_of_each_role() {
+    let sheet = Sheet {
+        columns: ["grantee", "privilege", "grantable", "column"]
+            .map(str::to_owned)
+            .to_vec(),
+        rows: [
+            ["ann", "SELECT", "true", ""],
+            ["ann", "INSERT", "false", ""],
+            ["bob", "UPDATE", "false", "price"],
+        ]
+        .map(|row| row.map(str::to_owned).to_vec())
+        .to_vec(),
+    };
+    let roles = ["cat".to_owned()];
+    let matrix = Matrix::new(ObjectKind::Table, &sheet, &roles).unwrap();
+    let of = |name: &str| {
+        let row = matrix.roles.iter().find(|(role, _)| role == name);
+        row.unwrap().1[..3].to_vec()
+    };
+    assert_eq!(of("ann"), [Some(true), Some(false), None]);
+    // a right on one column is not a right on the table
+    assert_eq!(of("bob"), [None, None, None]);
+    assert_eq!(of("cat"), of("PUBLIC"));
+    assert!(Matrix::new(ObjectKind::Role, &sheet, &roles).is_none());
 }

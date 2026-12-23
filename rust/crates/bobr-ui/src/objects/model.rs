@@ -1,5 +1,7 @@
 //! What the pages of an object show, without a window.
 
+use std::collections::BTreeMap;
+
 use bobr_catalog::{Answer, Object, ObjectKind, Request, Segment};
 use bobr_providers::pg::quote_identifier;
 
@@ -235,6 +237,54 @@ impl Content {
             }
         };
         Content::Rows { sheet, partial }
+    }
+}
+
+/// Who has which right on one object: a row for each role, a cell for each right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Matrix {
+    pub rights: &'static [&'static str],
+    /// `None` without the right, `Some(true)` when the role may give it to others.
+    pub roles: Vec<(String, Vec<Option<bool>>)>,
+}
+
+impl Matrix {
+    /// From the rows of the privileges page. `roles` are listed also when they have nothing,
+    /// except those of the server itself.
+    /// Rights on single columns are left out. `None` for a role, whose rows name objects.
+    pub fn new(kind: ObjectKind, sheet: &Sheet, roles: &[String]) -> Option<Self> {
+        if kind == ObjectKind::Role {
+            return None;
+        }
+        let at = |name: &str| sheet.columns.iter().position(|column| column == name);
+        let (grantee, right, grantable) = (at("grantee")?, at("privilege")?, at("grantable")?);
+        let column = at("column");
+        let rights = super::changes::rights(kind).0;
+        let mut found: BTreeMap<&str, Vec<Option<bool>>> = BTreeMap::new();
+        // the roles the server comes with are rows only when they have a right
+        let own = roles.iter().map(String::as_str);
+        let own = own.filter(|name| !name.starts_with("pg_"));
+        for name in own.chain(["PUBLIC"]) {
+            found.insert(name, vec![None; rights.len()]);
+        }
+        for row in &sheet.rows {
+            let cells = found
+                .entry(&row[grantee])
+                .or_insert_with(|| vec![None; rights.len()]);
+            if column.is_some_and(|column| !row[column].is_empty()) {
+                continue;
+            }
+            if let Some(cell) = rights.iter().position(|one| *one == row[right]) {
+                cells[cell] = Some(cells[cell] == Some(true) || row[grantable] == "true");
+            }
+        }
+        let roles = found.into_iter();
+        Some(Self {
+            rights,
+            roles: roles
+                .map(|(name, cells)| (name.to_owned(), cells))
+                .collect(),
+        })
     }
 }
 
