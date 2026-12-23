@@ -437,6 +437,10 @@ impl GridView {
             let grid = &mut state.delegate_mut().grid;
             let place = grid.neighbor(rows, columns);
             if extend {
+                // as in DBeaver a result starts on its first cell, which a range begins at
+                if grid.selection.is_none() {
+                    grid.select(Place { row: 0, column: 0 });
+                }
                 grid.extend(place);
             } else {
                 grid.select(place);
