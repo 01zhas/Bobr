@@ -165,7 +165,7 @@ struct Data {
 
 /// The rows of the grid which are drawn: the selected ones when the selection spans several,
 /// else all shown.
-pub(super) fn rows_of(grid: &Grid) -> (Vec<bobr_data::RowId>, bool) {
+pub(crate) fn rows_of(grid: &Grid) -> (Vec<bobr_data::RowId>, bool) {
     let selected: Vec<_> = grid
         .selection
         .as_ref()

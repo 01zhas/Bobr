@@ -41,6 +41,7 @@ icons! {
     "panel_metadata" => "org.jkiss.dbeaver.ui.editors.data/icons/panel_metadata.svg",
     "panel_grouping" => "org.jkiss.dbeaver.ui.editors.data/icons/panel_grouping.svg",
     "panel_references" => "org.jkiss.dbeaver.ui.editors.data/icons/panel_references.svg",
+    "panel_spatial" => "org.jkiss.dbeaver.ui/icons/browser.svg",
     "panel_chart" => "org.jkiss.dbeaver.ui/icons/chart/chart_line.svg",
     "panel_profile" => "org.jkiss.dbeaver.ui/icons/chart/chart_bar.svg",
     "column" => "org.jkiss.dbeaver.model/icons/tree/column.svg",

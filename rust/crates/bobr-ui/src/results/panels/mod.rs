@@ -25,6 +25,7 @@ use serde_json::{Value as Json, json};
 
 use super::ResultsView;
 use crate::components::icon;
+use crate::gis::panel::SpatialPanel;
 use crate::grid::{Grid, GridView};
 use crate::i18n::tr;
 use crate::layout::value::ValuePanel;
@@ -97,6 +98,12 @@ impl Default for Registry {
                 "results.panel.chart",
                 "panel_chart",
                 |view, _, cx| cx.new(|_| chart::ChartPanel::new(view)).into(),
+            ),
+            spec(
+                "spatial",
+                "results.panel.spatial",
+                "panel_spatial",
+                |view, _, cx| cx.new(|_| SpatialPanel::new(view)).into(),
             ),
         ])
     }
@@ -245,7 +252,7 @@ pub struct SideQuery {
     pub answer: Option<Result<Rows, String>>,
 }
 
-fn message(text: String, cx: &App) -> AnyElement {
+pub(crate) fn message(text: String, cx: &App) -> AnyElement {
     div()
         .p_2()
         .text_color(cx.theme().muted_foreground)
