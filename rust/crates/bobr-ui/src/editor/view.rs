@@ -35,7 +35,9 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, EventEmitter, KeyBinding, Task, Window, actions, div};
+use gpui_kit::{
+    App, Context, Entity, EventEmitter, Global, KeyBinding, Task, Window, actions, div,
+};
 
 use super::buffer::{Document, FileError, LARGE};
 use super::language::{self, Analyzer, LIMIT, Language, Provider, Source};
@@ -100,6 +102,13 @@ pub struct SqlEditor {
 
 impl EventEmitter<SqlEditorEvent> for SqlEditor {}
 
+/// Set when objects of a database were read again on request, so that open editors do not go on
+/// with what they read before.
+#[derive(Default)]
+pub struct MetadataRefreshed;
+
+impl Global for MetadataRefreshed {}
+
 fn hash(text: &Rope) -> (usize, u64) {
     let mut hasher = DefaultHasher::new();
     for chunk in text.chunks() {
@@ -135,6 +144,8 @@ impl SqlEditor {
         .detach();
         // the status line follows the cursor
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe_global::<MetadataRefreshed>(Self::metadata_changed)
+            .detach();
         let bookmarks = state.update(cx, |state, cx| {
             state.create_gutter_decorations_collection(Vec::new(), cx)
         });

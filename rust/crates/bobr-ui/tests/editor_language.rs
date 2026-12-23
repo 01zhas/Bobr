@@ -24,7 +24,7 @@ use bobr_catalog::{Answer, Catalog, ConnectionId, Load, Object, ObjectKind, Requ
 use bobr_sql::Dialect;
 use bobr_sql::completion::Session;
 use bobr_ui::editor::language::{Language, Source};
-use bobr_ui::editor::view::{SqlEditor, SqlEditorEvent};
+use bobr_ui::editor::view::{MetadataRefreshed, SqlEditor, SqlEditorEvent};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px, size};
 
@@ -280,4 +280,20 @@ fn unknown_names_are_marked_once_the_metadata_is_read(cx: &mut TestAppContext) {
     .expect("window");
     settle(cx);
     assert_eq!(messages(cx), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn a_refresh_reads_the_names_of_the_script_again(cx: &mut TestAppContext) {
+    let open = open(cx);
+    type_text(cx, &open, "select id from rhub_orders");
+    press(cx, &open, "escape");
+    open.asked.store(false, Ordering::Relaxed);
+    settle(cx);
+    // without a refresh the database is not asked again
+    assert!(!open.asked.load(Ordering::Relaxed));
+    cx.update(|cx| {
+        cx.default_global::<MetadataRefreshed>();
+    });
+    settle(cx);
+    assert!(open.asked.load(Ordering::Relaxed));
 }

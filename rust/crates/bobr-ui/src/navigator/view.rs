@@ -40,6 +40,7 @@ use super::{
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
+use crate::editor::view::MetadataRefreshed;
 use crate::generate::Generate;
 use crate::i18n::tr;
 use crate::layout::commands::NewConnection;
@@ -773,6 +774,7 @@ impl TreePanel {
             }
             cx.notify();
         });
+        cx.default_global::<MetadataRefreshed>();
         self.changed(cx);
     }
 
