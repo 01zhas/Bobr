@@ -113,6 +113,13 @@ impl Console {
         self.tabs.iter().find(|tab| tab.number == number)
     }
 
+    /// Name and type of each column of a tab of results.
+    pub(super) fn columns_of_tab(&self, number: usize) -> Vec<(String, String)> {
+        self.tab(number)
+            .map(|tab| tab.columns.clone())
+            .unwrap_or_default()
+    }
+
     /// The statement of a tab of results and the connection of its rows.
     pub(super) fn statement_of(&self, number: usize) -> Option<(Option<String>, u64)> {
         let tab = self.tab(number)?;

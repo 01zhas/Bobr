@@ -503,6 +503,28 @@ fn a_table_exported_to_csv_and_imported_is_the_same() {
                 AND at = '2026-01-02 03:04:05+05' AND amount = 12345678901234567890.000000001";
     assert_eq!(query(&mut target, same), [[Value::Int(250)]]);
 
+    // a table which the copy creates goes again when the rows do not go in
+    let twice = vec![vec![Value::Int(1)], vec![Value::Int(1)]];
+    let create = "CREATE TEMP TABLE made (id int8 PRIMARY KEY)".to_owned();
+    let made = Plan::copy(None, "made", &[column("id", "int8", 0)])
+        .unwrap()
+        .creating(create);
+    let report = import(
+        &mut Copied::new(&mut Rows(Some(twice))),
+        &made,
+        &Settings::default(),
+        &mut target,
+        &|| false,
+        &mut |_| {},
+    );
+    assert!(
+        matches!(report.end, End::Stopped { .. }),
+        "{:?}",
+        report.end
+    );
+    let absent = "SELECT to_regclass('pg_temp.made') IS NULL";
+    assert_eq!(query(&mut target, absent), [[Value::Bool(true)]]);
+
     // the keys are taken now: nothing is added
     let mut reader = CsvReader::new(file.as_slice(), options).unwrap();
     let report = import(
@@ -549,4 +571,21 @@ impl bobr_data::LobSource for NoLobs {
     fn read(&mut self, _: u64, _: u64, _: &mut [u8]) -> Result<usize, bobr_core::Error> {
         Ok(0)
     }
+}
+
+#[test]
+fn a_table_is_created_with_the_names_and_types_of_the_source() {
+    let column = |name: &str, type_name: &str| (name.to_owned(), type_name.to_owned());
+    let columns = [
+        column("id", "bigserial"),
+        column("a\"b", "_text"),
+        column("mood", "\"other\".\"mood\""),
+        column("odd", "x); drop table t; --"),
+    ];
+    assert_eq!(
+        bobr_transfer::database::create_table(Some("s"), "t", &columns).unwrap(),
+        "CREATE TABLE \"s\".\"t\" (\"id\" int8, \"a\"\"b\" _text, \
+         \"mood\" \"other\".\"mood\", \"odd\" \"x); drop table t; --\")"
+    );
+    assert!(bobr_transfer::database::create_table(None, "t", &[]).is_err());
 }

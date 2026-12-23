@@ -76,6 +76,7 @@ fn columns_of(
 fn copy_into(
     reserved: Reserved,
     table: &str,
+    create: Option<&(String, Vec<(String, String)>)>,
     source: &mut dyn bobr_transfer::Source,
     progress: &Progress,
 ) -> (String, Option<(u64, u64)>) {
@@ -85,15 +86,16 @@ fn copy_into(
         progress.cancel.load(std::sync::atomic::Ordering::Relaxed)
             || reserved.cancel.load(std::sync::atomic::Ordering::Relaxed)
     };
-    let (schema, name) = match table.split_once('.') {
-        Some((schema, name)) => (Some(schema), name),
-        None => (None, table),
-    };
+    let (schema, name) = export::split_name(table);
     let full = match schema {
         Some(schema) => format!("{}.{}", quoted(schema), quoted(name)),
         None => quoted(name),
     };
-    let plan = columns_of(&mut connection, &full).and_then(|found| {
+    let found = match create {
+        Some((_, columns)) => Ok(columns.clone()),
+        None => columns_of(&mut connection, &full),
+    };
+    let plan = found.and_then(|found| {
         let columns = source
             .columns()
             .iter()
@@ -110,7 +112,11 @@ fn copy_into(
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Plan::copy(schema, name, &columns).map_err(|error| error.to_string())
+        let plan = Plan::copy(schema, name, &columns).map_err(|error| error.to_string())?;
+        Ok(match create {
+            Some((statement, _)) => plan.creating(statement.clone()),
+            None => plan,
+        })
     });
     let report = match plan {
         Ok(plan) => {
@@ -161,6 +167,7 @@ impl MainWindow {
             schema: None,
             name: "export".to_owned(),
             targets: Vec::new(),
+            columns: self.console.columns_of_tab(number),
         };
         self.open_export(from, None, generation, window, cx);
     }
@@ -178,15 +185,21 @@ impl MainWindow {
         };
         let generation = active.generation;
         let table = format!("{}.{}", quoted(&object.schema), quoted(&object.name));
-        if !into {
-            let from = ExportFrom {
-                grid: None,
-                sql: Some(format!("SELECT * FROM {table}")),
-                more: false,
-                schema: Some(object.schema),
-                name: object.name,
-                targets: Vec::new(),
-            };
+        let select = format!("SELECT * FROM {table}");
+        let (schema, name) = (object.schema.clone(), object.name.clone());
+        let export = move |columns| ExportFrom {
+            grid: None,
+            sql: Some(select),
+            more: false,
+            schema: Some(schema),
+            name,
+            targets: Vec::new(),
+            columns,
+        };
+        // The types are read for a table which a copy creates
+        let others = connection::global(cx).read(cx).all().len() > 1;
+        if !into && !others {
+            let from = export(Vec::new());
             return self.open_export(from, object.database, generation, window, cx);
         }
         // Only a name which the statement can hold
@@ -212,6 +225,10 @@ impl MainWindow {
             _ = this.update_in(cx, |this, window, cx| {
                 this.release(generation, operation, cx);
                 match columns {
+                    Ok(columns) if !into => {
+                        let from = export(columns);
+                        this.open_export(from, object.database, generation, window, cx);
+                    }
                     Ok(columns) => {
                         let table = IntoTable {
                             schema: object.schema,
@@ -306,8 +323,8 @@ impl MainWindow {
         form.update(cx, |form, cx| form.started(progress.clone(), cx));
         let task = cx.background_spawn(async move {
             match (&job.format, target) {
-                (export::Written::Table { table, .. }, Some(target)) => {
-                    copy_into(target, table, &mut rows, &progress)
+                (export::Written::Table { table, create, .. }, Some(target)) => {
+                    copy_into(target, table, create.as_ref(), &mut rows, &progress)
                 }
                 _ => (export::write(&job, &mut rows, &progress), None),
             }
@@ -374,8 +391,10 @@ impl MainWindow {
                         context.json_columns = query.json.clone();
                     }
                     let report = match (&job.format, target) {
-                        (export::Written::Table { table, .. }, Some(target)) => {
-                            let (report, after) = copy_into(target, table, &mut query, &progress);
+                        (export::Written::Table { table, create, .. }, Some(target)) => {
+                            let create = create.as_ref();
+                            let (report, after) =
+                                copy_into(target, table, create, &mut query, &progress);
                             held = after;
                             report
                         }

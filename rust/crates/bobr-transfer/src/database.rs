@@ -231,6 +231,8 @@ pub struct Plan {
     columns: Vec<(usize, Kind)>,
     /// An empty value is itself, not NULL: the source tells the two apart.
     exact: bool,
+    /// The statement which creates the table, in the transaction of the rows.
+    create: Option<String>,
 }
 
 impl Plan {
@@ -284,7 +286,15 @@ impl Plan {
             ),
             columns: kinds,
             exact,
+            create: None,
         })
+    }
+
+    /// The table is created first, by this statement. A failure before the first commit takes
+    /// the table back too.
+    pub fn creating(mut self, statement: String) -> Self {
+        self.create = Some(statement);
+        self
     }
 
     /// The values of a record in parentheses.
@@ -314,6 +324,55 @@ impl Plan {
         row.push(')');
         Ok(row)
     }
+}
+
+/// A type of a column as `CREATE TABLE` takes it. The names are those of the metadata of
+/// PostgreSQL JDBC; one which is not a plain word is quoted, so that it stays one name.
+fn type_in_ddl(name: &str) -> Result<String, Error> {
+    Ok(match name {
+        // a copy must not create sequences of its own
+        "smallserial" => "int2".to_owned(),
+        "serial" => "int4".to_owned(),
+        "bigserial" => "int8".to_owned(),
+        name if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => {
+            name.to_owned()
+        }
+        // `"schema"."type"`, as the driver writes a type outside the search path
+        name if name.len() > 1
+            && name.starts_with('"')
+            && name.ends_with('"')
+            && name[1..name.len() - 1]
+                .split("\".\"")
+                .all(|part| !part.contains('"')) =>
+        {
+            name.to_owned()
+        }
+        name => quoted(name)?,
+    })
+}
+
+/// The statement which creates a table with columns of these names and types.
+pub fn create_table(
+    schema: Option<&str>,
+    table: &str,
+    columns: &[(String, String)],
+) -> Result<String, Error> {
+    if columns.is_empty() {
+        return Err(invalid("No column is chosen"));
+    }
+    let columns = columns
+        .iter()
+        .map(|(name, type_name)| Ok(format!("{} {}", quoted(name)?, type_in_ddl(type_name)?)))
+        .collect::<Result<Vec<_>, Error>>()?;
+    let schema = match schema {
+        Some(schema) => format!("{}.", quoted(schema)?),
+        None => String::new(),
+    };
+    Ok(format!(
+        "CREATE TABLE {schema}{} ({})",
+        quoted(table)?,
+        columns.join(", ")
+    ))
 }
 
 /// How the sending of a batch ended, when not with its rows written.
@@ -402,6 +461,10 @@ pub fn import(
         .target
         .transaction(Transaction::AutoCommit(false))
         .map_err(Halt::from)
+        .and_then(|()| match &plan.create {
+            Some(create) => run.statement(create, None),
+            None => Ok(()),
+        })
         .and_then(|()| rows(&mut run, reader, plan, settings, progress));
     let began = run.lines;
     let (first_line, last_line) = began.unwrap_or((0, 0));

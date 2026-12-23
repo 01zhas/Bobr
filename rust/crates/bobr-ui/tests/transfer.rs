@@ -266,6 +266,49 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
         ),
     );
     assert_eq!(rows(cx), ["[Int(0)]"]);
+    // A table which is not there is created by the statement the dialog shows
+    let made = format!("{copy}_made");
+    script(cx, "select * from src order by id;");
+    emit(cx, &main, ResultsEvent::Export);
+    let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
+    cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+            form.choose_table("other", &format!("public.{made}"), window, cx);
+            form.set_create(true, cx);
+            form.set_scope(Scope::Query, cx);
+            form.start(cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let report = cx.update(|cx| form.read(cx).report().map(str::to_owned));
+    assert!(
+        report.as_deref().is_some_and(|r| r.contains("2501")),
+        "{report:?}"
+    );
+    cx.update_window(window, |_, window, cx| {
+        gpui_kit::component::WindowExt::close_dialog(window, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    script(
+        cx,
+        &format!(
+            "select count(*) from ((table src except table {made}) union all \
+             (table {made} except table src)) d;"
+        ),
+    );
+    assert_eq!(rows(cx), ["[Int(0)]"]);
+    script(cx, &format!("drop table {made};"));
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_action(
+            Box::new(gpui_kit::base::actions::Confirm { secondary: false }),
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+
     // dropping a table asks first
     script(cx, &format!("drop table {copy};"));
     cx.update_window(window, |_, window, cx| {

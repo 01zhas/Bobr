@@ -180,6 +180,7 @@ transfer.database: "Таблица базы"
 transfer.connection: "Подключение"
 transfer.table: "Таблица (схема.имя)"
 transfer.no_column: "В таблице нет колонки"
+transfer.create: "Создать таблицу этим оператором"
 navigator.compare: Сравнить...
 transfer.step: "Шаг"
 transfer.back: "Назад"

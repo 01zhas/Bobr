@@ -228,6 +228,9 @@ pub enum Written {
         connection: u64,
         /// `table` or `schema.table`, with the names as the database has them.
         table: String,
+        /// The statement which creates it first, as the dialog showed it, and the name and
+        /// type of each column of the source.
+        create: Option<(String, Vec<(String, String)>)>,
     },
     Other {
         kind: Kind,
@@ -298,6 +301,14 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
     }
 }
 
+/// `table` or `schema.table` as the two names.
+pub fn split_name(table: &str) -> (Option<&str>, &str) {
+    match table.split_once('.') {
+        Some((schema, name)) => (Some(schema), name),
+        None => (None, table),
+    }
+}
+
 /// The formats of the dialog: CSV, TSV and those of [`Kind`].
 fn format_name(at: usize) -> &'static str {
     match at {
@@ -356,6 +367,9 @@ pub struct ExportForm {
     targets: Vec<(u64, String)>,
     target: usize,
     table: Entity<InputState>,
+    /// Name and type of each column of the source.
+    types: Vec<(String, String)>,
+    create: bool,
     step: usize,
     /// The schema and name of the exported table, for the formats which write them.
     schema: Option<String>,
@@ -401,6 +415,8 @@ pub struct ExportFrom {
     pub name: String,
     /// Generation and name of the other open connections.
     pub targets: Vec<(u64, String)>,
+    /// Name and type of each column, when they are known.
+    pub columns: Vec<(String, String)>,
 }
 
 impl ExportForm {
@@ -460,6 +476,8 @@ impl ExportForm {
             targets: from.targets,
             target: 0,
             table,
+            types: from.columns,
+            create: false,
             step: 0,
             schema: from.schema,
             name: from.name,
@@ -662,6 +680,34 @@ impl ExportForm {
             .update(cx, |input, cx| input.set_value(table, window, cx));
     }
 
+    /// Whether the table is to be created: the confirmation of the statement below it.
+    pub fn set_create(&mut self, create: bool, cx: &mut Context<Self>) {
+        self.create = create;
+        cx.notify();
+    }
+
+    /// The typed table and the statement which creates it, with the columns of the rows which
+    /// the copy takes.
+    fn creation(&self, cx: &gpui_kit::App) -> Result<(String, Vec<(String, String)>), String> {
+        let table = self.table.read(cx).value().trim().to_owned();
+        let taken = match (&self.grid, self.scope) {
+            (Some(grid), Scope::Loaded | Scope::Selection) => {
+                let grid = &grid.read(cx).state.read(cx).delegate().grid;
+                let rows = snapshot(grid, self.scope == Scope::Selection).map_err(tr)?;
+                let taken = rows.columns.iter();
+                taken
+                    .filter_map(|c| self.types.iter().find(|(name, _)| *name == c.name))
+                    .cloned()
+                    .collect()
+            }
+            _ => self.types.clone(),
+        };
+        let (schema, name) = split_name(&table);
+        let statement = bobr_transfer::database::create_table(schema, name, &taken)
+            .map_err(|error| error.to_string())?;
+        Ok((statement, taken))
+    }
+
     /// Checks the settings and asks the window to run them.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.state, State::Editing) {
@@ -675,10 +721,18 @@ impl ExportForm {
             if table.is_empty() {
                 return self.finished(tr("transfer.no_table"), cx);
             }
+            let create = match self.create.then(|| self.creation(cx)).transpose() {
+                Ok(create) => create,
+                Err(message) => return self.finished(message, cx),
+            };
             cx.emit(ExportRequested(ExportJob {
                 scope: self.scope,
                 path: PathBuf::new(),
-                format: Written::Table { connection, table },
+                format: Written::Table {
+                    connection,
+                    table,
+                    create,
+                },
                 files: Options::default(),
             }));
             return;
@@ -842,10 +896,28 @@ impl Render for ExportForm {
                             this.clone(),
                             |this: &mut Self, at, _| this.target = at,
                         );
+                        let statement = self.create.then(|| match self.creation(cx) {
+                            Ok((statement, _)) => statement,
+                            Err(message) => message,
+                        });
                         v_flex()
                             .gap_2()
                             .child(row(tr("transfer.connection"), connection))
                             .child(row(tr("transfer.table"), Input::new(&self.table)))
+                            .child(flag(
+                                "create".into(),
+                                "transfer.create",
+                                self.create,
+                                |t, on| t.create = on,
+                            ))
+                            .children(statement.map(|text| {
+                                div()
+                                    .id("ddl")
+                                    .text_xs()
+                                    .max_h(gpui_kit::px(120.))
+                                    .overflow_y_scroll()
+                                    .child(text)
+                            }))
                     }))
                     .children(template.filter(|_| self.format != TABLE))
             }
