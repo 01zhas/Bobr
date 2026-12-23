@@ -34,6 +34,7 @@ pub struct Column {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Text,
+    /// Hex. An empty cell is NULL.
     Binary,
     /// An empty cell is NULL.
     Other,
@@ -193,8 +194,8 @@ impl Plan {
             let cell = record.cells.get(source).and_then(Option::as_deref);
             let value = match (cell, kind) {
                 (None, _) => Value::Null,
-                (Some(""), Kind::Binary) => Value::Bytes(Vec::new()),
-                (Some(""), Kind::Other) => Value::Null,
+                // the export writes NULL and empty bytes alike; NULL is the usual one
+                (Some(""), Kind::Binary | Kind::Other) => Value::Null,
                 (Some(hex), Kind::Binary) => Value::parse_hex(hex).map_err(|e| e.to_string())?,
                 (Some(text), _) => Value::Text(text.to_owned()),
             };

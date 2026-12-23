@@ -1,0 +1,358 @@
+//! Opening the export and import dialogs and running what they ask for.
+//!
+//! A job which needs the database holds the session of the connection, like a statement of a
+//! script, and the Cancel of the toolbar stops it as well.
+
+use bobr_data::Value;
+use bobr_data::changes::{Dialect, literal};
+use bobr_jdbc::execution::{Event, Transaction};
+use bobr_jdbc::script::Connection as Statements;
+use bobr_jdbc::supervisor::Session;
+use bobr_sql::analysis::Grammar;
+use bobr_sql::script::Outcome;
+use bobr_transfer::database::Target;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, Entity, Window, px};
+
+use super::MainWindow;
+use super::console::Reserved;
+use crate::connection;
+use crate::i18n::tr;
+use crate::objects::ObjectRef;
+use crate::transfer::export::{
+    self, ExportForm, ExportFrom, ExportJob, ExportRequested, Scope, repeatable,
+};
+use crate::transfer::import::{self, ImportForm, ImportJob, ImportRequested, IntoTable};
+use crate::transfer::{Job, Progress};
+
+/// Rows of one page of a statement which is run for a transfer.
+const PAGE_ROWS: u64 = 1000;
+
+/// The session of the database, and whether it commits by itself. Another database than that of
+/// the connection has a session of its own, which the user does not switch to manual commit.
+fn session_of(reserved: &Reserved, database: Option<&str>) -> Result<(Session, bool), String> {
+    let session = reserved.active.session_of(database)?;
+    Ok((session, database.is_some() || reserved.auto_commit))
+}
+
+fn statements(reserved: &Reserved, session: Session) -> Statements<'_> {
+    Statements {
+        worker: &reserved.active.worker,
+        session,
+        generation: reserved.active.generation,
+        operation: reserved.operation,
+        grammar: Grammar::PostgreSql,
+        page_rows: PAGE_ROWS,
+    }
+}
+
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// Name and type of each column of the table.
+fn columns_of(
+    connection: &mut Statements<'_>,
+    table: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let mut columns = Vec::new();
+    let sql = format!("SELECT * FROM {table} LIMIT 0");
+    let outcome = connection.execute(&sql, &|| false, &mut |event| {
+        if let Event::Columns(found) = event {
+            columns = found.into_iter().map(|c| (c.name, c.type_name)).collect();
+        }
+    });
+    match outcome {
+        Outcome::Completed { .. } if !columns.is_empty() => Ok(columns),
+        Outcome::Failed(failure) => Err(failure.message),
+        Outcome::Unknown(message) => Err(message),
+        _ => Err(tr("transfer.no_table")),
+    }
+}
+
+impl MainWindow {
+    /// "Export data" of the tab of results.
+    pub(super) fn export_rows(
+        &mut self,
+        number: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(grid), Some((sql, generation))) = (
+            self.console.grid_of(number),
+            self.console.statement_of(number),
+        ) else {
+            return;
+        };
+        let more = grid.read(cx).state.read(cx).delegate().more;
+        let from = ExportFrom {
+            grid: Some(grid),
+            sql: sql.filter(|sql| repeatable(sql)),
+            more,
+            name: "export".to_owned(),
+        };
+        self.open_export(from, None, generation, window, cx);
+    }
+
+    /// "Export data" or "Import data" of a table of the navigator.
+    pub fn transfer_table(
+        &mut self,
+        object: ObjectRef,
+        into: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = connection::active(cx) else {
+            return;
+        };
+        let generation = active.generation;
+        let table = format!("{}.{}", quoted(&object.schema), quoted(&object.name));
+        if !into {
+            let from = ExportFrom {
+                grid: None,
+                sql: Some(format!("SELECT * FROM {table}")),
+                more: false,
+                name: object.name,
+            };
+            return self.open_export(from, object.database, generation, window, cx);
+        }
+        // Only a name which the statement can hold
+        if literal(&Value::Text(table.clone()), Dialect::Postgres).is_none() {
+            return;
+        }
+        let Some(reserved) = self.reserve(generation, window, cx) else {
+            return;
+        };
+        let database = object.database.clone();
+        let task = cx.background_spawn(async move {
+            match session_of(&reserved, database.as_deref()) {
+                Ok((session, _)) => {
+                    let mut connection = statements(&reserved, session);
+                    let columns = columns_of(&mut connection, &table);
+                    (columns, connection.operation)
+                }
+                Err(message) => (Err(message), reserved.operation),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (columns, operation) = task.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                this.release(generation, operation, cx);
+                match columns {
+                    Ok(columns) => {
+                        let table = IntoTable {
+                            schema: object.schema,
+                            name: object.name,
+                            columns,
+                        };
+                        this.open_import(table, object.database, generation, window, cx);
+                    }
+                    Err(message) => this.report(message, window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_export(
+        &mut self,
+        from: ExportFrom,
+        database: Option<String>,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = Self::data(cx).root().to_owned();
+        let (grid, sql) = (from.grid.clone(), from.sql.clone());
+        let form = cx.new(|cx| ExportForm::new(&root, from, window, cx));
+        cx.subscribe_in(&form, window, move |this, form, event, window, cx| {
+            let ExportRequested(job) = event;
+            match (job.scope, &sql, &grid) {
+                (Scope::Query, Some(sql), _) => {
+                    let target = (database.clone(), generation);
+                    this.export_query(form, job.clone(), sql.clone(), target, window, cx);
+                }
+                (scope, _, Some(grid)) => {
+                    let delegate = grid.read(cx).state.read(cx).delegate();
+                    let selection = scope == Scope::Selection;
+                    match export::snapshot(&delegate.grid, selection) {
+                        Ok(rows) => this.export_copy(form, job.clone(), rows, window, cx),
+                        Err(key) => form.update(cx, |form, cx| form.finished(tr(key), cx)),
+                    }
+                }
+                _ => {}
+            }
+        })
+        .detach();
+        self.exporting = Some(form.downgrade());
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title(tr("results.export"))
+                .w(px(620.))
+                .child(form.clone())
+        });
+    }
+
+    fn export_copy(
+        &mut self,
+        form: &Entity<ExportForm>,
+        job: ExportJob,
+        mut rows: export::Snapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let progress = Progress::default();
+        form.update(cx, |form, cx| form.started(progress.clone(), cx));
+        let task = cx.background_spawn(async move { export::write(&job, &mut rows, &progress) });
+        let form = form.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let report = task.await;
+            _ = this.update(cx, |this, cx| {
+                this.log(report.clone(), cx);
+                form.update(cx, |form, cx| form.finished(report, cx));
+            });
+        })
+        .detach();
+    }
+
+    fn export_query(
+        &mut self,
+        form: &Entity<ExportForm>,
+        job: ExportJob,
+        sql: String,
+        (database, generation): (Option<String>, u64),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(reserved) = self.reserve(generation, window, cx) else {
+            return;
+        };
+        let progress = Progress {
+            cancel: reserved.cancel.clone(),
+            ..Progress::default()
+        };
+        form.update(cx, |form, cx| form.started(progress.clone(), cx));
+        let task = cx.background_spawn(async move {
+            let cancel = progress.cancel.clone();
+            let canceled = move || cancel.load(std::sync::atomic::Ordering::Relaxed);
+            let (session, auto_commit) = match session_of(&reserved, database.as_deref()) {
+                Ok(session) => session,
+                Err(message) => return (message, reserved.operation),
+            };
+            let mut connection = statements(&reserved, session);
+            // With auto commit the driver of PostgreSQL reads the whole result at once; in a
+            // transaction it reads page by page.
+            if auto_commit
+                && let Err(fault) = connection.transaction(Transaction::AutoCommit(false))
+            {
+                return (format!("{fault:?}"), connection.operation);
+            }
+            let mut report = match export::Query::start(&mut connection, sql, &canceled) {
+                Ok(mut query) => {
+                    let report = export::write(&job, &mut query, &progress);
+                    query.close();
+                    report
+                }
+                Err(error) => error.to_string(),
+            };
+            if auto_commit && let Err(fault) = connection.transaction(Transaction::AutoCommit(true))
+            {
+                report = format!("{report}\n{fault:?}");
+            }
+            (report, connection.operation)
+        });
+        let form = form.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let (report, operation) = task.await;
+            _ = this.update(cx, |this, cx| {
+                this.release(generation, operation, cx);
+                this.log(report.clone(), cx);
+                form.update(cx, |form, cx| form.finished(report, cx));
+            });
+        })
+        .detach();
+    }
+
+    fn open_import(
+        &mut self,
+        table: IntoTable,
+        database: Option<String>,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = Self::data(cx).root().to_owned();
+        let form = cx.new(|cx| ImportForm::new(&root, table, window, cx));
+        cx.subscribe_in(&form, window, move |this, form, event, window, cx| {
+            let ImportRequested(job) = event;
+            let target = (database.clone(), generation);
+            this.import_rows(form, job.clone(), target, window, cx);
+        })
+        .detach();
+        self.importing = Some(form.downgrade());
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title(tr("transfer.import_title"))
+                .w(px(620.))
+                .child(form.clone())
+        });
+    }
+
+    fn import_rows(
+        &mut self,
+        form: &Entity<ImportForm>,
+        job: ImportJob,
+        (database, generation): (Option<String>, u64),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active = connection::global(cx).read(cx).of(generation);
+        // The import commits on its own, which would end the transaction of the user
+        if self.held(active, window, cx) {
+            return;
+        }
+        let Some(reserved) = self.reserve(generation, window, cx) else {
+            return;
+        };
+        let progress = Progress {
+            cancel: reserved.cancel.clone(),
+            ..Progress::default()
+        };
+        form.update(cx, |form, cx| form.started(progress.clone(), cx));
+        let task = cx.background_spawn(async move {
+            let (session, auto_commit) = match session_of(&reserved, database.as_deref()) {
+                Ok(session) => session,
+                Err(message) => return (message, reserved.operation),
+            };
+            let mut connection = statements(&reserved, session);
+            let mut report = import::write(&job, &mut connection, &progress);
+            if !auto_commit
+                && let Err(fault) = connection.transaction(Transaction::AutoCommit(false))
+            {
+                report = format!("{report}\n{fault:?}");
+            }
+            (report, connection.operation)
+        });
+        let form = form.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let (report, operation) = task.await;
+            _ = this.update(cx, |this, cx| {
+                this.release(generation, operation, cx);
+                this.log(report.clone(), cx);
+                form.update(cx, |form, cx| form.finished(report, cx));
+            });
+        })
+        .detach();
+    }
+
+    /// The export dialog which is open, for the tests.
+    pub fn export_form(&self) -> Option<Entity<ExportForm>> {
+        self.exporting.as_ref()?.upgrade()
+    }
+
+    /// The import dialog which is open, for the tests.
+    pub fn import_form(&self) -> Option<Entity<ImportForm>> {
+        self.importing.as_ref()?.upgrade()
+    }
+}

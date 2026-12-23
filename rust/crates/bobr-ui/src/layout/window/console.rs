@@ -106,6 +106,21 @@ impl Console {
     fn tab(&self, number: usize) -> Option<&Tab> {
         self.tabs.iter().find(|tab| tab.number == number)
     }
+
+    /// The statement of a tab of results and the connection of its rows.
+    pub(super) fn statement_of(&self, number: usize) -> Option<(Option<String>, u64)> {
+        let tab = self.tab(number)?;
+        Some((tab.sql.clone(), tab.generation))
+    }
+}
+
+/// A connection which is held for a job outside a script.
+pub(super) struct Reserved {
+    pub active: Arc<Active>,
+    /// The number of the last statement sent.
+    pub operation: u64,
+    pub cancel: Arc<AtomicBool>,
+    pub auto_commit: bool,
 }
 
 /// How one connection commits and what runs on it.
@@ -501,7 +516,7 @@ impl MainWindow {
     }
 
     /// An open transaction is not dropped by itself.
-    fn held(
+    pub(super) fn held(
         &mut self,
         active: Option<Arc<Active>>,
         window: &mut Window,
@@ -512,6 +527,40 @@ impl MainWindow {
             self.report(tr("console.commit_first"), window, cx);
         }
         held
+    }
+
+    /// Holds the connection for a job, until [`Self::release`]. An open result is closed.
+    pub(super) fn reserve(
+        &mut self,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Reserved> {
+        let Some(active) = connection::global(cx).read(cx).of(generation) else {
+            self.report(tr("console.no_profile"), window, cx);
+            return None;
+        };
+        if self.busy_on(Some(generation), window, cx) {
+            return None;
+        }
+        self.drop_result(generation, cx);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let session = self.console.session(generation);
+        session.running = Some(cancel.clone());
+        cx.notify();
+        Some(Reserved {
+            active,
+            operation: session.operation,
+            cancel,
+            auto_commit: session.auto_commit,
+        })
+    }
+
+    pub(super) fn release(&mut self, generation: u64, operation: u64, cx: &mut Context<Self>) {
+        let session = self.console.session(generation);
+        session.operation = operation;
+        session.running = None;
+        cx.notify();
     }
 
     pub(super) fn connect(&mut self, _: &Connect, window: &mut Window, cx: &mut Context<Self>) {

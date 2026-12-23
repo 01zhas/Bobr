@@ -31,9 +31,9 @@ use super::model::{
     Catalogs, FILE_FOLDERS, List, Node, Note, Row, Snapshot, Tree, View, moved_node,
 };
 use super::{
-    CONTEXT, CollapseRow, CopyName, DeleteRows, DisconnectRow, EditConnection, ExpandRow, MoveRow,
-    NewObject, OpenProperties, OpenRow, RefreshRow, RenameRow, SearchObjects, SelectDown, SelectUp,
-    ToggleFavorite,
+    CONTEXT, CollapseRow, CopyName, DeleteRows, DisconnectRow, EditConnection, ExpandRow,
+    ExportRows, ImportRows, MoveRow, NewObject, OpenProperties, OpenRow, RefreshRow, RenameRow,
+    SearchObjects, SelectDown, SelectUp, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -535,6 +535,25 @@ impl TreePanel {
         });
     }
 
+    /// Export of the rows of the table under the cursor, or import into it. A view has no
+    /// import.
+    fn transfer(&mut self, into: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Node::Object { path, .. }) = &self.tree.cursor else {
+            return;
+        };
+        let Some(object) = object_of(path) else {
+            return;
+        };
+        let fits = match object.kind {
+            ObjectKind::Table | ObjectKind::ForeignTable => true,
+            ObjectKind::View => !into,
+            _ => false,
+        };
+        if fits {
+            panels::request(Request::Transfer { object, into }, window, cx);
+        }
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let nodes: Vec<Node> = self.tree.cursor.iter().cloned().collect();
         let all = nodes.iter().all(|node| node.connection().is_none());
@@ -939,6 +958,8 @@ fn commands(menu: PopupMenu) -> PopupMenu {
         .menu(tr("menu.refresh"), Box::new(RefreshRow))
         .menu(tr("menu.copy"), Box::new(CopyName))
         .menu(tr("navigator.favorite"), Box::new(ToggleFavorite))
+        .menu(tr("transfer.export_menu"), Box::new(ExportRows))
+        .menu(tr("transfer.import_menu"), Box::new(ImportRows))
         .separator()
         .menu(tr("menu.rename"), Box::new(RenameRow))
         .menu(tr("navigator.move"), Box::new(MoveRow))
@@ -1019,6 +1040,12 @@ impl Render for TreePanel {
                 {
                     panels::request(Request::Object(object), window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &ExportRows, window, cx| {
+                this.transfer(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ImportRows, window, cx| {
+                this.transfer(true, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleFavorite, _, cx| this.toggle_favorite(cx)))
             .on_action(

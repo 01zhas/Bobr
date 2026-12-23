@@ -1,0 +1,186 @@
+//! Export and import through the dialogs, on a real database. The environment is that of
+//! `console.rs`.
+
+use std::fs;
+
+use bobr_catalog::ObjectKind;
+use bobr_ui::connection::{self, Java};
+use bobr_ui::layout::{self, MainWindow, Source, commands, data::Data};
+use bobr_ui::objects::ObjectRef;
+use bobr_ui::results::ResultsEvent;
+use bobr_ui::transfer::export::Scope;
+use gpui_kit::prelude::*;
+use gpui_kit::{Entity, TestAppContext, px, size};
+
+fn emit(cx: &mut TestAppContext, main: &Entity<MainWindow>, event: ResultsEvent) {
+    cx.update(|cx| {
+        let view = main.read(cx).result_views(cx).pop().expect("the results");
+        view.update(cx, |_, cx| cx.emit(event));
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+#[ignore = "needs a JDBC worker and a PostgreSQL server, see console.rs"]
+fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        bobr_ui::init(cx);
+        layout::init(cx);
+    });
+    let port = std::env::var("BOBR_PG_PORT").unwrap_or_else(|_| "5432".into());
+    let user = std::env::var("BOBR_PG_USER").expect("BOBR_PG_USER");
+    let root = std::env::temp_dir().join(format!("bobr-transfer-{}", Data::buffer_id()));
+    fs::create_dir_all(root.join("workspace")).unwrap();
+    let state = serde_json::json!({"version": 1, "projects": {"General": {"profiles": {
+        "p1": {"name": "local", "driver": "postgres-jdbc", "configuration": {
+            "host": "localhost", "port": port, "database": "postgres", "user": user}},
+    }}}});
+    fs::write(root.join("workspace/state.json"), state.to_string()).unwrap();
+
+    let data = Data::open(&root).unwrap();
+    let profile = data.profiles().into_iter().next().unwrap();
+    let java = Java::from_environment(data.root());
+    let mut main = None;
+    let window = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| MainWindow::new(data, window, cx));
+        main = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let (window, main): (gpui_kit::AnyWindowHandle, _) = (window.into(), main.unwrap());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| main.open(Source::New(1), window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let active = connection::open(&java, &profile, None, 1).expect("a connection");
+    cx.update(|cx| {
+        connection::global(cx).update(cx, |all, cx| all.set(Some(active), cx));
+        main.update(cx, |main, cx| {
+            let mut session = main.session().clone();
+            session.connection = Some("local".into());
+            main.set_session(session, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    let script = |cx: &mut TestAppContext, text: &str| {
+        cx.simulate_keystrokes(window, "ctrl-a");
+        cx.simulate_input(window, text);
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_action(Box::new(commands::ExecuteScript), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let rows = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let view = main.read(cx).result_views(cx).pop().expect("the results");
+            let grid = view.read(cx).grid().expect("a result").clone();
+            let grid = &grid.read(cx).state.read(cx).delegate().grid;
+            (0..grid.rows())
+                .map(|row| {
+                    let id = grid.table.order()[row];
+                    format!("{:?}", grid.table.row(id).expect("a loaded row"))
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+
+    script(
+        cx,
+        "create temporary table src(id int primary key, v text, n numeric, b bytea);\n\
+         create temporary table dst(like src including all);\n\
+         insert into src select i, 'row,\"' || i, i / 8.0, '\\x00ff' from generate_series(1, 2500) i;\n\
+         insert into src values (0, '', null, null);\n\
+         select * from src order by id;",
+    );
+    let source = rows(cx);
+
+    // Only the loaded rows, then all of them by running the query again
+    let csv = root.join("out.csv");
+    for (scope, lines) in [(Scope::Loaded, source.len() + 1), (Scope::Query, 2502)] {
+        emit(cx, &main, ResultsEvent::Export);
+        let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
+        cx.update_window(window, |_, window, cx| {
+            form.update(cx, |form, cx| {
+                form.set_path(&csv.to_string_lossy(), window, cx);
+                form.set_scope(scope, cx);
+                form.start(cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let report = cx.update(|cx| form.read(cx).report().map(str::to_owned));
+        if scope == Scope::Query {
+            // the file of the first run is not replaced without asking
+            assert!(
+                report.as_deref().is_some_and(|r| r.contains("out.csv")),
+                "{report:?}"
+            );
+            assert_eq!(
+                fs::read_to_string(&csv).unwrap().lines().count(),
+                source.len() + 1
+            );
+            fs::remove_file(&csv).unwrap();
+            cx.update_window(window, |_, window, cx| {
+                gpui_kit::component::WindowExt::close_dialog(window, cx)
+            })
+            .unwrap();
+            emit(cx, &main, ResultsEvent::Export);
+            let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
+            cx.update_window(window, |_, window, cx| {
+                form.update(cx, |form, cx| {
+                    form.set_path(&csv.to_string_lossy(), window, cx);
+                    form.set_scope(scope, cx);
+                    form.start(cx);
+                });
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        assert_eq!(fs::read_to_string(&csv).unwrap().lines().count(), lines);
+        cx.update_window(window, |_, window, cx| {
+            gpui_kit::component::WindowExt::close_dialog(window, cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    // Into the second table, through its dialog
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| {
+            let table = ObjectRef::new(ObjectKind::Table, "pg_temp", "dst");
+            main.transfer_table(table, true, window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let form = cx.update(|cx| main.read(cx).import_form().expect("the dialog"));
+    cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+            form.set_path(&csv.to_string_lossy(), window, cx);
+            form.read(cx);
+            form.start(cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let report = cx.update(|cx| form.read(cx).report().map(str::to_owned));
+    assert!(
+        report.as_deref().is_some_and(|r| r.contains("2501")),
+        "{report:?}"
+    );
+    cx.update_window(window, |_, window, cx| {
+        gpui_kit::component::WindowExt::close_dialog(window, cx)
+    })
+    .unwrap();
+    script(
+        cx,
+        "select count(*) from (select * from src except select * from dst) d;",
+    );
+    assert_eq!(rows(cx), ["[Int(0)]"]);
+    fs::remove_dir_all(root).unwrap();
+}

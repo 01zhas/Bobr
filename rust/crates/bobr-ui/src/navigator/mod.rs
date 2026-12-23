@@ -20,6 +20,8 @@ actions!(
         OpenRow,
         OpenProperties,
         NewObject,
+        ImportRows,
+        ExportRows,
         RenameRow,
         MoveRow,
         DeleteRows,

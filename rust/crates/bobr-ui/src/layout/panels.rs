@@ -72,6 +72,11 @@ pub(crate) enum Request {
     },
     /// The properties of an object of the database which is connected.
     Object(ObjectRef),
+    /// Export the rows of a table, or import rows into it.
+    Transfer {
+        object: ObjectRef,
+        into: bool,
+    },
 }
 
 type Handler = Rc<dyn Fn(Request, &mut Window, &mut App)>;

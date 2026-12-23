@@ -1,0 +1,496 @@
+//! Import of a CSV or TSV file into one table: the file, its columns and the preview, then the
+//! rows with progress and a report.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use bobr_transfer::csv::{CsvReader, ImportOptions};
+use bobr_transfer::database::{self, End, Imported, OnError, Plan, Settings, Target};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, EventEmitter, PathPromptOptions, Window, div, px};
+use serde_json::json;
+
+use super::{ENCODINGS, Job, Progress, State, choice, encoding, keep, load, row, running_text};
+use crate::i18n::tr;
+
+/// Records of the preview.
+const PREVIEW: usize = 5;
+/// Skipped rows which the report names.
+const NAMED: usize = 5;
+const DELIMITERS: [(&str, &str); 4] = [(",", ","), (";", ";"), ("Tab", "\t"), ("|", "|")];
+
+/// The table which gets the rows.
+#[derive(Debug, Clone)]
+pub struct IntoTable {
+    pub schema: String,
+    pub name: String,
+    /// Name and type of each column.
+    pub columns: Vec<(String, String)>,
+}
+
+/// The beginning of the file.
+#[derive(Debug, Clone, Default)]
+struct Head {
+    path: PathBuf,
+    /// The names of its columns, or their numbers without a header.
+    names: Vec<String>,
+    records: Vec<Vec<Option<String>>>,
+}
+
+fn head(path: &Path, options: ImportOptions) -> Result<Head, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mut reader = CsvReader::new(file, options).map_err(|e| e.to_string())?;
+    let mut records = Vec::new();
+    while records.len() < PREVIEW {
+        let Some(record) = reader.record().map_err(|e| e.to_string())? else {
+            break;
+        };
+        records.push(record.cells);
+    }
+    let mut names = reader.header().to_vec();
+    if names.is_empty() {
+        let width = records.first().map_or(0, Vec::len);
+        names = (1..=width).map(|n| format!("Column{n}")).collect();
+    }
+    Ok(Head {
+        path: path.to_owned(),
+        names,
+        records,
+    })
+}
+
+/// What the dialog asks for.
+#[derive(Debug, Clone)]
+pub struct ImportJob {
+    pub path: PathBuf,
+    pub csv: ImportOptions,
+    pub settings: Settings,
+    pub plan: std::sync::Arc<Plan>,
+}
+
+fn said(report: &Imported) -> String {
+    let mut lines = vec![format!("{} {}", tr("transfer.committed"), report.committed)];
+    if report.skipped > 0 {
+        lines.push(format!("{} {}", tr("transfer.skipped"), report.skipped));
+        lines.extend(
+            report
+                .errors
+                .iter()
+                .take(NAMED)
+                .map(|(line, message)| format!("  {} {line}: {message}", tr("transfer.line"))),
+        );
+    }
+    match &report.end {
+        End::Done => {}
+        End::Canceled => lines.push(tr("transfer.import_canceled")),
+        End::Stopped {
+            first_line,
+            last_line,
+            message,
+        } => lines.push(format!(
+            "{} {first_line}–{last_line}: {message}",
+            tr("transfer.stopped")
+        )),
+        End::Unknown {
+            first_line,
+            last_line,
+            message,
+        } => lines.push(format!(
+            "{} {first_line}–{last_line}: {message}",
+            tr("transfer.unknown")
+        )),
+    }
+    lines.join("\n")
+}
+
+/// Runs the import and says how it ended.
+pub fn write(job: &ImportJob, target: &mut dyn Target, progress: &Progress) -> String {
+    let reader = File::open(&job.path)
+        .map_err(|e| e.to_string())
+        .and_then(|file| CsvReader::new(file, job.csv.clone()).map_err(|e| e.to_string()));
+    let mut reader = match reader {
+        Ok(reader) => reader,
+        Err(message) => return message,
+    };
+    let report = database::import(
+        &mut reader,
+        &job.plan,
+        &job.settings,
+        target,
+        &|| progress.cancel.load(Ordering::Relaxed),
+        &mut |rows| progress.rows.store(rows, Ordering::Relaxed),
+    );
+    said(&report)
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportRequested(pub ImportJob);
+
+pub struct ImportForm {
+    root: PathBuf,
+    table: IntoTable,
+    path: Entity<InputState>,
+    null: Entity<InputState>,
+    every: Entity<InputState>,
+    delimiter: usize,
+    encoding: usize,
+    header: bool,
+    skip: bool,
+    head: Option<Head>,
+    /// For each column of the table the column of the file which fills it.
+    sources: Vec<Option<usize>>,
+    message: Option<String>,
+    state: State,
+}
+
+impl EventEmitter<ImportRequested> for ImportForm {}
+
+impl Job for ImportForm {
+    fn state(&mut self) -> &mut State {
+        &mut self.state
+    }
+}
+
+impl ImportForm {
+    pub fn new(root: &Path, table: IntoTable, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let kept = load(root, "import");
+        let mut input = |value: &str| {
+            let value = value.to_owned();
+            cx.new(|cx| InputState::new(window, cx).default_value(value))
+        };
+        let path = input("");
+        let null = input(kept["null"].as_str().unwrap_or_default());
+        let every = input(kept["commit_every"].as_str().unwrap_or_default());
+        let delimiter = kept["delimiter"].as_str().unwrap_or(",");
+        let name = kept["encoding"].as_str().unwrap_or_default();
+        Self {
+            root: root.to_owned(),
+            sources: vec![None; table.columns.len()],
+            table,
+            path,
+            null,
+            every,
+            delimiter: DELIMITERS
+                .iter()
+                .position(|d| d.1 == delimiter)
+                .unwrap_or(0),
+            encoding: ENCODINGS.iter().position(|e| *e == name).unwrap_or(0),
+            header: kept["header"].as_bool().unwrap_or(true),
+            skip: kept["skip"].as_bool().unwrap_or(false),
+            head: None,
+            message: None,
+            state: State::Editing,
+        }
+    }
+
+    /// What the last action said, or the report of the run.
+    pub fn report(&self) -> Option<&str> {
+        match &self.state {
+            State::Done(report) => Some(report),
+            _ => self.message.as_deref(),
+        }
+    }
+
+    pub fn set_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let path = path.to_owned();
+        self.path
+            .update(cx, |input, cx| input.set_value(path, window, cx));
+    }
+
+    fn options(&self, cx: &App) -> ImportOptions {
+        ImportOptions {
+            delimiter: DELIMITERS[self.delimiter].1.to_owned(),
+            header: self.header,
+            null_string: self.null.read(cx).value().to_string(),
+            encoding: encoding(ENCODINGS[self.encoding]),
+            // what the export writes comes back as it was
+            escape: String::new(),
+            ..ImportOptions::default()
+        }
+    }
+
+    /// Reads the beginning of the file and matches its columns with those of the table: by name
+    /// with a header, by place without one.
+    pub fn read(&mut self, cx: &mut Context<Self>) {
+        let path = PathBuf::from(self.path.read(cx).value().trim());
+        self.head = None;
+        self.message = None;
+        match head(&path, self.options(cx)) {
+            Ok(head) => {
+                self.sources = self
+                    .table
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .map(|(at, (name, _))| {
+                        if self.header {
+                            head.names.iter().position(|n| n.eq_ignore_ascii_case(name))
+                        } else {
+                            (at < head.names.len()).then_some(at)
+                        }
+                    })
+                    .collect();
+                self.head = Some(head);
+            }
+            Err(message) => self.message = Some(message),
+        }
+        cx.notify();
+    }
+
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.first().map(|p| p.to_string_lossy().into_owned()) else {
+                return;
+            };
+            _ = this.update_in(cx, |this, window, cx| {
+                this.set_path(&path, window, cx);
+                this.read(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn job(&self, cx: &App) -> Result<(ImportJob, String), String> {
+        let head = self
+            .head
+            .as_ref()
+            .ok_or_else(|| tr("transfer.read_first"))?;
+        let every = self.every.read(cx).value().trim().to_owned();
+        let commit_rows = match every.parse::<u64>() {
+            Ok(rows) if rows > 0 => Some(rows),
+            _ if every.is_empty() => None,
+            _ => return Err(tr("transfer.bad_number")),
+        };
+        let columns: Vec<database::Column> = self
+            .table
+            .columns
+            .iter()
+            .zip(&self.sources)
+            .filter_map(|((name, type_name), source)| {
+                Some(database::Column {
+                    name: name.clone(),
+                    type_name: type_name.clone(),
+                    source: (*source)?,
+                })
+            })
+            .collect();
+        let plan = Plan::new(Some(&self.table.schema), &self.table.name, &columns)
+            .map_err(|e| e.to_string())?;
+        let job = ImportJob {
+            path: head.path.clone(),
+            csv: self.options(cx),
+            settings: Settings {
+                commit_rows,
+                on_error: if self.skip {
+                    OnError::Skip
+                } else {
+                    OnError::Stop
+                },
+                cells: Some(head.names.len()),
+                ..Settings::default()
+            },
+            plan: std::sync::Arc::new(plan),
+        };
+        Ok((job, every))
+    }
+
+    /// Checks the settings and asks the window to run them.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.state, State::Editing) {
+            return;
+        }
+        let (job, every) = match self.job(cx) {
+            Ok(job) => job,
+            Err(message) => {
+                self.message = Some(message);
+                return cx.notify();
+            }
+        };
+        self.message = None;
+        keep(
+            &self.root,
+            "import",
+            json!({
+                "delimiter": job.csv.delimiter,
+                "header": self.header,
+                "null": job.csv.null_string,
+                "encoding": ENCODINGS[self.encoding],
+                "skip": self.skip,
+                "commit_every": every,
+            }),
+        );
+        cx.emit(ImportRequested(job));
+    }
+
+    fn mapping(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let head = self.head.as_ref()?;
+        let this = cx.entity();
+        let muted = cx.theme().muted_foreground;
+        let mut options = vec![tr("transfer.not_imported")];
+        options.extend(head.names.iter().cloned());
+        let columns = self.table.columns.iter().enumerate();
+        let rows = columns.map(|(at, (name, type_name))| {
+            let current = self.sources[at].map_or(0, |source| source + 1);
+            // the values of the first records, as the preview of the column
+            let example = self.sources[at].map_or_else(String::new, |source| {
+                let values = head.records.iter().filter_map(|record| record.get(source));
+                let shown: Vec<_> = values.map(|v| v.as_deref().unwrap_or("NULL")).collect();
+                shown.join(" · ")
+            });
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(210.))
+                        .flex_none()
+                        .child(format!("{name} ({type_name})")),
+                )
+                .child(choice(
+                    format!("source-{at}"),
+                    options.clone(),
+                    current,
+                    this.clone(),
+                    move |this: &mut Self, picked: usize, _| {
+                        this.sources[at] = picked.checked_sub(1);
+                    },
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(example),
+                )
+        });
+        Some(
+            v_flex()
+                .id("mapping")
+                .gap_1()
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .children(rows),
+        )
+    }
+}
+
+impl Render for ImportForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let close = Button::new("close")
+            .label(tr("transfer.close"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let buttons = h_flex().gap_2().justify_end();
+        let form = v_flex().gap_2();
+        match &self.state {
+            State::Done(report) => {
+                let lines = report.lines().map(|line| div().child(line.to_owned()));
+                return form.children(lines).child(buttons.child(close));
+            }
+            State::Running(progress) => {
+                let cancel = progress.cancel.clone();
+                return form.child(running_text(progress)).child(
+                    buttons.child(
+                        Button::new("stop")
+                            .label(tr("button.cancel"))
+                            .on_click(move |_, _, _| cancel.store(true, Ordering::Relaxed)),
+                    ),
+                );
+            }
+            State::Editing => {}
+        }
+        let this = cx.entity();
+        let delimiter = choice(
+            "delimiter",
+            DELIMITERS.iter().map(|d| d.0.to_owned()).collect(),
+            self.delimiter,
+            this.clone(),
+            |this: &mut Self, at, cx| {
+                this.delimiter = at;
+                this.read(cx);
+            },
+        );
+        let encoding = choice(
+            "encoding",
+            ENCODINGS.map(str::to_owned).to_vec(),
+            self.encoding,
+            this.clone(),
+            |this: &mut Self, at, cx| {
+                this.encoding = at;
+                this.read(cx);
+            },
+        );
+        let on_error = choice(
+            "on-error",
+            vec![tr("transfer.stop"), tr("transfer.skip")],
+            usize::from(self.skip),
+            this,
+            |this: &mut Self, at, _| this.skip = at == 1,
+        );
+        let file = h_flex()
+            .gap_2()
+            .child(div().flex_1().child(Input::new(&self.path)))
+            .child(
+                Button::new("browse")
+                    .label(tr("transfer.browse"))
+                    .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
+            )
+            .child(
+                Button::new("read")
+                    .label(tr("transfer.read"))
+                    .on_click(cx.listener(|this, _, _, cx| this.read(cx))),
+            );
+        let header = Checkbox::new("header")
+            .label(tr("transfer.header"))
+            .checked(self.header)
+            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                this.header = *checked;
+                this.read(cx);
+            }));
+        let target = format!(
+            "{} {}.{}",
+            tr("transfer.target"),
+            self.table.schema,
+            self.table.name
+        );
+        let mapping = self.mapping(cx);
+        let ready = mapping.is_some();
+        form.child(target)
+            .child(row(tr("transfer.file"), file))
+            .child(row(tr("transfer.delimiter"), delimiter))
+            .child(row(tr("transfer.encoding"), encoding))
+            .child(row(tr("transfer.null"), Input::new(&self.null)))
+            .child(header)
+            .children(mapping)
+            .child(row(tr("transfer.on_error"), on_error))
+            .child(row(tr("transfer.commit_every"), Input::new(&self.every)))
+            .children(self.message.clone())
+            .child(
+                buttons
+                    .child(
+                        Button::new("import")
+                            .label(tr("transfer.import"))
+                            .primary()
+                            .disabled(!ready)
+                            .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
+                    )
+                    .child(close),
+            )
+    }
+}

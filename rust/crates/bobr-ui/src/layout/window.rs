@@ -18,9 +18,9 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 mod console;
-mod export;
 mod history;
 pub(crate) mod save;
+mod transfer;
 
 use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
@@ -33,6 +33,8 @@ use crate::navigator;
 use crate::objects::{self, ObjectPanel, ObjectRef};
 use crate::results::panels::Area;
 use crate::theme;
+use crate::transfer::export::ExportForm;
+use crate::transfer::import::ImportForm;
 
 /// The default size of the left column and of its lower part, as in the DBeaver perspective.
 const LEFT_SHARE: f32 = 0.25;
@@ -48,6 +50,8 @@ pub struct MainWindow {
     save_layout: Option<Task<()>>,
     /// The tabs of database objects which were opened.
     objects: Vec<WeakEntity<ObjectPanel>>,
+    exporting: Option<WeakEntity<ExportForm>>,
+    importing: Option<WeakEntity<ImportForm>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -77,6 +81,9 @@ impl MainWindow {
                         this.disconnect_of(&project, &id, window, cx)
                     }
                     Request::Object(object) => this.show_object(object, window, cx),
+                    Request::Transfer { object, into } => {
+                        this.transfer_table(object, into, window, cx)
+                    }
                 });
             });
         })));
@@ -111,6 +118,8 @@ impl MainWindow {
             console: console::Console::new(java),
             save_layout: None,
             objects: Vec::new(),
+            exporting: None,
+            importing: None,
             _subscriptions: subscriptions,
         };
         this.restore_layout(window, cx);

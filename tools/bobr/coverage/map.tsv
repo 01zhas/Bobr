@@ -5,7 +5,7 @@ bundle	org.jkiss.dbeaver.core	infra	BOBR-76,BOBR-79,BOBR-86,BOBR-142,BOBR-143		j
 bundle	org.jkiss.dbeaver.data.gis	core	BOBR-132		java
 bundle	org.jkiss.dbeaver.data.gis.view	ui	BOBR-132		java
 bundle	org.jkiss.dbeaver.data.transfer	core	BOBR-90,BOBR-94,BOBR-95,BOBR-97,BOBR-120,BOBR-126	rust/crates/bobr-core/tests/csv.rs,rust/crates/bobr-transfer/tests/pipeline.rs,rust/crates/bobr-transfer/tests/csv.rs,rust/crates/bobr-transfer/tests/database.rs	partial
-bundle	org.jkiss.dbeaver.data.transfer.ui	ui	BOBR-126		java
+bundle	org.jkiss.dbeaver.data.transfer.ui	ui	BOBR-126	rust/crates/bobr-ui/tests/transfer.rs	partial
 bundle	org.jkiss.dbeaver.debug.core	core	BOBR-134		java
 bundle	org.jkiss.dbeaver.debug.ui	ui	BOBR-134,BOBR-139		java
 bundle	org.jkiss.dbeaver.ext.altibase	provider	BOBR-124		java

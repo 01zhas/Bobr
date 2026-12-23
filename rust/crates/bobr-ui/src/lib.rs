@@ -12,6 +12,7 @@ pub mod navigator;
 pub mod objects;
 pub mod results;
 pub mod theme;
+pub mod transfer;
 pub mod viewers;
 
 use gpui_kit::App;

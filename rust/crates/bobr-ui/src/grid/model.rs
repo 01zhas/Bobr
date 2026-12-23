@@ -122,7 +122,7 @@ impl Selection {
         }
     }
 
-    pub(super) fn columns(&self) -> &[usize] {
+    pub fn columns(&self) -> &[usize] {
         &self.columns
     }
 
