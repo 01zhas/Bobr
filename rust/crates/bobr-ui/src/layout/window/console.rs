@@ -2214,7 +2214,10 @@ impl MainWindow {
             let mut rows = Vec::new();
             let mut open = Some(open);
             let mut outcome = Outcome::Canceled;
-            while let Some(execution) = open.take() {
+            while let Some(mut execution) = open.take() {
+                if all {
+                    execution.read_ahead();
+                }
                 let cancelled = || cancel.load(Ordering::Relaxed);
                 (outcome, open) = next_page(&sql, execution, &cancelled, &mut |event| {
                     if let Event::Rows(page) = event {

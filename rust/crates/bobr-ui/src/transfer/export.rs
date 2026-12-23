@@ -156,9 +156,12 @@ impl<'a> Query<'a> {
         sql: String,
         columns: Vec<Column>,
         rows: Vec<Vec<Value>>,
-        open: Option<Execution>,
+        mut open: Option<Execution>,
         canceled: &'a dyn Fn() -> bool,
     ) -> Self {
+        if let Some(open) = &mut open {
+            open.read_ahead();
+        }
         Self {
             sql,
             columns,
@@ -190,6 +193,10 @@ impl<'a> Query<'a> {
         });
         if let Some(error) = failed(outcome) {
             return Err(error);
+        }
+        let mut open = open;
+        if let Some(open) = &mut open {
+            open.read_ahead();
         }
         Ok(Self {
             sql,

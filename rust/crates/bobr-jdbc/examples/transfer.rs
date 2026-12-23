@@ -91,8 +91,12 @@ fn main() {
                 read += rows.0.len();
                 let table = table.as_mut().expect("columns first");
                 // asked for before this page is stored, so that both processes work at once
+                // two pages on the way, as the client reads a result to its end
                 if more {
-                    request.fetch(PAGE, 4 << 20).expect("fetch");
+                    let pages = if read == rows.0.len() { 2 } else { 1 };
+                    for _ in 0..pages {
+                        request.fetch(PAGE, 4 << 20).expect("fetch");
+                    }
                 }
                 table.append(rows.0).expect("the table has room");
                 if !more {

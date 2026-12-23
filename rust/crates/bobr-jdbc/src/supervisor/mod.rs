@@ -215,6 +215,9 @@ impl Supervisor {
                 "-Xlog:disable",
                 "-Xlog:all=warning:stderr",
                 "-XX:+DisplayVMOutputToStderr",
+                // the default collector keeps about 70 MiB more for the same results, and is
+                // no faster with the one thread which reads them (BOBR-199)
+                "-XX:+UseSerialGC",
             ])
             .args(&self.launch.options)
             .arg("-cp")

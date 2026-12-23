@@ -17,6 +17,8 @@ pub use bobr_core::query_state::Outcome as End;
 
 /// The bytes of one page; the worker ends a page there whatever the row limit says.
 const PAGE_BYTES: u64 = 4 << 20;
+/// Pages asked for and not yet taken when a result is read to its end.
+const AHEAD: u32 = 2;
 
 /// What to run.
 #[derive(Debug, Clone)]
@@ -82,6 +84,9 @@ pub struct Execution<L = Request> {
     /// The final reply arrived, so nothing is left to close.
     answered: bool,
     page_rows: u64,
+    /// Pages asked for whose reply was not handled yet.
+    asked: u32,
+    read_ahead: bool,
 }
 
 impl Execution<Request> {
@@ -136,6 +141,8 @@ impl<L: Link> Execution<L> {
             link: None,
             answered: false,
             page_rows,
+            asked: 1,
+            read_ahead: false,
         };
         // The request is on its way already: the intent to execute is carried out.
         let _ = execution.query.apply(Input::Start);
@@ -151,6 +158,28 @@ impl<L: Link> Execution<L> {
 
     pub fn phase(&self) -> Phase {
         self.query.phase()
+    }
+
+    /// For a result which is read to its end: the worker is asked for further pages before
+    /// this one is used, so that it does not wait for the client. A page holds at most
+    /// [`PAGE_BYTES`], which bounds what is kept.
+    pub fn read_ahead(&mut self) {
+        self.read_ahead = true;
+        self.ask(AHEAD);
+    }
+
+    /// Asks until `pages` replies are on the way. `false` when the worker cannot be asked.
+    fn ask(&mut self, pages: u32) -> bool {
+        while !self.answered && self.asked < pages {
+            let Some(link) = self.link.as_mut() else {
+                return false;
+            };
+            if !link.fetch(self.page_rows, PAGE_BYTES) {
+                return false;
+            }
+            self.asked += 1;
+        }
+        true
     }
 
     /// Asks the database to stop. The statement ends only with the reply of the driver, which may
@@ -186,10 +215,15 @@ impl<L: Link> Execution<L> {
             Message::Warnings { texts, .. } => self.shown(Event::Warnings(texts)),
             Message::Page { more, rows, .. } => {
                 self.answered = !more;
+                self.asked = self.asked.saturating_sub(1);
                 let mut events = self.apply(Input::Block(id), Some(rows.0));
                 events.extend(self.apply(Input::Taken(id), None));
                 events.extend(self.apply(Input::Returned { id, more }, None));
                 if more && self.query.phase() == Phase::Waiting {
+                    // a failure to ask shows when the next page is wanted
+                    if self.read_ahead {
+                        self.ask(AHEAD);
+                    }
                     events.push(Event::More);
                 }
                 events
@@ -269,11 +303,8 @@ impl<L: Link> Execution<L> {
         for intent in intents {
             match intent {
                 Intent::Execute { id, .. } => {
-                    let sent = self
-                        .link
-                        .as_mut()
-                        .is_some_and(|link| link.fetch(self.page_rows, PAGE_BYTES));
-                    if !sent {
+                    // one is enough unless more were asked for already
+                    if !self.ask(1) {
                         events.extend(self.apply(Input::ConnectionLost(id), None));
                     }
                 }
@@ -291,7 +322,7 @@ impl<L: Link> Execution<L> {
                     }
                 }
                 Intent::Report(end) => events.push(Event::Ended { end, error: None }),
-                // one page is asked for at a time
+                // one block for each execution is shown at a time
                 Intent::ReadMore(_) => {}
             }
         }
@@ -438,6 +469,21 @@ mod tests {
         assert_eq!(ends(&last), [End::Completed]);
         assert!(execution.close().is_empty());
         assert_eq!(asked(&execution), (1, 0, 0), "nothing is left to release");
+    }
+
+    #[test]
+    fn a_result_read_to_its_end_is_asked_for_ahead() {
+        let mut execution = started();
+        assert!(matches!(execution.reply(page(true))[..], [_, Event::More]));
+        execution.read_ahead();
+        assert_eq!(asked(&execution), (2, 0, 0));
+        // the second of them is already on the way
+        assert!(execution.next_page().is_empty());
+        assert!(matches!(execution.reply(page(true))[..], [_, Event::More]));
+        assert_eq!(asked(&execution), (3, 0, 0));
+        assert!(execution.next_page().is_empty());
+        assert_eq!(ends(&execution.reply(page(false))), [End::Completed]);
+        assert_eq!(asked(&execution), (3, 0, 0));
     }
 
     #[test]
