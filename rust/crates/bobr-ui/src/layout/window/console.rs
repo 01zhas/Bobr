@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use bobr_data::RowId;
 use bobr_data::changes::{self, Dialect, Dml};
 use bobr_data::{Table, Value};
 use bobr_jdbc::execution::{Event, Execution, Transaction, transaction};
@@ -38,6 +39,7 @@ use crate::connection::{self, Active, Java, Profile};
 use crate::generate::{self, Generate};
 use crate::grid::{Grid, GridEvent, GridView};
 use crate::i18n::tr;
+use crate::layout::value::CellTarget;
 use crate::results::panels::Rows;
 use crate::results::{ResultsEvent, ResultsView};
 use crate::settings::model::{CONFIRM_DANGEROUS, FETCH_SIZE, SCRIPT_COMMIT, SCRIPT_ERRORS, Scope};
@@ -1706,6 +1708,9 @@ impl MainWindow {
             ResultsEvent::Side { panel, sql } => {
                 self.side_query(number, panel, sql.clone(), window, cx)
             }
+            ResultsEvent::Grid(GridEvent::LoadValue { row, column }) => {
+                self.load_value(number, *row, *column, window, cx)
+            }
             ResultsEvent::Grid(GridEvent::EditRefused(message)) => {
                 self.report(message.clone(), window, cx)
             }
@@ -1935,6 +1940,88 @@ impl MainWindow {
                 };
                 match planned {
                     Ok(statements) => this.confirm_save(number, statements, window, cx),
+                    Err(message) => this.report(message, window, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Reads the rest of a value of which the page brought the beginning, for the Value panel.
+    fn load_value(
+        &mut self,
+        number: usize,
+        row: RowId,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.console.tab(number) else {
+            return;
+        };
+        if self.busy_on(Some(tab.generation), window, cx) {
+            return;
+        }
+        let Some(tab) = self.console.tab(number) else {
+            return;
+        };
+        let Some(active) = connection::global(cx).read(cx).of(tab.generation) else {
+            self.report(tr("console.no_profile"), window, cx);
+            return;
+        };
+        let table = tab.sql.as_deref().and_then(save::source_table);
+        let (Some(table), Some(grid)) = (table, tab.grid.upgrade()) else {
+            self.report(tr("console.no_key"), window, cx);
+            return;
+        };
+        let columns = tab.columns.clone();
+        let cells = &grid.read(cx).state.read(cx).delegate().grid.table;
+        // the key of the row in the database is the one it had when it was read
+        let Some(cells) = cells.original(row).or_else(|| cells.row(row)) else {
+            return;
+        };
+        let binary = columns.get(column).is_some_and(|(_, kind)| kind == "bytea");
+        let writable = !active.behavior.read_only;
+        // the key is asked for on the same session, so the open result is closed first
+        let generation = active.generation;
+        self.drop_result(generation, cx);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let session = self.console.session(generation);
+        session.operation += 1;
+        let operation = session.operation;
+        session.running = Some(cancel.clone());
+        let task = cx.background_spawn(async move {
+            let cancelled = || cancel.load(Ordering::Relaxed);
+            let mut connection = statements(&active, operation);
+            let value = match save::target(&mut connection, &table, &columns, &cancelled) {
+                Ok(Some(target)) => {
+                    save::whole_value(&mut connection, &target, &cells, column, binary, &cancelled)
+                }
+                Ok(None) => Err(tr("console.no_key").to_string()),
+                Err(message) => Err(message),
+            };
+            (value, connection.operation)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (value, operation) = task.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                let session = this.console.session(generation);
+                session.running = None;
+                session.operation = operation;
+                match value {
+                    Ok(value) => {
+                        let target = CellTarget {
+                            grid: grid.downgrade(),
+                            row,
+                            column,
+                            writable,
+                        };
+                        crate::layout::value::select_cell(Some(&value), Some(target), cx);
+                    }
+                    // empty when the user cancelled
+                    Err(message) if message.is_empty() => {}
                     Err(message) => this.report(message, window, cx),
                 }
                 cx.notify();

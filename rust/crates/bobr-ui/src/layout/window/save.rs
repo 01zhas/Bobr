@@ -2,6 +2,7 @@
 //! the plain names of its columns can be written: then a column of the result is a column of the
 //! table. Rows are found by the primary key.
 
+use crate::i18n::tr;
 use bobr_data::changes::{self, ColumnTarget, Dialect, Target};
 use bobr_data::{Table, Value};
 use bobr_jdbc::apply::{Saved, save};
@@ -118,6 +119,81 @@ pub(super) fn target(
             .collect(),
         key,
     }))
+}
+
+/// How much of a value one query brings: in UTF-8 it stays below what the worker sends whole.
+const CHUNK: usize = 512 * 1024;
+/// The longest value which is read; a longer one could not be written back in one message.
+const LONGEST: usize = 15 << 20;
+
+/// Reads the whole value of a cell of `row`, a row of `target`, by its primary key, a part
+/// at a time.
+pub(super) fn whole_value(
+    connection: &mut Statements<'_>,
+    target: &Target,
+    row: &[Value],
+    column: usize,
+    binary: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value, String> {
+    let name = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+    let key = target.key.iter().map(|&at| {
+        let value = changes::literal(&row[at], Dialect::Postgres)
+            .ok_or_else(|| tr("console.no_key").to_string())?;
+        Ok(format!("{} = {value}", name(&target.columns[at].name)))
+    });
+    let key = key.collect::<Result<Vec<_>, String>>()?.join(" AND ");
+    let schema = target.schema.as_deref().map(|s| format!("{}.", name(s)));
+    let from = format!("{}{}", schema.unwrap_or_default(), name(&target.table));
+    // `substring` takes text and bytes; other types are read as their text
+    let cast = if binary { "" } else { "::text" };
+    let value = format!("{}{cast}", name(&target.columns[column].name));
+    let (mut text, mut bytes) = (String::new(), Vec::new());
+    let mut start = 1;
+    loop {
+        let sql =
+            format!("SELECT substring({value} FROM {start} FOR {CHUNK}) FROM {from} WHERE {key}");
+        let mut rows = Vec::new();
+        let (outcome, open) = connection.execute_whole(&sql, cancelled, &mut |event| {
+            if let Event::Rows(page) = event {
+                rows.extend(page);
+            }
+        });
+        if let Some(mut open) = open {
+            open.close();
+        }
+        match outcome {
+            Outcome::Completed { .. } => {}
+            Outcome::Failed(failure) => return Err(failure.message),
+            Outcome::Unknown(message) => return Err(message),
+            Outcome::Canceled => return Err(String::new()),
+        }
+        let got = match rows.pop().and_then(|mut row| row.pop()) {
+            Some(Value::Text(part)) => {
+                let characters = part.chars().count();
+                text.push_str(&part);
+                characters
+            }
+            Some(Value::Bytes(part)) => {
+                bytes.extend_from_slice(&part);
+                part.len()
+            }
+            Some(Value::Null) => return Ok(Value::Null),
+            _ => return Err(tr("console.row_gone").to_string()),
+        };
+        if text.len() + bytes.len() > LONGEST {
+            return Err(tr("viewer.too_large").to_string());
+        }
+        if got < CHUNK {
+            break;
+        }
+        start += CHUNK;
+    }
+    Ok(if binary {
+        Value::Bytes(bytes)
+    } else {
+        Value::Text(text)
+    })
 }
 
 /// The statements of the changes, or why there are none.

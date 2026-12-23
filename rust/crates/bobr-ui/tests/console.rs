@@ -490,6 +490,49 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     assert!(form.is_some());
     press(cx, window, "escape");
 
+    // A value of which a page brings the beginning is read whole by the primary key
+    script(
+        cx,
+        window,
+        "create temporary table big(id int primary key, t text, b bytea);\n\
+         insert into big select 1, repeat('я😀', 1600000), \
+         decode(repeat('ab', 2500000), 'hex');\n\
+         select * from big;",
+    );
+    for (column, length) in [(1, 1_600_000 * 6), (2, 2_500_000)] {
+        let (view, grid) = cx.update(|cx| {
+            let view = main.read(cx).result_views(cx).pop().unwrap();
+            let grid = view.read(cx).grid().unwrap().clone();
+            (view, grid)
+        });
+        let row = cx.update(|cx| {
+            grid.update(cx, |grid, cx| {
+                cx.notify();
+                grid.state.update(cx, |d, cx| {
+                    cx.notify();
+                    let delegate = d.delegate_mut();
+                    delegate.grid.select(Place { row: 0, column });
+                    delegate.grid.table.order()[0]
+                })
+            })
+        });
+        cx.run_until_parked();
+        let truncated = cx.update(|cx| layout::value::selected(cx).map(|d| d.truncated));
+        assert_eq!(truncated, Some(true), "column {column}");
+        cx.update(|cx| {
+            grid.update(cx, |_, cx| {
+                cx.emit(bobr_ui::grid::GridEvent::LoadValue { row, column })
+            })
+        });
+        cx.run_until_parked();
+        let (truncated, loaded) = cx.update(|cx| {
+            let draft = layout::value::selected(cx).unwrap();
+            (draft.truncated, draft.bytes().len())
+        });
+        assert_eq!((truncated, loaded), (false, length), "column {column}");
+        drop(view);
+    }
+
     dispatch(cx, window, commands::Disconnect);
     assert_eq!(pending(cx, &main), (false, 0));
 }

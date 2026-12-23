@@ -107,6 +107,8 @@ pub enum GridEvent {
     CopyRefused(CopyRefused),
     /// The value of this cell is not edited as text; it needs a value editor.
     OpenValue { row: RowId, column: usize },
+    /// The whole of a value of which only the beginning is here was asked for.
+    LoadValue { row: RowId, column: usize },
     /// The typed text is no value of the column, or the row cannot be changed. The message is in
     /// English.
     EditRefused(String),

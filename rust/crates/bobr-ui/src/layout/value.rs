@@ -11,7 +11,7 @@ use gpui_kit::{
     Window, div,
 };
 
-use crate::grid::GridView;
+use crate::grid::{GridEvent, GridView};
 use crate::i18n::tr;
 use crate::viewers::{Draft, Format, ValueViewer};
 
@@ -23,6 +23,8 @@ pub(crate) struct CellTarget {
     pub grid: WeakEntity<GridView>,
     pub row: RowId,
     pub column: usize,
+    /// The result can be written back to its table.
+    pub writable: bool,
 }
 
 /// The value of the selected cell.
@@ -119,7 +121,7 @@ impl ValuePanel {
                 return;
             }
         };
-        let Some(target) = &cx.global::<Selected>().1 else {
+        let Some(target) = cx.global::<Selected>().1.as_ref().filter(|t| t.writable) else {
             return;
         };
         let (Some(grid), row, column) = (target.grid.upgrade(), target.row, target.column) else {
@@ -135,6 +137,17 @@ impl ValuePanel {
             .map(|error| error.to_string())
         });
         cx.notify();
+    }
+
+    /// Asks the owner of the result for the rest of the value.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = &cx.global::<Selected>().1 else {
+            return;
+        };
+        let (Some(grid), row, column) = (target.grid.upgrade(), target.row, target.column) else {
+            return;
+        };
+        grid.update(cx, |_, cx| cx.emit(GridEvent::LoadValue { row, column }));
     }
 
     fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -183,7 +196,13 @@ impl Render for ValuePanel {
         let panel = div().track_focus(&self.focus).size_full();
         match &self.viewer {
             Some(viewer) => {
-                let writable = cx.global::<Selected>().1.is_some();
+                let target = cx.global::<Selected>().1.as_ref();
+                let writable = target.is_some_and(|target| target.writable);
+                let partial = target.is_some() && viewer.read(cx).draft.truncated;
+                let load = Button::new("value-load")
+                    .small()
+                    .label(tr("viewer.load"))
+                    .on_click(cx.listener(|this, _, _, cx| this.load(cx)));
                 let apply = Button::new("value-apply")
                     .small()
                     .label(tr("viewer.apply"))
@@ -197,6 +216,7 @@ impl Render for ValuePanel {
                         panel.child(div().p_1().text_color(cx.theme().danger).child(problem))
                     })
                     .when(writable, |panel| panel.child(div().p_1().child(apply)))
+                    .when(partial, |panel| panel.child(div().p_1().child(load)))
             }
             None => panel.p_2().child(tr("viewer.nothing")),
         }

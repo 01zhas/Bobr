@@ -19,3 +19,5 @@ viewer.selected: Selected
 viewer.bytes: Bytes
 viewer.nothing: No cell is selected
 viewer.apply: Apply to the cell
+viewer.load: Load the whole value
+viewer.too_large: The value is longer than the viewer takes

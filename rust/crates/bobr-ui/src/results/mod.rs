@@ -254,11 +254,12 @@ impl ResultsView {
                 let value = value.as_ref();
                 let target = cell
                     .as_ref()
-                    .filter(|(row, ..)| writable && !grid.table.is_removed(*row))
+                    .filter(|(row, ..)| !grid.table.is_removed(*row))
                     .map(|&(row, column, _)| CellTarget {
                         grid: view.downgrade(),
                         row,
                         column,
+                        writable,
                     });
                 crate::layout::value::select_cell(value, target, cx);
             }

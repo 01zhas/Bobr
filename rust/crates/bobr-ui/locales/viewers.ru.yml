@@ -19,3 +19,5 @@ viewer.selected: Выбрано
 viewer.bytes: Байт
 viewer.nothing: Ячейка не выбрана
 viewer.apply: Записать в ячейку
+viewer.load: Загрузить значение целиком
+viewer.too_large: Значение больше, чем берёт просмотр
