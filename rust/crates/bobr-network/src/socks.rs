@@ -72,11 +72,7 @@ impl Forward {
 
 const LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
-async fn connect(
-    proxy: &Proxy,
-    host: &str,
-    port: u16,
-) -> Result<Socks5Stream<TcpStream>, Failure> {
+async fn connect(proxy: &Proxy, host: &str, port: u16) -> Result<Socks5Stream<TcpStream>, Failure> {
     let server = (proxy.host.as_str(), proxy.port);
     let target = (host, port);
     match &proxy.user {

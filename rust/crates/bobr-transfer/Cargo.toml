@@ -14,8 +14,10 @@ bobr-sql = { path = "../bobr-sql" }
 encoding_rs = "0.8"
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 flate2 = "1"
+rust_xlsxwriter = { version = "0.107", features = ["constant_memory"] }
 
 [dev-dependencies]
+calamine = "0.40.0"
 serde_json = "1"
 
 [lints.rust]

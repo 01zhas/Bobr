@@ -1,4 +1,4 @@
-//! The text formats of CE besides CSV, ported from the `DataExporter*` classes of
+//! The formats of CE besides CSV, ported from the `DataExporter*` classes of
 //! `data.transfer`, and the registry which builds any of them from the property ids and defaults of
 //! `plugin.xml`.
 //!
@@ -9,6 +9,7 @@ mod json;
 mod markup;
 mod sql;
 mod text;
+mod xlsx;
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -31,6 +32,7 @@ pub enum Kind {
     Txt,
     DbUnit,
     SourceCode,
+    Xlsx,
 }
 
 /// A setting of a format, as `plugin.xml` declares it.
@@ -74,7 +76,7 @@ const fn choice(
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Sql,
         Kind::Json,
         Kind::Xml,
@@ -83,6 +85,7 @@ impl Kind {
         Kind::Txt,
         Kind::DbUnit,
         Kind::SourceCode,
+        Kind::Xlsx,
     ];
 
     /// The id of the processor in the Java registry.
@@ -96,6 +99,7 @@ impl Kind {
             Self::Txt => "stream.txt",
             Self::DbUnit => "stream.dbunit",
             Self::SourceCode => "stream.source.code",
+            Self::Xlsx => "stream.xlsx",
         }
     }
 
@@ -113,7 +117,13 @@ impl Kind {
             Self::Markdown => "md",
             Self::Txt => "txt",
             Self::SourceCode => "php",
+            Self::Xlsx => "xlsx",
         }
+    }
+
+    /// A binary file has no encoding and no byte order mark.
+    pub fn binary(self) -> bool {
+        self == Self::Xlsx
     }
 
     /// The settings which change the output.
@@ -179,6 +189,36 @@ impl Kind {
                 &["default", "\\n", "\\r", "\\r\\n"],
             ),
         ];
+        const XLSX: &[Property] = &[
+            switch("rownumber", false),
+            choice("border", "THIN", &["NONE", "THIN", "THICK"]),
+            free("nullString", ""),
+            choice("header", "label", &["label", "description", "both", "none"]),
+            choice(
+                "headerfont",
+                "BOLD",
+                &["NONE", "BOLD", "ITALIC", "STRIKEOUT", "UNDERLINE"],
+            ),
+            free("trueString", "true"),
+            free("falseString", "false"),
+            switch("trimString", false),
+            free("splitByRowCount", "1048575"),
+            free("splitByColNum", "0"),
+            choice(
+                "dateFormat",
+                "MM/dd/yy",
+                &[
+                    "MM/dd/yy",
+                    "d-MMM-yy",
+                    "d-MMM",
+                    "MMM-yy",
+                    "h:mm:ss",
+                    "MM/dd/yy h:mm",
+                ],
+            ),
+            switch("useDefaultSpreadsheetNames", true),
+            free("sheetNamePattern", ""),
+        ];
         match self {
             Self::Sql => SQL,
             Self::Json => JSON,
@@ -188,6 +228,7 @@ impl Kind {
             Self::Txt => TXT,
             Self::DbUnit => DBUNIT,
             Self::SourceCode => SOURCE,
+            Self::Xlsx => XLSX,
         }
     }
 }
@@ -273,6 +314,7 @@ pub fn create(
         Kind::Html => Box::new(markup::Html::new(&settings, context, out)),
         Kind::Markdown => Box::new(text::Markdown::new(&settings, out)),
         Kind::Txt => Box::new(text::Txt::new(&settings, out)),
+        Kind::Xlsx => Box::new(xlsx::Xlsx::new(&settings, context)),
     })
 }
 
