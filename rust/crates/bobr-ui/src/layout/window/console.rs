@@ -1546,6 +1546,23 @@ impl MainWindow {
         }
     }
 
+    pub(super) fn switch_panel(
+        &mut self,
+        _: &SwitchPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = Self::active_editor(cx) {
+            editor.update(cx, |editor, cx| editor.switch_panel(window, cx));
+        }
+    }
+
+    pub(super) fn turn_results(&mut self, _: &TurnResults, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = Self::active_editor(cx) {
+            editor.update(cx, |editor, cx| editor.turn_results(cx));
+        }
+    }
+
     /// Turns the SQL terminal of the current tab on or off.
     pub(super) fn sql_terminal(
         &mut self,

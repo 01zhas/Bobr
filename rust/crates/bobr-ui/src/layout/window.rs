@@ -1454,6 +1454,8 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::execute_new_tab))
             .on_action(cx.listener(Self::sql_terminal))
             .on_action(cx.listener(Self::toggle_results))
+            .on_action(cx.listener(Self::switch_panel))
+            .on_action(cx.listener(Self::turn_results))
             .on_action(cx.listener(Self::explain_plan))
             .on_action(cx.listener(Self::query_history))
             .on_action(cx.listener(Self::commit))

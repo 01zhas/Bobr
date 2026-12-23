@@ -16,7 +16,7 @@ use gpui_kit::component::dock::{
     BasePanel, Panel, PanelEvent, PanelInfo, PanelState, panel_handle, register_panel,
 };
 use gpui_kit::component::input::{EditorState, InputEvent, Position};
-use gpui_kit::component::resizable::{ResizableState, resizable_panel, v_resizable};
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -45,6 +45,7 @@ pub const SCRIPTS: &str = "scripts";
 pub const LOG: &str = "log";
 /// How high the results of a script open.
 const RESULTS_HEIGHT: Pixels = px(280.);
+const RESULTS_WIDTH: Pixels = px(480.);
 pub const EDITOR: &str = "editor";
 
 /// The settings of the formatter.
@@ -306,6 +307,8 @@ pub struct EditorPanel {
     /// The shown one.
     selected: usize,
     results_hidden: bool,
+    /// The results are beside the script instead of below it.
+    results_side: bool,
     split: Entity<ResizableState>,
     /// The name of the recovery buffer.
     pub(crate) buffer: String,
@@ -362,6 +365,8 @@ impl EditorPanel {
             .map_or_else(Data::buffer_id, str::to_owned);
         let mut this = Self::restore_with(source, buffer, window, cx);
         this.pinned = info["pinned"].as_bool().unwrap_or(false);
+        this.chosen = info["connection"].as_str().map(str::to_owned);
+        this.results_side = info["resultsSide"].as_bool().unwrap_or(false);
         let position = Position::new(
             info["line"].as_u64().unwrap_or(0) as u32,
             info["column"].as_u64().unwrap_or(0) as u32,
@@ -450,6 +455,7 @@ impl EditorPanel {
             results: Vec::new(),
             selected: 0,
             results_hidden: false,
+            results_side: false,
             split: cx.new(|_| ResizableState::default()),
             state,
             dirty,
@@ -494,6 +500,27 @@ impl EditorPanel {
     pub(super) fn toggle_results(&mut self, cx: &mut Context<Self>) {
         self.results_hidden = !self.results_hidden;
         cx.notify();
+    }
+
+    /// Puts the results beside the script, or back below it.
+    pub(super) fn turn_results(&mut self, cx: &mut Context<Self>) {
+        self.results_side = !self.results_side;
+        self.results_hidden = false;
+        self.split = cx.new(|_| ResizableState::default());
+        cx.notify();
+    }
+
+    /// Moves the keyboard from the script to its result, or back.
+    pub(super) fn switch_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self
+            .results
+            .get(self.selected)
+            .filter(|_| !self.results_hidden)
+            .map(|view| view.focus_handle(cx));
+        match shown {
+            Some(result) if !result.contains_focused(window, cx) => result.focus(window, cx),
+            _ => self.state.focus_handle(cx).focus(window, cx),
+        }
     }
 
     /// Whether a result of the script has changes which were not written.
@@ -726,6 +753,8 @@ impl BasePanel for EditorPanel {
         };
         info["buffer"] = self.buffer.clone().into();
         info["pinned"] = self.pinned.into();
+        info["connection"] = self.chosen.clone().into();
+        info["resultsSide"] = self.results_side.into();
         info["line"] = position.line.into();
         info["column"] = position.character.into();
         let mut state = PanelState::new(EDITOR);
@@ -807,23 +836,41 @@ impl Render for EditorPanel {
                 .label(number)
                 .when(closable, |tab| tab.suffix(close))
         });
+        let side = self.results_side;
+        let turn = Button::new("turn-results")
+            .icon(match side {
+                true => IconName::PanelBottom,
+                false => IconName::PanelRight,
+            })
+            .ghost()
+            .xsmall()
+            .accessibility_label(tr("command.results_side"))
+            .tooltip(tr("command.results_side"))
+            .on_click(cx.listener(|this, _, _, cx| this.turn_results(cx)));
         let tabs = TabBar::new("results")
             .selected_index(self.selected)
+            .suffix(turn)
             .children(tabs.collect::<Vec<_>>())
             .on_click(cx.listener(|this, index: &usize, _, cx| {
                 this.selected = *index;
                 cx.notify();
             }));
-        v_resizable(("script", cx.entity_id()))
+        let split = match side {
+            true => h_resizable(("script-side", cx.entity_id())),
+            false => v_resizable(("script", cx.entity_id())),
+        };
+        split
             .with_state(&self.split)
             .child(resizable_panel().child(editor))
             .child(
-                resizable_panel().size(RESULTS_HEIGHT).child(
-                    v_flex()
-                        .size_full()
-                        .child(tabs)
-                        .child(div().flex_1().min_h_0().child(shown.clone())),
-                ),
+                resizable_panel()
+                    .size(if side { RESULTS_WIDTH } else { RESULTS_HEIGHT })
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .child(tabs)
+                            .child(div().flex_1().min_h_0().child(shown.clone())),
+                    ),
             )
             .into_any_element()
     }

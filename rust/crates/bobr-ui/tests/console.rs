@@ -12,6 +12,7 @@ use bobr_ui::generate::Generate;
 use bobr_ui::grid::Place;
 use bobr_ui::layout::{self, MainWindow, Source, commands, data::Data};
 use bobr_ui::results::{self, panels::Area};
+use gpui_kit::Focusable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{Action, AnyWindowHandle, Entity, TestAppContext, px, size};
@@ -138,6 +139,20 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(rows(cx, &main).len(), 450);
+
+    // The keyboard goes to the result and back to the script
+    let in_result = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            let view = main.read(cx).result_views(cx).remove(0);
+            view.focus_handle(cx).contains_focused(window, cx)
+        })
+        .unwrap()
+    };
+    press(cx, window, "alt-t");
+    assert!(in_result(cx));
+    press(cx, window, "alt-t");
+    assert!(!in_result(cx));
+    dispatch(cx, window, commands::TurnResults);
     dispatch(cx, window, commands::Rollback);
 
     cx.update(|cx| {

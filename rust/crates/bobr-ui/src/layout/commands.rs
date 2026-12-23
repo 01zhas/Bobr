@@ -49,6 +49,8 @@ actions!(
         QueryHistory,
         SqlTerminal,
         ToggleResults,
+        SwitchPanel,
+        TurnResults,
         Git,
     ]
 );
@@ -73,6 +75,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new(primary!("6"), ToggleResults, context),
             // declared with Control on every system
             KeyBinding::new("ctrl-t", ToggleResults, context),
+            KeyBinding::new("alt-t", SwitchPanel, context),
             KeyBinding::new("ctrl-4", Commit, context),
             KeyBinding::new("ctrl-8", Rollback, context),
             KeyBinding::new("ctrl-shift-n", NewConnection, context),
@@ -149,6 +152,8 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
                 entry("command.history", QueryHistory),
                 entry("command.terminal", SqlTerminal),
                 entry("command.toggle_results", ToggleResults),
+                entry("command.switch_panel", SwitchPanel),
+                entry("command.results_side", TurnResults),
                 None,
                 entry("command.commit", Commit),
                 entry("command.rollback", Rollback),

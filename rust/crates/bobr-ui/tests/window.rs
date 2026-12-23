@@ -136,6 +136,47 @@ fn two_scripts_of_one_name_keep_their_text_and_a_cancelled_close_keeps_it(cx: &m
 }
 
 #[gpui_kit::test]
+fn a_tab_keeps_its_connection_and_the_side_of_its_results_after_a_restart(cx: &mut TestAppContext) {
+    setup(cx);
+    let root = directory("kept");
+    let (window, main) = start(cx, &root);
+    open(cx, window, &main, Source::New(1));
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| main.persist(window, cx));
+        window.remove_window();
+    })
+    .unwrap();
+    cx.run_until_parked();
+    // as a tab is written after a connection was chosen for it in the toolbar
+    let file = root.join("layout.json");
+    let layout = fs::read_to_string(&file).unwrap();
+    assert!(layout.contains("\"connection\""), "{layout}");
+    let layout = layout
+        .replace("\"connection\": null", "\"connection\": \"local\"")
+        .replace("\"connection\":null", "\"connection\":\"local\"")
+        .replace("\"resultsSide\": false", "\"resultsSide\": true")
+        .replace("\"resultsSide\":false", "\"resultsSide\":true");
+    fs::write(&file, layout).unwrap();
+
+    let (window, main) = start(cx, &root);
+    cx.update_window(window, |_, window, cx| {
+        let shown = main.read(cx).session_shown(cx).connection;
+        assert_eq!(shown.as_deref(), Some("local"));
+        main.update(cx, |main, cx| main.persist(window, cx));
+    })
+    .unwrap();
+    let layout = fs::read_to_string(&file).unwrap();
+    assert!(
+        layout.contains("local") && layout.contains("\"resultsSide\""),
+        "{layout}"
+    );
+    assert!(
+        !layout.contains("\"resultsSide\":false") && !layout.contains("\"resultsSide\": false")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui_kit::test]
 fn restart_and_a_broken_layout_bring_back_tabs_and_unsaved_text(cx: &mut TestAppContext) {
     setup(cx);
     let root = directory("restart");
