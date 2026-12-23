@@ -1,4 +1,6 @@
-use bobr_data::{Distinct, Lob, LobPreview, Metric, Profile, Profiler, Table, Value, source_query};
+use bobr_data::{
+    Distinct, Held, Lob, LobPreview, Metric, Profile, Profiler, Table, Value, source_query,
+};
 
 const ALL: [Metric; 5] = [
     Metric::Distinct,
@@ -136,5 +138,47 @@ fn writes_the_query_of_the_whole_source() {
         ),
         "SELECT COUNT(*), COUNT(*) - COUNT(\"a\"), COUNT(DISTINCT \"a\"), SUM(\"a\")\n\
          FROM (\nSELECT a FROM t -- all\n) profiled"
+    );
+}
+
+/// `tests/fixtures/RecordAggregates.java` wrote these from the Java functions.
+#[test]
+fn median_and_mode_are_those_of_java() {
+    let value = |written: &str| match written.split_once(':') {
+        Some(("i", text)) => Value::Int(text.parse().unwrap()),
+        Some(("n", text)) => decimal(text),
+        Some(("d", text)) => Value::Double(text.parse().unwrap()),
+        Some(("b", text)) => Value::Bool(text == "true"),
+        Some(("s", text)) => Value::Text(text.to_owned()),
+        _ => Value::Null,
+    };
+    for line in include_str!("fixtures/aggregates.tsv").lines() {
+        let mut parts = line.split('\t');
+        let (values, median, mode) = (
+            parts.next().unwrap(),
+            parts.next().unwrap(),
+            parts.next().unwrap(),
+        );
+        let mut profiler = Profiler::new(&[Metric::Median, Metric::Mode], 1 << 20);
+        for written in values.split(',').filter(|v| !v.is_empty()) {
+            profiler.add(&value(written)).unwrap();
+        }
+        let found = profiler.finish();
+        let expected = |written: &str| (written != "-").then(|| Held::Value(value(written)));
+        assert_eq!(found.median, expected(median), "median of {values}");
+        assert_eq!(found.mode, expected(mode), "mode of {values}");
+    }
+}
+
+#[test]
+fn median_and_mode_stop_at_their_limit() {
+    let mut profiler = Profiler::new(&[Metric::Median, Metric::Mode], 1000);
+    for number in 0..1000 {
+        profiler.add(&Value::Int(number)).unwrap();
+    }
+    let found = profiler.finish();
+    assert_eq!(
+        (found.median, found.mode),
+        (Some(Held::TooLarge), Some(Held::TooLarge))
     );
 }

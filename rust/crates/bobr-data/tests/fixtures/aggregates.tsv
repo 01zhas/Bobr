@@ -1,0 +1,15 @@
+	-	-
+-,-	-	-
+i:3,i:1,i:2	i:2	i:3
+i:4,i:1,i:3,i:2	d:2.5	i:4
+i:5,-,i:5,i:1,i:1,-	d:3.0	i:5
+n:1.50,n:1.5,n:2	n:1.5	n:1.50
+d:0.5,d:2.5,d:2.5	d:2.5	d:2.5
+s:b,s:B,s:a	s:a	s:b
+s:b,s:a,s:d,s:c	s:b	s:b
+s:x,s:y,s:y,s:x	s:x	s:x
+s:10,s:9,s:100	d:10.0	d:10.0
+s:1,s:1.0,s:2,s:2,s:1	d:1.0	d:1.0
+s:,s:,s:a	s:	s:
+b:true,b:false,b:true	b:true	b:true
+s:abc	s:abc	s:abc

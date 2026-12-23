@@ -16,7 +16,7 @@ mod view;
 pub use decimal::Decimal;
 pub use format::{BinaryFormat, NumberStyle, NumericColumn, Rounding, array_text, list_text};
 pub use pages::{Cell, Change, LobSource, LobStream, Refused, RowId, Table};
-pub use profile::{DISTINCT_LIMIT, Distinct, Metric, Profile, Profiler, source_query};
+pub use profile::{DISTINCT_LIMIT, Distinct, Held, Metric, Profile, Profiler, source_query};
 pub use temporal::{Date, DateTime, Pattern, Time, TimeZone, UtcOffset};
 pub use value::{Lob, LobPreview, NumberKind, Opaque, Value};
 pub use view::{Filter, SortKey, SortRule};

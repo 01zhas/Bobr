@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use bobr_data::{DISTINCT_LIMIT, Distinct, Metric, Profile, Profiler, Value};
+use bobr_data::{DISTINCT_LIMIT, Distinct, Held, Metric, Profile, Profiler};
 use gpui_kit::component::{
     Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -78,17 +78,18 @@ fn compute(grid: &Grid, functions: &[String], by_columns: bool) -> Result<Groups
     groups
         .into_iter()
         .map(|(title, cells)| {
-            let mut profiler = Profiler::new(
-                &[
-                    Metric::Distinct,
-                    Metric::Min,
-                    Metric::Max,
-                    Metric::Sum,
-                    Metric::Average,
-                ],
-                DISTINCT_LIMIT,
-            );
-            let mut values = Vec::with_capacity(cells.len());
+            // the median and the mode hold values, so they are found only when asked for
+            let mut metrics = vec![
+                Metric::Distinct,
+                Metric::Min,
+                Metric::Max,
+                Metric::Sum,
+                Metric::Average,
+            ];
+            let asked = |id: &str| functions.iter().any(|function| function == id);
+            metrics.extend(asked("median").then_some(Metric::Median));
+            metrics.extend(asked("mode").then_some(Metric::Mode));
+            let mut profiler = Profiler::new(&metrics, DISTINCT_LIMIT);
             for (row, column) in cells {
                 let value = grid
                     .table
@@ -96,12 +97,11 @@ fn compute(grid: &Grid, functions: &[String], by_columns: bool) -> Result<Groups
                     .ok_or_else(|| tr("results.calc.unloaded"))?
                     .swap_remove(column);
                 profiler.add(&value).map_err(|error| error.to_string())?;
-                values.push(value);
             }
             let profile = profiler.finish();
             let lines = functions.iter().filter_map(|id| {
                 let (_, label) = FUNCTIONS.iter().find(|(known, _)| known == id)?;
-                Some((tr(label), result(id, &profile, &values)?))
+                Some((tr(label), result(id, &profile)?))
             });
             Ok((title, lines.collect()))
         })
@@ -109,7 +109,7 @@ fn compute(grid: &Grid, functions: &[String], by_columns: bool) -> Result<Groups
 }
 
 /// `None` when the function has no value to work on, then DBeaver does not show it.
-fn result(function: &str, profile: &Profile, values: &[Value]) -> Option<String> {
+fn result(function: &str, profile: &Profile) -> Option<String> {
     match function {
         "count" => Some(profile.rows.to_string()),
         // NULL is one value more, as in the set of DBeaver
@@ -123,44 +123,17 @@ fn result(function: &str, profile: &Profile, values: &[Value]) -> Option<String>
         "avg" => Some(profile.average?.to_string()),
         "min" => profile.min.as_ref()?.text(),
         "max" => profile.max.as_ref()?.text(),
-        "median" => median(values),
-        "mode" => mode(values),
+        "median" => held(profile.median.as_ref()?),
+        "mode" => held(profile.mode.as_ref()?),
         _ => None,
     }
 }
 
-/// Of numbers when all values read as one, else the lower middle of the texts.
-fn median(values: &[Value]) -> Option<String> {
-    let mut texts: Vec<String> = values.iter().filter_map(Value::text).collect();
-    let numbers: Option<Vec<f64>> = texts.iter().map(|text| text.parse().ok()).collect();
-    let middle = texts.len() / 2;
-    let odd = texts.len() % 2 == 1;
-    match numbers {
-        Some(mut numbers) if !numbers.is_empty() => {
-            numbers.sort_by(f64::total_cmp);
-            Some(if odd {
-                numbers[middle].to_string()
-            } else {
-                ((numbers[middle - 1] + numbers[middle]) / 2.).to_string()
-            })
-        }
-        _ => {
-            texts.sort();
-            let at = if odd { middle } else { middle.checked_sub(1)? };
-            texts.get(at).cloned()
-        }
+fn held(found: &Held) -> Option<String> {
+    match found {
+        Held::Value(value) => value.text(),
+        Held::TooLarge => Some(tr("results.calc.too_large")),
     }
-}
-
-/// The most frequent value which is not NULL, the first of them in the order of the cells.
-fn mode(values: &[Value]) -> Option<String> {
-    let texts: Vec<String> = values.iter().filter_map(Value::text).collect();
-    let mut counts: HashMap<&str, usize> = HashMap::new();
-    for text in &texts {
-        *counts.entry(text).or_default() += 1;
-    }
-    let most = *counts.values().max()?;
-    texts.iter().find(|t| counts[t.as_str()] == most).cloned()
 }
 
 fn copied(groups: &Groups) -> String {
