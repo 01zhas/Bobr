@@ -687,3 +687,26 @@ fn the_source_of_a_view_and_of_a_trigger_is_edited_and_run_as_written() {
         text
     );
 }
+
+#[test]
+fn several_rights_are_given_at_once_and_a_foreign_schema_is_imported() {
+    let server = ObjectRef::new(ObjectKind::ForeignServer, "postgres_fdw", "srv");
+    let fields = |values: &[&str]| -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    };
+    let grant = |right: &str| statement(&table(), "TABLE", Action::Grant, &fields(&[right, "ann"]));
+    assert_eq!(
+        grant("select, insert").unwrap(),
+        r#"GRANT SELECT, INSERT ON TABLE "public"."orders" TO "ann""#
+    );
+    assert_eq!(
+        grant("all").unwrap(),
+        r#"GRANT ALL ON TABLE "public"."orders" TO "ann""#
+    );
+    assert!(grant("select, all").is_err());
+    let asked = fields(&["far", "public", "a, b"]);
+    assert_eq!(
+        statement(&server, "", Action::ImportSchema, &asked).unwrap(),
+        r#"IMPORT FOREIGN SCHEMA "far" LIMIT TO ("a", "b") FROM SERVER "srv" INTO "public""#
+    );
+}

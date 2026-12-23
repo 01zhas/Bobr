@@ -39,6 +39,8 @@ pub enum Action {
     Source,
     /// Tells a foreign server which user of it a role is.
     UserMapping,
+    /// Makes foreign tables of the tables of a schema of the server.
+    ImportSchema,
     Drop,
 }
 
@@ -89,7 +91,7 @@ impl Action {
             Kind::DataType | Kind::Tablespace | Kind::Publication | Kind::ForeignWrapper => {
                 &[Rename, Comment, Owner, Drop]
             }
-            Kind::ForeignServer => &[Rename, Comment, Owner, UserMapping, Drop],
+            Kind::ForeignServer => &[Rename, Comment, Owner, UserMapping, ImportSchema, Drop],
             Kind::Extension => &[Comment, Drop],
             Kind::EventTrigger => &[Comment, Owner, Enable, Disable, Drop],
             Kind::Subscription => &[Owner, Refresh, Enable, Disable, Drop],
@@ -122,6 +124,7 @@ impl Action {
             Action::Disable => "objects.action.disable",
             Action::Source => "objects.action.source",
             Action::UserMapping => "objects.action.user_mapping",
+            Action::ImportSchema => "objects.action.import_schema",
             Action::Drop => "objects.action.drop",
         }
     }
@@ -137,6 +140,11 @@ impl Action {
             Action::Join | Action::Leave | Action::Owner => &["objects.field.role"],
             Action::Type => &["objects.field.type"],
             Action::Default => &["objects.field.default"],
+            Action::ImportSchema => &[
+                "objects.field.remote_schema",
+                "objects.field.local_schema",
+                "objects.field.only_tables",
+            ],
             Action::UserMapping => &["objects.field.role", "objects.field.mapping_options"],
             Action::Attributes => &["objects.field.attributes"],
             Action::Password => &["objects.field.password"],
@@ -259,7 +267,11 @@ pub fn statement(
         }
         Action::DropColumn => format!("ALTER {keyword} {target} DROP COLUMN {}", quote(field(0)?)),
         Action::Grant | Action::Revoke => {
-            let privilege = field(0)?.trim().to_ascii_uppercase();
+            // one right, several with commas, or all of them
+            let asked: Vec<String> = field(0)?
+                .split(',')
+                .map(|one| one.trim().to_ascii_uppercase())
+                .collect();
             let (known, on): (&[&str], &str) = match object.kind {
                 Kind::Procedure | Kind::Aggregate => (&["EXECUTE"], "ROUTINE"),
                 Kind::Schema => (&["USAGE", "CREATE"], "SCHEMA"),
@@ -278,9 +290,11 @@ pub fn statement(
                     "TABLE",
                 ),
             };
-            if !known.contains(&privilege.as_str()) {
+            let all = asked == ["ALL"];
+            if !all && !asked.iter().all(|one| known.contains(&one.as_str())) {
                 return Err("objects.refused.privilege");
             }
+            let privilege = asked.join(", ");
             let role = role(field(1)?);
             let (verb, to) = match action {
                 Action::Grant => ("GRANT", "TO"),
@@ -313,6 +327,26 @@ pub fn statement(
             format!(
                 "CREATE USER MAPPING FOR {} SERVER {target}{options}",
                 role(field(0)?)
+            )
+        }
+        Action::ImportSchema => {
+            let tables: Vec<String> = fields
+                .get(2)
+                .map_or("", String::as_str)
+                .split(',')
+                .map(str::trim)
+                .filter(|table| !table.is_empty())
+                .map(quote)
+                .collect();
+            let only = if tables.is_empty() {
+                String::new()
+            } else {
+                format!(" LIMIT TO ({})", tables.join(", "))
+            };
+            format!(
+                "IMPORT FOREIGN SCHEMA {}{only} FROM SERVER {target} INTO {}",
+                quote(field(0)?),
+                quote(field(1)?)
             )
         }
         // these are of a column, which `child_statement` takes, and the source is above
