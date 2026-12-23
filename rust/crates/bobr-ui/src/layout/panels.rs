@@ -77,6 +77,13 @@ pub(crate) enum Request {
         object: ObjectRef,
         into: bool,
     },
+    /// Back up or restore a database of an open connection: its own without a name.
+    Tool {
+        project: String,
+        id: String,
+        database: Option<String>,
+        restore: bool,
+    },
     /// The sessions and locks of the server of an open connection.
     Sessions {
         project: String,

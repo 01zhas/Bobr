@@ -12,6 +12,7 @@ pub mod layout;
 pub mod navigator;
 pub mod objects;
 pub mod results;
+pub mod tasks;
 pub mod theme;
 pub mod transfer;
 pub mod viewers;

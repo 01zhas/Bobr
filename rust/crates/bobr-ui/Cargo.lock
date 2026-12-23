@@ -1017,6 +1017,7 @@ dependencies = [
  "bobr-workspace",
  "encoding_rs",
  "futures-channel",
+ "futures-util",
  "gpui-kit",
  "image",
  "lsp-types",

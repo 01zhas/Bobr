@@ -3,6 +3,7 @@
 
 mod admin;
 mod ddl;
+pub mod dump;
 mod form;
 mod navigator;
 mod plan;

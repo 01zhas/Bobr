@@ -38,6 +38,7 @@ lsp-types = { version = "0.97", features = ["proposed"] }
 anyhow = "1"
 # Answers of the navigator's loads come back through a oneshot channel
 futures-channel = "0.3"
+futures-util = "0.3"
 # The credential store of the system for the passwords of connections
 bobr-credentials = { path = "../bobr-credentials" }
 # SSH tunnels and SOCKS proxies of connections

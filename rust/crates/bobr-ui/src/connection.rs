@@ -28,7 +28,7 @@ use std::time::Duration;
 use bobr_jdbc::protocol::Message;
 use bobr_jdbc::supervisor::{Launch, Session, Supervisor};
 use bobr_network::tls::NameCheckThroughTunnel;
-use bobr_providers::{Driver, DriverRegistry, Password, Settings};
+use bobr_providers::{Driver, DriverRegistry, Password, Settings, pg};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Global};
 use serde_json::Value;
@@ -159,6 +159,30 @@ impl Active {
         self.kept(database, |settings| {
             settings.database = Some(database.to_owned());
         })
+    }
+
+    /// The database the connection was opened to.
+    pub fn database(&self) -> String {
+        let named = self.login.settings.database.clone();
+        named
+            .filter(|name| !name.is_empty())
+            .or_else(|| self.driver.default_database.clone())
+            .unwrap_or_default()
+    }
+
+    /// Where the programs of the database connect to, with the password of this connection.
+    pub fn server(&self) -> Result<pg::dump::Server, String> {
+        let mut settings = self.login.settings.clone();
+        settings.port = settings
+            .port
+            .filter(|port| !port.is_empty())
+            .or_else(|| self.driver.default_port.clone());
+        settings.user = settings
+            .user
+            .filter(|user| !user.is_empty())
+            .or_else(|| self.driver.default_user.clone());
+        pg::dump::Server::new(&settings, self.login.password.as_ref())
+            .map_err(|error| error.to_string())
     }
 
     /// A session which only watches the server, so that no statement of an editor is in its way.

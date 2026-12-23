@@ -848,3 +848,127 @@ fn shows_who_waits_and_stops_only_the_named_session() {
     );
     run(&worker, watcher, "drop table bobr_locked");
 }
+
+#[test]
+#[ignore = "needs the worker, a PostgreSQL server and its client programs"]
+fn backs_up_and_restores_into_a_new_database() {
+    use std::sync::atomic::AtomicBool;
+
+    use bobr_providers::Settings;
+    use bobr_providers::pg::dump::{self, Format, Job, Server};
+
+    let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+        return;
+    };
+    let (host, rest) = url
+        .strip_prefix("jdbc:postgresql://")
+        .and_then(|rest| rest.split_once(':'))
+        .expect("an address with a port");
+    let (port, database) = rest.split_once('/').expect("a database");
+    let user = env("BOBR_JDBC_PG_USER");
+    let worker = Supervisor::new(Launch {
+        java: "java".into(),
+        classpath: env("BOBR_JDBC_WORKER_CLASSES").into(),
+        options: vec!["-Xmx256m".to_owned()],
+        start_timeout: TIMEOUT,
+    });
+    let open = |database: &str| {
+        connect(
+            &worker,
+            &[
+                ("host", host),
+                ("port", port),
+                ("database", database),
+                ("user", &user),
+            ],
+        )
+        .expect("connected")
+    };
+    let main = open(database);
+    let names = ["bobr_source", "bobr_custom", "bobr_plain"];
+    for name in names {
+        run(
+            &worker,
+            main,
+            &format!("drop database if exists {name} with (force)"),
+        );
+        run(&worker, main, &format!("create database {name}"));
+    }
+    let source = open("bobr_source");
+    run(
+        &worker,
+        source,
+        "create table t (id int primary key, note text)",
+    );
+    run(
+        &worker,
+        source,
+        "insert into t values (1, 'one'), (2, 'it''s')",
+    );
+
+    let settings = Settings {
+        host: Some(host.to_owned()),
+        port: Some(port.to_owned()),
+        user: Some(user.clone()),
+        ..Settings::default()
+    };
+    let server = Server::new(&settings, None).expect("a server");
+    let folder = std::env::temp_dir().join(format!("bobr-dump-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let going = AtomicBool::new(false);
+    let start = |job: &Job, needed, cancel: &AtomicBool| {
+        dump::run(job, &server, needed, None, cancel, &mut |_| {})
+    };
+    let backup = |file: &str, format| Job::Backup {
+        database: "bobr_source".into(),
+        path: folder.join(file),
+        format,
+        schema_only: false,
+        data_only: false,
+    };
+
+    // neither an older program nor a canceled job leaves a file
+    assert!(start(&backup("old", Format::Custom), 999, &going).is_err());
+    assert!(
+        start(
+            &backup("canceled", Format::Custom),
+            0,
+            &AtomicBool::new(true)
+        )
+        .is_err()
+    );
+    assert!(!folder.join("old").exists() && !folder.join("canceled").exists());
+
+    for (file, format, target) in [
+        ("custom", Format::Custom, "bobr_custom"),
+        ("plain.sql", Format::Plain, "bobr_plain"),
+    ] {
+        let job = backup(file, format);
+        start(&job, 16, &going).expect("a backup");
+        let error = start(&job, 16, &going).expect_err("nothing is written over");
+        assert!(error.to_string().contains("exists"), "{error}");
+        let restore = Job::Restore {
+            database: target.into(),
+            path: folder.join(file),
+            clean: false,
+        };
+        start(&restore, 16, &going).expect("restored");
+        let rows =
+            query(&worker, open(target), "select id, note from t order by id").expect("rows");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1][1], Value::Text("it's".into()));
+        // a second time fails as a whole and leaves the rows as they are
+        assert!(start(&restore, 16, &going).is_err());
+    }
+    let again = Job::Restore {
+        database: "bobr_custom".into(),
+        path: folder.join("custom"),
+        clean: true,
+    };
+    start(&again, 16, &going).expect("restored over");
+
+    std::fs::remove_dir_all(&folder).ok();
+    for name in names {
+        run(&worker, main, &format!("drop database {name} with (force)"));
+    }
+}

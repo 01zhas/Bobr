@@ -31,9 +31,10 @@ use super::model::{
     Catalogs, FILE_FOLDERS, List, Node, Note, Row, Snapshot, Tree, View, moved_node,
 };
 use super::{
-    CONTEXT, CollapseRow, CompareObjects, CopyName, DeleteRows, DisconnectRow, EditConnection,
-    ExpandRow, ExportRows, ImportRows, MoveRow, NewObject, OpenProperties, OpenRow, RefreshRow,
-    RenameRow, SearchObjects, SelectDown, SelectUp, ShowSessions, ToggleFavorite,
+    BackupDatabase, CONTEXT, CollapseRow, CompareObjects, CopyName, DeleteRows, DisconnectRow,
+    EditConnection, ExpandRow, ExportRows, ImportRows, MoveRow, NewObject, OpenProperties, OpenRow,
+    RefreshRow, RenameRow, RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowSessions,
+    ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -465,6 +466,29 @@ impl TreePanel {
                 }
             }
         }
+    }
+
+    /// Backup or restore of the database under the cursor, or of that of the connection.
+    fn database_tool(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(node) = self.tree.cursor.as_ref() else {
+            return;
+        };
+        let Some((project, id)) = node.connection() else {
+            return;
+        };
+        let database = match node {
+            Node::Object { path, .. } | Node::Group { path, .. } => {
+                pg::within(path).0.map(str::to_owned)
+            }
+            _ => None,
+        };
+        let request = Request::Tool {
+            project: project.to_owned(),
+            id: id.to_owned(),
+            database,
+            restore,
+        };
+        panels::request(request, window, cx);
     }
 
     /// The dialog of a new object of the group under the cursor.
@@ -1008,6 +1032,8 @@ fn commands(menu: PopupMenu) -> PopupMenu {
         .menu(tr("navigator.properties"), Box::new(OpenProperties))
         .menu(tr("navigator.new_object"), Box::new(NewObject))
         .menu(tr("navigator.show_sessions"), Box::new(ShowSessions))
+        .menu(tr("navigator.backup"), Box::new(BackupDatabase))
+        .menu(tr("navigator.restore"), Box::new(RestoreDatabase))
         .menu(tr("menu.refresh"), Box::new(RefreshRow))
         .menu(tr("menu.copy"), Box::new(CopyName))
         .menu(tr("navigator.compare"), Box::new(CompareObjects))
@@ -1088,6 +1114,12 @@ impl Render for TreePanel {
             }))
             .on_action(cx.listener(|this, _: &RefreshRow, _, cx| this.refresh(cx)))
             .on_action(cx.listener(|this, _: &NewObject, window, cx| this.new_object(window, cx)))
+            .on_action(cx.listener(|this, _: &BackupDatabase, window, cx| {
+                this.database_tool(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &RestoreDatabase, window, cx| {
+                this.database_tool(true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &ShowSessions, window, cx| {
                 let node = this.tree.cursor.as_ref().and_then(Node::connection);
                 if let Some((project, id)) = node {
