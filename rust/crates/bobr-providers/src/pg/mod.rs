@@ -6,11 +6,12 @@ mod form;
 mod navigator;
 mod plan;
 mod rows;
+mod server_ddl;
 mod sql;
 
 pub use ddl::ddl;
 pub use form::{Field, FieldKind, form, settings};
-pub use navigator::{KINDS, children, load};
+pub use navigator::{KINDS, children, load, within};
 pub use plan::{Node, Plan, explain};
 pub use sql::{literal, quote_identifier, search_path, set_search_path};
 

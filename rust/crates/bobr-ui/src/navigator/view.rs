@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use bobr_catalog::{Answer, ObjectKind, Segment};
 use bobr_core::{Error, ErrorCode};
+use bobr_providers::pg;
 use bobr_workspace::write_atomic;
 use futures_channel::oneshot;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -30,7 +31,8 @@ use super::model::{
 };
 use super::{
     CONTEXT, CollapseRow, CopyName, DeleteRows, DisconnectRow, EditConnection, ExpandRow, MoveRow,
-    OpenRow, RefreshRow, RenameRow, SearchObjects, SelectDown, SelectUp, ToggleFavorite,
+    OpenProperties, OpenRow, RefreshRow, RenameRow, SearchObjects, SelectDown, SelectUp,
+    ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -43,12 +45,48 @@ const FAVORITES: &str = "favorites.json";
 
 /// The object with a properties window, if the path leads to one.
 fn object_of(path: &[Segment]) -> Option<ObjectRef> {
-    let [schema, object] = path else { return None };
-    matches!(
+    use ObjectKind::*;
+    let (database, inside) = match pg::within(path) {
+        // the database itself
+        (Some(_), []) => (None, path),
+        found => found,
+    };
+    let (schema, object) = match inside {
+        [object]
+            if matches!(
+                object.kind,
+                Schema
+                    | Database
+                    | Role
+                    | Tablespace
+                    | Extension
+                    | EventTrigger
+                    | Publication
+                    | ForeignWrapper
+            ) =>
+        {
+            ("", object)
+        }
+        [wrapper, server] if server.kind == ForeignServer => (&*wrapper.name, server),
+        [schema, object]
+            if matches!(
+                object.kind,
+                Table | ForeignTable | View | Procedure | Aggregate | Sequence | DataType
+            ) =>
+        {
+            (&*schema.name, object)
+        }
+        _ => return None,
+    };
+    Some(ObjectRef::new(object.kind, schema, &*object.name).in_database(database))
+}
+
+/// Whether opening the node shows its window. What holds other things is expanded instead.
+fn opens_window(object: &ObjectRef) -> bool {
+    !matches!(
         object.kind,
-        ObjectKind::Table | ObjectKind::View | ObjectKind::Procedure
+        ObjectKind::Database | ObjectKind::Schema | ObjectKind::ForeignWrapper
     )
-    .then(|| ObjectRef::new(object.kind, &*schema.name, &*object.name))
 }
 
 /// What all the trees share.
@@ -408,7 +446,7 @@ impl TreePanel {
                 };
                 panels::request(Request::Open(source), window, cx);
             }
-            Node::Object { path, .. } if object_of(path).is_some() => {
+            Node::Object { path, .. } if object_of(path).as_ref().is_some_and(opens_window) => {
                 if let Some(object) = object_of(path) {
                     panels::request(Request::Object(object), window, cx);
                 }
@@ -699,7 +737,9 @@ impl TreePanel {
         let image = match &node {
             Node::Connection { .. } => "database",
             Node::Object { path, .. } => match path.last().map(|s| s.kind) {
-                Some(bobr_catalog::ObjectKind::Table) => "table",
+                Some(bobr_catalog::ObjectKind::Table | bobr_catalog::ObjectKind::ForeignTable) => {
+                    "table"
+                }
                 Some(bobr_catalog::ObjectKind::View) => "view",
                 Some(bobr_catalog::ObjectKind::Column) => "column",
                 Some(bobr_catalog::ObjectKind::Database) => "database",
@@ -822,6 +862,7 @@ impl TreePanel {
 /// The context menu and the menu of the toolbar.
 fn commands(menu: PopupMenu) -> PopupMenu {
     menu.menu(tr("navigator.open"), Box::new(OpenRow))
+        .menu(tr("navigator.properties"), Box::new(OpenProperties))
         .menu(tr("menu.refresh"), Box::new(RefreshRow))
         .menu(tr("menu.copy"), Box::new(CopyName))
         .menu(tr("navigator.favorite"), Box::new(ToggleFavorite))
@@ -898,6 +939,13 @@ impl Render for TreePanel {
                 }
             }))
             .on_action(cx.listener(|this, _: &RefreshRow, _, cx| this.refresh(cx)))
+            .on_action(cx.listener(|this, _: &OpenProperties, window, cx| {
+                if let Some(Node::Object { path, .. }) = this.tree.cursor.as_ref()
+                    && let Some(object) = object_of(path)
+                {
+                    panels::request(Request::Object(object), window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleFavorite, _, cx| this.toggle_favorite(cx)))
             .on_action(
                 cx.listener(|this, _: &RenameRow, window, cx| this.ask_path(false, window, cx)),
@@ -970,5 +1018,35 @@ impl Render for TreePanel {
                         .size_full(),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(segments: &[(ObjectKind, &str)]) -> Vec<Segment> {
+        segments
+            .iter()
+            .map(|(kind, name)| Segment::new(*kind, *name))
+            .collect()
+    }
+
+    #[test]
+    fn a_window_is_known_by_the_database_it_was_found_in() {
+        use ObjectKind::*;
+        let found = |segments: &[(ObjectKind, &str)]| object_of(&path(segments));
+        let table = found(&[(Database, "d"), (Schema, "s"), (Table, "t")]);
+        let expected = ObjectRef::new(Table, "s", "t").in_database(Some("d"));
+        assert_eq!(table, Some(expected));
+        let database = found(&[(Database, "d")]).expect("the database");
+        assert_eq!((database.database.as_deref(), &*database.name), (None, "d"));
+        assert!(!opens_window(&database));
+        assert_eq!(
+            found(&[(ForeignWrapper, "w"), (ForeignServer, "s")]),
+            Some(ObjectRef::new(ForeignServer, "w", "s"))
+        );
+        assert_eq!(found(&[(Role, "r")]), Some(ObjectRef::new(Role, "", "r")));
+        assert_eq!(found(&[(Schema, "s"), (Table, "t"), (Column, "c")]), None);
     }
 }

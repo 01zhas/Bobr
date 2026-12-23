@@ -383,7 +383,12 @@ impl ObjectView {
     fn load(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let first = match page {
             // only the dependents of a table or a view are known
-            Page::Dependencies if self.object.kind == bobr_catalog::ObjectKind::Procedure => {
+            Page::Dependencies
+                if matches!(
+                    self.object.kind,
+                    bobr_catalog::ObjectKind::Procedure | bobr_catalog::ObjectKind::Aggregate
+                ) =>
+            {
                 Some(Content::Unsupported)
             }
             Page::Compare if self.other.read(cx).value().trim().is_empty() => Some(Content::Empty),
@@ -414,7 +419,10 @@ impl ObjectView {
             // the key icons of the columns
             let keys = match (page, Page::Keys.request(&object)) {
                 (Page::Columns, Some((path, request)))
-                    if object.kind == bobr_catalog::ObjectKind::Table =>
+                    if matches!(
+                        object.kind,
+                        bobr_catalog::ObjectKind::Table | bobr_catalog::ObjectKind::ForeignTable
+                    ) =>
                 {
                     primary_key(&Content::of(Page::Keys, source.load(path, request)))
                 }
@@ -562,6 +570,12 @@ impl Render for ObjectView {
             }));
         let name = match self.object.kind {
             bobr_catalog::ObjectKind::Schema => self.object.name.clone(),
+            // a foreign server has its wrapper there, which is not a part of its name
+            _ if self.object.schema.is_empty()
+                || self.object.kind == bobr_catalog::ObjectKind::ForeignServer =>
+            {
+                self.object.name.clone()
+            }
             _ => format!("{}.{}", self.object.schema, self.object.name),
         };
         v_flex()

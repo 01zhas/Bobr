@@ -39,6 +39,10 @@ pub enum ObjectKind {
     Rule,
     /// An object which needs the one above it.
     Dependency,
+    /// A foreign key of another table which points at the one above it.
+    Reference,
+    ForeignTable,
+    Aggregate,
     /// One right which a role has on one object.
     Privilege,
 }

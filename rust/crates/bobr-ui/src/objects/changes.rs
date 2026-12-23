@@ -22,8 +22,12 @@ impl Action {
     pub fn of(kind: ObjectKind) -> &'static [Action] {
         use Action::*;
         match kind {
-            ObjectKind::Table => &[Rename, Comment, AddColumn, DropColumn, Grant, Revoke, Drop],
-            ObjectKind::View | ObjectKind::Procedure => &[Rename, Comment, Grant, Revoke, Drop],
+            ObjectKind::Table | ObjectKind::ForeignTable => {
+                &[Rename, Comment, AddColumn, DropColumn, Grant, Revoke, Drop]
+            }
+            ObjectKind::View | ObjectKind::Procedure | ObjectKind::Aggregate => {
+                &[Rename, Comment, Grant, Revoke, Drop]
+            }
             _ => &[],
         }
     }
@@ -71,8 +75,8 @@ pub fn statement(
 ) -> Result<String, Refusal> {
     let keyword = match (object.kind, type_name) {
         // covers functions and procedures
-        (ObjectKind::Procedure, _) => "ROUTINE",
-        (ObjectKind::Table, "FOREIGN TABLE") => "FOREIGN TABLE",
+        (ObjectKind::Procedure | ObjectKind::Aggregate, _) => "ROUTINE",
+        (ObjectKind::ForeignTable, _) | (ObjectKind::Table, "FOREIGN TABLE") => "FOREIGN TABLE",
         (ObjectKind::Table, _) => "TABLE",
         (ObjectKind::View, "MATERIALIZED VIEW") => "MATERIALIZED VIEW",
         (ObjectKind::View, "VIEW") => "VIEW",
@@ -113,7 +117,7 @@ pub fn statement(
         Action::Grant | Action::Revoke => {
             let privilege = field(0)?.trim().to_ascii_uppercase();
             let known: &[&str] = match object.kind {
-                ObjectKind::Procedure => &["EXECUTE"],
+                ObjectKind::Procedure | ObjectKind::Aggregate => &["EXECUTE"],
                 _ => &[
                     "SELECT",
                     "INSERT",
@@ -134,7 +138,7 @@ pub fn statement(
                 quote(role)
             };
             let on = match object.kind {
-                ObjectKind::Procedure => "ROUTINE",
+                ObjectKind::Procedure | ObjectKind::Aggregate => "ROUTINE",
                 _ => "TABLE",
             };
             let (verb, to) = match action {

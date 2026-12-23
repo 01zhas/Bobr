@@ -30,7 +30,10 @@ impl Backend for ActiveBackend {
         thread::spawn(move || {
             reply(match from {
                 Some(active) if provider == pg::ID => {
-                    pg::load(&active.worker, active.session, &key, TIMEOUT)
+                    match active.session_of(pg::within(&key.path).0) {
+                        Ok(session) => pg::load(&active.worker, session, &key, TIMEOUT),
+                        Err(error) => Answer::Failed(Error::new(ErrorCode::Database, error)),
+                    }
                 }
                 Some(active) => generic::load(&active.worker, active.session, &key, TIMEOUT),
                 None => Answer::Failed(Error::new(ErrorCode::Database, "Not connected")),

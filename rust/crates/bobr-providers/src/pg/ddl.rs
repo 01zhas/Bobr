@@ -12,14 +12,14 @@ use bobr_data::Value;
 use bobr_jdbc::supervisor::{Session, Supervisor};
 
 use super::plan::error_of;
-use super::{literal, rows};
+use super::{literal, rows, server_ddl};
 
 /// Characters of one piece: below the preview of the worker even when each takes two units.
 const PIECE: usize = 30_000;
 
 /// `REVOKE` and `GRANT` which give the object `kind name` the rights of `acl`, or nothing when it
 /// has the default ones. `ord` places them among the other statements.
-fn grants(
+pub(super) fn grants(
     ord: u8,
     from: &str,
     only: &str,
@@ -467,12 +467,20 @@ fn data_type(schema: &str, name: &str) -> String {
 
 fn statement(kind: ObjectKind, schema: &str, name: &str) -> Result<String, Error> {
     let parts = match kind {
-        ObjectKind::Table => relation(schema, name, false),
+        ObjectKind::Table | ObjectKind::ForeignTable => relation(schema, name, false),
         ObjectKind::View => relation(schema, name, true),
-        ObjectKind::Procedure => function(schema, name),
+        ObjectKind::Procedure | ObjectKind::Aggregate => function(schema, name),
         ObjectKind::Schema => namespace(name),
         ObjectKind::Sequence => sequence(schema, name),
         ObjectKind::DataType => data_type(schema, name),
+        ObjectKind::Database => server_ddl::database(name),
+        ObjectKind::Role => server_ddl::role(name),
+        ObjectKind::Tablespace => server_ddl::tablespace(name),
+        ObjectKind::Extension => server_ddl::extension(name),
+        ObjectKind::EventTrigger => server_ddl::event_trigger(name),
+        ObjectKind::Publication => server_ddl::publication(name),
+        ObjectKind::ForeignWrapper => server_ddl::foreign_wrapper(name),
+        ObjectKind::ForeignServer => server_ddl::foreign_server(name),
         other => {
             return Err(Error::new(
                 ErrorCode::InvalidArgument,
@@ -515,7 +523,8 @@ fn script(rows: &[Vec<Value>]) -> Option<String> {
 }
 
 /// The script of the object called `name` in `schema`: a table (also a foreign one), view, sequence, type or every
-/// overload of a function. For a schema `name` is the schema itself. The session's search path
+/// overload of a function. For a schema `name` is the schema itself, and what belongs to no schema
+/// has only its `name`. The session's search path
 /// is empty while it is read and then put back.
 pub fn ddl(
     worker: &Supervisor,

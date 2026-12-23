@@ -293,7 +293,11 @@ impl<'a> Pass<'a> {
         let Some(mut path) = schema else {
             return Vec::new();
         };
-        for kind in [ObjectKind::Table, ObjectKind::View] {
+        for kind in [
+            ObjectKind::Table,
+            ObjectKind::View,
+            ObjectKind::ForeignTable,
+        ] {
             let objects = self.objects(&path, kind);
             if let Some(object) = self.find(objects, name) {
                 path.push(Segment::new(kind, object.name));
@@ -462,6 +466,7 @@ impl<'a> Pass<'a> {
         for (kind, proposal) in [
             (ObjectKind::Table, ProposalKind::Table),
             (ObjectKind::View, ProposalKind::View),
+            (ObjectKind::ForeignTable, ProposalKind::Table),
         ] {
             for object in self.objects(path, kind) {
                 if !self.matches(&object.name) {

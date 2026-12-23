@@ -584,11 +584,17 @@ create server bobr_server type 'kind' version '1' foreign data wrapper bobr_wrap
 create publication bobr_publication for table bobr_other.t;
 create subscription bobr_subscription connection 'host=example.invalid password=not-a-secret'
     publication bobr_publication with (connect = false, slot_name = none);
+create table bobr_other.child (id int, t int constraint to_t references bobr_other.t);
+create aggregate bobr_other.total (int) (sfunc = int4pl, stype = int, initcond = '0');
+create foreign table bobr_other.far (n int) server bobr_server options (table_name 'x');
 create function bobr_other.seen() returns event_trigger language plpgsql as $$ begin end $$;
 create event trigger bobr_seen on ddl_command_end execute function bobr_other.seen()
 "#;
 
 const OTHER_CLEANUP: &str = "
+drop database if exists bobr_made;
+drop role if exists bobr_made_role;
+drop role if exists bobr_made_group;
 drop event trigger if exists bobr_seen;
 drop subscription if exists bobr_subscription;
 drop publication if exists bobr_publication;
@@ -670,6 +676,86 @@ fn lists_the_other_objects_of_postgresql() {
     let v = [(Schema, "bobr_other"), (View, "v")];
     assert!(list(&v, Rule).is_empty());
     assert!(list(&v, Dependency).is_empty());
+    let pointing = list(&t, Reference);
+    assert_eq!(names(&pointing), ["to_t"]);
+    assert_eq!(property(&pointing[0], "table"), "child");
+
+    let other = [(Schema, "bobr_other")];
+    assert_eq!(names(&list(&other, Table)), ["child", "t"]);
+    assert_eq!(names(&list(&other, ForeignTable)), ["far"]);
+    assert_eq!(names(&list(&other, Aggregate)), ["total"]);
+    assert_eq!(names(&list(&other, Procedure)), ["seen"]);
+    let far = [(Schema, "bobr_other"), (ForeignTable, "far")];
+    assert_eq!(names(&list(&far, Column)), ["n"]);
+
+    // A path which starts with a database is read the same way on a session of that database.
+    let inside = [(Database, database), (Schema, "bobr_other"), (Table, "t")];
+    assert_eq!(list(&inside, Column), list(&t, Column));
+    assert!(names(&list(&inside[..1], Schema)).contains(&"bobr_other"));
+
+    let ddl = |kind, name: &str| {
+        pg::ddl(&worker, session, kind, "", name, TIMEOUT)
+            .unwrap_or_else(|error| panic!("{kind:?} {name}: {}", error.report()))
+    };
+    for statement in [
+        "create role bobr_made_group",
+        "create role bobr_made_role login createdb connection limit 3 password 'not-a-secret' \
+         in role bobr_made_group",
+        "alter role bobr_made_role set search_path to bobr_other, public",
+        "alter role bobr_made_role set work_mem to '5MB'",
+        "comment on role bobr_made_role is 'it''s made'",
+        "create database bobr_made connection limit 4 template template0",
+        "comment on database bobr_made is 'made'",
+    ] {
+        run(&worker, session, statement);
+    }
+    // Each script makes what it was read from again.
+    let again = |kind, name: &str, drop: &str| {
+        let script = ddl(kind, name);
+        run(&worker, session, drop);
+        for statement in split(&script) {
+            run(&worker, session, &statement);
+        }
+        assert_eq!(ddl(kind, name), script);
+        script
+    };
+    let role = again(Role, "bobr_made_role", "drop role bobr_made_role");
+    assert!(
+        role.contains("GRANT bobr_made_group TO bobr_made_role"),
+        "{role}"
+    );
+    assert!(
+        !role.contains("not-a-secret") && !role.contains("SCRAM"),
+        "{role}"
+    );
+    let database_script = again(Database, "bobr_made", "drop database bobr_made");
+    assert!(
+        database_script.contains("CONNECTION LIMIT = 4"),
+        "{database_script}"
+    );
+    again(EventTrigger, "bobr_seen", "drop event trigger bobr_seen");
+    again(
+        Publication,
+        "bobr_publication",
+        "drop publication bobr_publication",
+    );
+    again(
+        ForeignServer,
+        "bobr_server",
+        "drop server bobr_server cascade",
+    );
+    again(
+        ForeignWrapper,
+        "bobr_wrapper",
+        "drop foreign data wrapper bobr_wrapper cascade",
+    );
+    assert!(ddl(Extension, "plpgsql").starts_with("CREATE EXTENSION IF NOT EXISTS plpgsql"));
+    for (kind, name) in [
+        (Tablespace, "pg_default"),
+        (Subscription, "bobr_subscription"),
+    ] {
+        assert!(pg::ddl(&worker, session, kind, "", name, TIMEOUT).is_err());
+    }
 
     for statement in split(OTHER_CLEANUP) {
         run(&worker, session, &statement);

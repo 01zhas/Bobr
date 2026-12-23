@@ -10,14 +10,16 @@
 //! ```
 //!
 //! Calls of the worker block, so they belong to `cx.background_spawn`. A password comes from the
-//! form, is handed to the driver and is kept nowhere else.
+//! form and is handed to the driver. An open connection keeps it in memory, to open the other
+//! databases of the server; it is written nowhere.
 
 pub mod metadata;
 pub mod model;
 pub mod view;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bobr_jdbc::protocol::Message;
@@ -124,6 +126,80 @@ pub struct Active {
     pub session: Session,
     /// Grows with each connection, so that late answers of an earlier one are told apart.
     pub generation: u64,
+    login: Login,
+    /// The sessions of other databases of the server, opened when first asked for.
+    databases: Mutex<HashMap<String, Session>>,
+}
+
+/// What it takes to connect again. `Password` hides itself in debug texts.
+struct Login {
+    settings: Settings,
+    password: Option<Password>,
+    jars: Vec<String>,
+}
+
+impl Active {
+    /// The session which reads `database`, or the one of the connection itself without one.
+    /// Connects and waits when it is the first time.
+    pub fn session_of(&self, database: Option<&str>) -> Result<Session, String> {
+        let Some(database) = database else {
+            return Ok(self.session);
+        };
+        // held while connecting, so that two lists do not open two sessions
+        let mut sessions = self
+            .databases
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(session) = sessions.get(database) {
+            return Ok(*session);
+        }
+        let mut settings = self.login.settings.clone();
+        let parts = [&settings.host, &settings.port, &settings.server];
+        let typed = settings.url.as_deref().is_some_and(|url| !url.is_empty());
+        if typed
+            && parts
+                .iter()
+                .all(|part| part.as_deref().unwrap_or_default().is_empty())
+        {
+            return Err(
+                "A connection by address opens only its own database. Give host and port instead"
+                    .to_owned(),
+            );
+        }
+        settings.database = Some(database.to_owned());
+        let session = start(
+            &self.worker,
+            &self.driver,
+            &settings,
+            self.login.password.as_ref(),
+            self.login.jars.clone(),
+        )?;
+        sessions.insert(database.to_owned(), session);
+        Ok(session)
+    }
+}
+
+fn start(
+    worker: &Supervisor,
+    driver: &Driver,
+    settings: &Settings,
+    password: Option<&Password>,
+    jars: Vec<String>,
+) -> Result<Session, String> {
+    let connection = driver
+        .connection(settings, password, jars)
+        .map_err(|error| error.to_string())?;
+    let mut request = worker
+        .open(|request| connection.message(request, true))
+        .map_err(|gone| gone.error.to_string())?;
+    let reply = request
+        .next_timeout(CONNECT_WAIT)
+        .ok_or("The database did not answer in time")?
+        .map_err(|gone| gone.error.to_string())?;
+    request.session(&reply).ok_or_else(|| match reply {
+        Message::Failed(failure) => failure.message.0,
+        _ => "The worker did not connect".to_owned(),
+    })
 }
 
 /// Connects and waits for the answer. The error is for the user; it may quote the database.
@@ -137,37 +213,35 @@ pub fn open(
     let driver = drivers
         .get(&profile.driver)
         .ok_or_else(|| format!("No driver {}", profile.driver))?;
-    let connection = driver
-        .connection(&profile.settings, password.as_ref(), java.jars())
-        .map_err(|error| error.to_string())?;
     let worker = Arc::new(Supervisor::new(Launch {
         java: java.java.clone(),
         classpath: java.worker.clone(),
         options: vec!["-Xmx512m".to_owned()],
         start_timeout: CONNECT_WAIT,
     }));
-    let mut request = worker
-        .open(|request| connection.message(request, true))
-        .map_err(|gone| gone.error.to_string())?;
-    let reply = request
-        .next_timeout(CONNECT_WAIT)
-        .ok_or("The database did not answer in time")?
-        .map_err(|gone| gone.error.to_string())?;
-    match request.session(&reply) {
-        Some(session) => Ok(Active {
-            project: profile.project.clone(),
-            id: profile.id.clone(),
-            name: profile.name.clone(),
-            driver: driver.clone(),
-            worker,
-            session,
-            generation,
-        }),
-        None => Err(match reply {
-            Message::Failed(failure) => failure.message.0,
-            _ => "The worker did not connect".to_owned(),
-        }),
-    }
+    let jars = java.jars();
+    let session = start(
+        &worker,
+        driver,
+        &profile.settings,
+        password.as_ref(),
+        jars.clone(),
+    )?;
+    Ok(Active {
+        project: profile.project.clone(),
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        driver: driver.clone(),
+        worker,
+        session,
+        generation,
+        login: Login {
+            settings: profile.settings.clone(),
+            password,
+            jars,
+        },
+        databases: Mutex::default(),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

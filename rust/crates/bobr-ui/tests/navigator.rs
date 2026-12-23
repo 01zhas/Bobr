@@ -27,7 +27,7 @@ impl Backend for Fake {
     }
 }
 
-/// Two schemas, `a` and `b`, each with a table `orders`.
+/// Two schemas, `a` and `b`, each with a table `orders`, and the databases `other` and `closed`.
 fn answer_of(key: &Key) -> Answer {
     let Request::List(kind) = key.request else {
         panic!("only lists are asked")
@@ -35,6 +35,7 @@ fn answer_of(key: &Key) -> Answer {
     let names: &[&str] = match kind {
         ObjectKind::Schema => &["a", "b"],
         ObjectKind::Table => &["orders"],
+        ObjectKind::Database => &["closed", "other"],
         _ => &[],
     };
     Answer::Complete(
@@ -43,7 +44,10 @@ fn answer_of(key: &Key) -> Answer {
             .map(|name| Object {
                 kind,
                 name: (*name).into(),
-                properties: Vec::new(),
+                properties: match *name {
+                    "closed" => vec![("connectable".into(), "false".into())],
+                    _ => Vec::new(),
+                },
             })
             .collect(),
     )
@@ -258,6 +262,64 @@ fn slow_loading_leaves_the_keys_working_and_the_search_jumps_to_the_exact_schema
     cx.update(|cx| navigator::set_connected(&[], cx));
     cx.run_until_parked();
     assert_eq!(shown(cx, window, &tree), ["Local"]);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui_kit::test]
+fn another_database_is_browsed_under_its_name(cx: &mut TestAppContext) {
+    let (root, window, _, fake) = start(cx, "database");
+    let tree = panel(cx, View::Connections);
+    connect(cx);
+    answer_all(cx, &fake);
+    let databases = Node::Group {
+        project: "General".into(),
+        id: "pg-1".into(),
+        path: Vec::new(),
+        kind: ObjectKind::Database,
+    };
+    update(cx, window, &tree, |panel, window, cx| {
+        panel.set_expanded(&databases, true, window, cx);
+    });
+    answer_all(cx, &fake);
+    let node_of = |cx: &mut TestAppContext, name: &str| {
+        cx.update(|cx| {
+            let rows = tree.read(cx).rows();
+            let row = rows.iter().find(|row| row.name == name).expect("a row");
+            (row.node.clone(), row.expanded)
+        })
+    };
+    // a database which takes no connections cannot be opened
+    assert_eq!(node_of(cx, "closed").1, None);
+    let (other, open) = node_of(cx, "other");
+    assert_eq!(open, Some(false));
+    update(cx, window, &tree, |panel, window, cx| {
+        panel.set_expanded(&other, true, window, cx);
+    });
+    // its schemas are asked under its own path
+    let asked: Vec<_> = fake
+        .held
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(key, _)| key.path.len())
+        .collect();
+    assert_eq!(asked, [1]);
+    answer_all(cx, &fake);
+    let rows = shown(cx, window, &tree);
+    let at = rows
+        .iter()
+        .position(|row| row == "    other")
+        .expect("{rows:?}");
+    assert_eq!(rows[at + 1..at + 3], ["      a", "      b"], "{rows:?}");
+    assert!(rows.contains(&"      Extensions".to_owned()), "{rows:?}");
+    assert!(!rows.contains(&"      Roles".to_owned()), "{rows:?}");
+    // a schema of the database is below the database, not below the connection
+    let schema = cx.update(|cx| {
+        let rows = tree.read(cx).rows();
+        let at = rows.iter().position(|row| row.name == "other").unwrap();
+        rows[at + 1].node.clone()
+    });
+    assert_eq!(schema.parent(), Some(other));
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -1,5 +1,6 @@
 //! The navigator: `[schema, object, detail]`, and at the top also databases and roles. A
-//! connection browses the database it was opened to; the others are only named.
+//! connection browses the database it was opened to. A path which starts with a database is
+//! read on a session of that database, which the caller opens.
 
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use bobr_jdbc::supervisor::{Session, Supervisor};
 use super::{literal, rows};
 
 /// What the navigator may ask this provider for. Anything else is an error, not an empty list.
-pub const KINDS: [ObjectKind; 26] = [
+pub const KINDS: [ObjectKind; 29] = [
     ObjectKind::Schema,
     ObjectKind::Table,
     ObjectKind::View,
@@ -39,9 +40,39 @@ pub const KINDS: [ObjectKind; 26] = [
     ObjectKind::Policy,
     ObjectKind::Rule,
     ObjectKind::Dependency,
+    ObjectKind::Reference,
+    ObjectKind::ForeignTable,
+    ObjectKind::Aggregate,
 ];
 
+/// The database a path is in, if it starts with one, and the path inside it.
+pub fn within(path: &[Segment]) -> (Option<&str>, &[Segment]) {
+    match path {
+        [database, inside @ ..] if database.kind == ObjectKind::Database => {
+            (Some(&database.name), inside)
+        }
+        _ => (None, path),
+    }
+}
+
 pub fn children(path: &[Segment]) -> &'static [ObjectKind] {
+    use ObjectKind::*;
+    match within(path) {
+        // what belongs to one database and not to the whole server
+        (Some(_), []) => &[
+            Schema,
+            Extension,
+            EventTrigger,
+            ForeignWrapper,
+            Publication,
+            Subscription,
+        ],
+        (Some(_), [first, ..]) if !matches!(first.kind, Schema | ForeignWrapper) => &[],
+        (_, inside) => children_inside(inside),
+    }
+}
+
+fn children_inside(path: &[Segment]) -> &'static [ObjectKind] {
     use ObjectKind::*;
     match path {
         [] => &[
@@ -59,14 +90,21 @@ pub fn children(path: &[Segment]) -> &'static [ObjectKind] {
         ],
         [wrapper] if wrapper.kind == ForeignWrapper => &[ForeignServer],
         [role] if role.kind == Role => &[Privilege],
-        [schema] if schema.kind == Schema => {
-            &[Table, View, Procedure, Sequence, DataType, Privilege]
-        }
-        [_, relation] if relation.kind == Table => &[
-            Column, Key, Index, Partition, Trigger, Policy, Rule, Dependency, Privilege,
+        [schema] if schema.kind == Schema => &[
+            Table,
+            ForeignTable,
+            View,
+            Procedure,
+            Aggregate,
+            Sequence,
+            DataType,
+            Privilege,
+        ],
+        [_, relation] if matches!(relation.kind, Table | ForeignTable) => &[
+            Column, Key, Index, Partition, Trigger, Policy, Rule, Dependency, Reference, Privilege,
         ],
         [_, relation] if relation.kind == View => &[Column, Trigger, Rule, Dependency, Privilege],
-        [_, object] if matches!(object.kind, Sequence | Procedure) => &[Privilege],
+        [_, object] if matches!(object.kind, Sequence | Procedure | Aggregate) => &[Privilege],
         _ => &[],
     }
 }
@@ -141,9 +179,10 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
     if !children(&key.path).contains(&kind) {
         return Err(unsupported());
     }
-    let schema = key.path.first().map(|segment| literal(&segment.name));
+    let (_, path) = within(&key.path);
+    let schema = path.first().map(|segment| literal(&segment.name));
     let schema = schema.unwrap_or_default();
-    let relation = key.path.get(1).map(|segment| literal(&segment.name));
+    let relation = path.get(1).map(|segment| literal(&segment.name));
     // The relation of the path, by its exact names.
     let owner = format!(
         "(select c.oid from pg_catalog.pg_class c join pg_catalog.pg_namespace n \
@@ -166,7 +205,7 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
              where {in_schema} and c.relkind in ({kinds})"
         )
     };
-    let parent = key.path.last().map(|segment| segment.kind);
+    let parent = path.last().map(|segment| segment.kind);
     let (mut sql, name_column, order) = match kind {
         ObjectKind::Database => (
             "select d.datname, pg_catalog.pg_get_userbyid(d.datdba) as owner, \
@@ -194,7 +233,7 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
             "1",
         ),
         ObjectKind::Privilege => {
-            let of = key.path.last().map(|segment| literal(&segment.name));
+            let of = path.last().map(|segment| literal(&segment.name));
             let of = of.unwrap_or_default();
             let rows = match parent {
                 Some(ObjectKind::Role) => role_privileges(&of),
@@ -203,7 +242,7 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
                     "",
                     &format!("(select * from pg_catalog.pg_namespace where nspname = {of}) n"),
                 ),
-                Some(ObjectKind::Procedure) => privileges(
+                Some(ObjectKind::Procedure | ObjectKind::Aggregate) => privileges(
                     "coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))",
                     ", pg_catalog.pg_get_function_identity_arguments(p.oid) as signature",
                     &format!(
@@ -251,7 +290,12 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
         ),
         // Partitions are listed under their table.
         ObjectKind::Table => (
-            relations("'r', 'p', 'f'", "") + " and not c.relispartition",
+            relations("'r', 'p'", "") + " and not c.relispartition",
+            "c.relname",
+            "1",
+        ),
+        ObjectKind::ForeignTable => (
+            relations("'f'", "") + " and not c.relispartition",
             "c.relname",
             "1",
         ),
@@ -324,7 +368,7 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
             "1",
         ),
         // Overloads share a name and differ in `signature`.
-        ObjectKind::Procedure => (
+        ObjectKind::Procedure | ObjectKind::Aggregate => (
             format!(
                 "select p.proname, case p.prokind when 'p' then 'PROCEDURE' when 'a' then \
                  'AGGREGATE' when 'w' then 'WINDOW' else 'FUNCTION' end as kind, \
@@ -335,11 +379,17 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
                  pg_catalog.obj_description(p.oid, 'pg_proc') as comment{} \
                  from pg_catalog.pg_proc p \
                  join pg_catalog.pg_namespace n on n.oid = p.pronamespace \
-                 join pg_catalog.pg_language l on l.oid = p.prolang where {in_schema}",
+                 join pg_catalog.pg_language l on l.oid = p.prolang where {in_schema} \
+                 and p.prokind {} 'a'",
                 source(
                     "definition",
                     "case when p.prokind <> 'a' then pg_catalog.pg_get_functiondef(p.oid) end"
-                )
+                ),
+                if kind == ObjectKind::Aggregate {
+                    "="
+                } else {
+                    "<>"
+                }
             ),
             "p.proname",
             "1, 5",
@@ -503,8 +553,9 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
         // Its own parts, such as the rule of a view or the type of its rows, are not listed.
         ObjectKind::Dependency => (
             format!(
-                "select x.name from (select distinct \
-                 pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid) as name \
+                "select x.name, x.type from (select distinct \
+                 pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid) as name, \
+                 (pg_catalog.pg_identify_object(d.classid, d.objid, d.objsubid)).type \
                  from pg_catalog.pg_depend d where d.refclassid = \
                  'pg_catalog.pg_class'::regclass and d.refobjid = {owner} \
                  and d.deptype in ('n', 'a') and not (d.classid = \
@@ -513,6 +564,19 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
             ),
             "x.name",
             "1",
+        ),
+        // Foreign keys of other tables which point here; those of its partitions come with it.
+        ObjectKind::Reference => (
+            format!(
+                "select k.conname, n.nspname as schema, c.relname as \"table\", \
+                 pg_catalog.pg_get_constraintdef(k.oid, true) as definition \
+                 from pg_catalog.pg_constraint k \
+                 join pg_catalog.pg_class c on c.oid = k.conrelid \
+                 join pg_catalog.pg_namespace n on n.oid = c.relnamespace \
+                 where k.confrelid = {owner} and k.contype = 'f' and not c.relispartition"
+            ),
+            "k.conname",
+            "2, 3, 1",
         ),
         _ => return Err(unsupported()),
     };
@@ -616,8 +680,22 @@ mod tests {
     }
 
     #[test]
+    fn a_path_in_a_database_reads_as_one_without_it() {
+        let inside = [(ObjectKind::Schema, "s"), (ObjectKind::Table, "t")];
+        let mut outside = vec![(ObjectKind::Database, "d")];
+        outside.extend(inside);
+        let request = Request::List(ObjectKind::Column);
+        assert_eq!(
+            statement(&key(&inside, request.clone())).unwrap().1,
+            statement(&key(&outside, request)).unwrap().1
+        );
+        let role = [(ObjectKind::Database, "d"), (ObjectKind::Role, "r")];
+        assert!(statement(&key(&role, Request::List(ObjectKind::Privilege))).is_err());
+    }
+
+    #[test]
     fn every_listed_kind_has_a_statement() {
-        let paths: [&[(ObjectKind, &str)]; 8] = [
+        let paths: [&[(ObjectKind, &str)]; 10] = [
             &[],
             &[(ObjectKind::ForeignWrapper, "w")],
             &[(ObjectKind::Role, "r")],
@@ -626,6 +704,8 @@ mod tests {
             &[(ObjectKind::Schema, "s")],
             &[(ObjectKind::Schema, "s"), (ObjectKind::Table, "t")],
             &[(ObjectKind::Schema, "s"), (ObjectKind::View, "v")],
+            &[(ObjectKind::Database, "d")],
+            &[(ObjectKind::Database, "d"), (ObjectKind::Schema, "s")],
         ];
         let mut listed = Vec::new();
         for path in paths {

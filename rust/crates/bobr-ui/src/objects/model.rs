@@ -2,12 +2,15 @@
 
 use bobr_catalog::{Answer, Object, ObjectKind, Request, Segment};
 
-/// A table, view, function or schema, by the exact names of the database.
+/// An object of the server, by the exact names of the database. What belongs to no schema has
+/// an empty one; a foreign server has the name of its wrapper there.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ObjectRef {
     pub schema: String,
     pub name: String,
     pub kind: ObjectKind,
+    /// The database it was found in, when that is not the one of the connection.
+    pub database: Option<String>,
 }
 
 impl ObjectRef {
@@ -16,12 +19,30 @@ impl ObjectRef {
             schema: schema.into(),
             name: name.into(),
             kind,
+            database: None,
         }
     }
 
-    /// The path of the schema the object is in.
+    pub fn in_database(mut self, database: Option<&str>) -> Self {
+        self.database = database.map(str::to_owned);
+        self
+    }
+
+    /// The path of what the object is listed under: nothing, a schema or a wrapper.
     fn parent(&self) -> Vec<Segment> {
-        vec![Segment::new(ObjectKind::Schema, self.schema.as_str())]
+        let above = match self.kind {
+            ObjectKind::Schema
+            | ObjectKind::Database
+            | ObjectKind::Role
+            | ObjectKind::Tablespace
+            | ObjectKind::Extension
+            | ObjectKind::EventTrigger
+            | ObjectKind::Publication
+            | ObjectKind::ForeignWrapper => return Vec::new(),
+            ObjectKind::ForeignServer => ObjectKind::ForeignWrapper,
+            _ => ObjectKind::Schema,
+        };
+        vec![Segment::new(above, self.schema.as_str())]
     }
 
     fn path(&self) -> Vec<Segment> {
@@ -51,7 +72,7 @@ impl Page {
     pub fn of(kind: ObjectKind) -> &'static [Page] {
         use Page::*;
         match kind {
-            ObjectKind::Table => &[
+            ObjectKind::Table | ObjectKind::ForeignTable => &[
                 Properties,
                 Columns,
                 Keys,
@@ -63,8 +84,20 @@ impl Page {
                 Ddl,
             ],
             ObjectKind::View => &[Properties, Columns, Triggers, Dependencies, Privileges, Ddl],
-            ObjectKind::Procedure => &[Properties, Dependencies, Privileges, Ddl],
-            ObjectKind::Schema => &[Properties, Compare],
+            ObjectKind::Procedure | ObjectKind::Aggregate => {
+                &[Properties, Dependencies, Privileges, Ddl]
+            }
+            ObjectKind::Schema => &[Properties, Privileges, Compare, Ddl],
+            ObjectKind::Sequence => &[Properties, Privileges, Ddl],
+            ObjectKind::Role => &[Properties, Privileges, Ddl],
+            ObjectKind::DataType
+            | ObjectKind::Database
+            | ObjectKind::Tablespace
+            | ObjectKind::Extension
+            | ObjectKind::EventTrigger
+            | ObjectKind::Publication
+            | ObjectKind::ForeignWrapper
+            | ObjectKind::ForeignServer => &[Properties, Ddl],
             _ => &[Properties],
         }
     }
@@ -91,11 +124,7 @@ impl Page {
         match self {
             Page::Properties => {
                 let named = Request::Named(object.kind, object.name.as_str().into());
-                let path = match object.kind {
-                    ObjectKind::Schema => Vec::new(),
-                    _ => object.parent(),
-                };
-                Some((path, named))
+                Some((object.parent(), named))
             }
             Page::Columns => list(ObjectKind::Column),
             Page::Keys => list(ObjectKind::Key),

@@ -76,8 +76,9 @@ impl Node {
             } => Some(object_or_connection(project, id, path)),
             Node::Object { project, id, path } => {
                 let (last, above) = path.split_last()?;
-                // Schemas are listed directly under the connection, the rest in groups
-                Some(if above.is_empty() && last.kind == ObjectKind::Schema {
+                // Schemas are listed directly under the connection or a database, the rest in
+                // groups
+                Some(if in_database(above) && last.kind == ObjectKind::Schema {
                     object_or_connection(project, id, above)
                 } else {
                     Node::Group {
@@ -158,6 +159,12 @@ impl Node {
             _ => return None,
         })
     }
+}
+
+/// Whether the path names no schema: the connection itself or one of its databases.
+fn in_database(path: &[Segment]) -> bool {
+    path.iter()
+        .all(|segment| segment.kind == ObjectKind::Database)
 }
 
 fn object_or_connection(project: &str, id: &str, path: &[Segment]) -> Node {
@@ -487,6 +494,9 @@ pub fn group_key(kind: ObjectKind) -> &'static str {
         ObjectKind::Policy => "navigator.policies",
         ObjectKind::Rule => "navigator.rules",
         ObjectKind::Dependency => "navigator.dependencies",
+        ObjectKind::Reference => "navigator.references",
+        ObjectKind::ForeignTable => "navigator.foreign_tables",
+        ObjectKind::Aggregate => "navigator.aggregates",
         _ => "navigator.roles",
     }
 }
@@ -681,12 +691,12 @@ impl Walk<'_> {
     ) -> Vec<Item> {
         let kinds = children(self.provider(project, id), path);
         let mut items = Vec::new();
-        if path.is_empty() && kinds.contains(&ObjectKind::Schema) {
+        if in_database(path) && kinds.contains(&ObjectKind::Schema) {
             items = self.listed(
                 List {
                     project: project.to_owned(),
                     id: id.to_owned(),
-                    path: Vec::new(),
+                    path: path.to_vec(),
                     kind: ObjectKind::Schema,
                 },
                 node,
@@ -695,7 +705,7 @@ impl Walk<'_> {
         items.extend(
             kinds
                 .into_iter()
-                .filter(|kind| !path.is_empty() || *kind != ObjectKind::Schema)
+                .filter(|kind| !in_database(path) || *kind != ObjectKind::Schema)
                 .map(|kind| {
                     Item::folder(
                         Node::Group {
@@ -726,7 +736,11 @@ impl Walk<'_> {
             .map(|object| {
                 let mut path = list.path.clone();
                 path.push(Segment::new(object.kind, object.name.clone()));
-                let leaf = children(provider, &path).is_empty();
+                let closed = object
+                    .properties
+                    .iter()
+                    .any(|(name, value)| &**name == "connectable" && &**value == "false");
+                let leaf = closed || children(provider, &path).is_empty();
                 Item {
                     node: Node::Object {
                         project: list.project.clone(),
@@ -737,7 +751,11 @@ impl Walk<'_> {
                     detail: object
                         .properties
                         .iter()
-                        .find(|(name, _)| &**name == "type" && object.kind == ObjectKind::Column)
+                        .find(|(name, _)| match object.kind {
+                            ObjectKind::Column => &**name == "type",
+                            ObjectKind::Reference => &**name == "table",
+                            _ => false,
+                        })
                         .map_or_else(String::new, |(_, value)| value.to_string()),
                     leaf,
                 }
@@ -773,6 +791,16 @@ impl Walk<'_> {
                 path: path.clone(),
                 kind: *kind,
             },
+            Node::Object { project, id, path }
+                if in_database(path) && !path.is_empty() && self.tree.expanded.contains(node) =>
+            {
+                List {
+                    project: project.clone(),
+                    id: id.clone(),
+                    path: path.clone(),
+                    kind: ObjectKind::Schema,
+                }
+            }
             Node::Object { .. } => return None,
             _ => return (shown == 0).then_some(Note::Empty),
         };

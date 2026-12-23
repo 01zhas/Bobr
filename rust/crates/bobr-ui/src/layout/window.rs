@@ -380,12 +380,25 @@ impl MainWindow {
         if self.busy(window, cx) {
             return;
         }
-        let source = Arc::new(objects::pg::PgSource::new(
-            active.worker.clone(),
-            active.session,
-            Duration::from_secs(60),
-        ));
-        self.open_object(object, source, window, cx);
+        // another database has a session of its own, which may still have to be opened
+        let database = object.database.clone();
+        let from = active.clone();
+        let session = cx.background_spawn(async move { from.session_of(database.as_deref()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let session = session.await;
+            _ = this.update_in(cx, |this, window, cx| match session {
+                Ok(session) => {
+                    let source = Arc::new(objects::pg::PgSource::new(
+                        active.worker.clone(),
+                        session,
+                        Duration::from_secs(60),
+                    ));
+                    this.open_object(object, source, window, cx);
+                }
+                Err(message) => this.report(message, window, cx),
+            });
+        })
+        .detach();
     }
 
     /// Shows the properties window of a database object, opening one if there is none.

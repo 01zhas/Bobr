@@ -18,6 +18,7 @@ actions!(
         CollapseRow,
         ExpandRow,
         OpenRow,
+        OpenProperties,
         RenameRow,
         MoveRow,
         DeleteRows,
