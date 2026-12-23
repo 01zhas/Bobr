@@ -115,7 +115,7 @@ fn two_scripts_of_one_name_keep_their_text_and_a_cancelled_close_keeps_it(cx: &m
     assert_eq!(cx.update(|cx| MainWindow::editors(cx).len()), 2);
     open(cx, window, &main, second.clone());
 
-    press(cx, window, "ctrl-w");
+    press(cx, window, "secondary-w");
     assert!(dialog(cx, window));
     press(cx, window, "escape");
     assert!(!dialog(cx, window));
@@ -123,7 +123,7 @@ fn two_scripts_of_one_name_keep_their_text_and_a_cancelled_close_keeps_it(cx: &m
 
     // A clean tab closes at once
     open(cx, window, &main, first.clone());
-    press(cx, window, "ctrl-w");
+    press(cx, window, "secondary-w");
     assert!(!dialog(cx, window));
     assert_eq!(cx.update(|cx| MainWindow::editors(cx).len()), 1);
     // The commands go on with the tab which is left
@@ -146,7 +146,7 @@ fn restart_and_a_broken_layout_bring_back_tabs_and_unsaved_text(cx: &mut TestApp
     let saved = script("Scripts/a.sql");
     let (window, main) = start(cx, &root);
     open(cx, window, &main, saved.clone());
-    press(cx, window, "ctrl-]");
+    press(cx, window, "secondary-]");
     let new = Source::New(1);
     typed(cx, window, "select 2");
     cx.update_window(window, |_, window, cx| {
@@ -216,7 +216,7 @@ fn commands_save_and_ask_before_replacing_a_changed_file(cx: &mut TestAppContext
 
     press(cx, window, "f3");
     typed(cx, window, "select 3");
-    press(cx, window, "ctrl-s");
+    press(cx, window, "secondary-s");
     let source = script("Scripts/Script.sql");
     assert_eq!(text(cx, &source), ("select 3".into(), false));
     let (content, stamp) = data
@@ -230,7 +230,7 @@ fn commands_save_and_ask_before_replacing_a_changed_file(cx: &mut TestAppContext
         .save_script("General", "Scripts/Script.sql", b"outside", Some(stamp))
         .unwrap();
     typed(cx, window, "4");
-    press(cx, window, "ctrl-s");
+    press(cx, window, "secondary-s");
     assert!(dialog(cx, window));
     press(cx, window, "escape");
     let content = data
@@ -249,7 +249,7 @@ fn commands_save_and_ask_before_replacing_a_changed_file(cx: &mut TestAppContext
     .unwrap();
     cx.run_until_parked();
     typed(cx, window, "-- ");
-    press(cx, window, "ctrl-s");
+    press(cx, window, "secondary-s");
     assert_eq!(fs::read_to_string(&file).unwrap(), "-- select 5");
     fs::remove_dir_all(root).unwrap();
 }
@@ -260,7 +260,7 @@ fn palette_runs_a_command_and_pinned_tabs_stay(cx: &mut TestAppContext) {
     let root = directory("palette");
     let (window, main) = start(cx, &root);
     press(cx, window, "f3");
-    press(cx, window, "ctrl-3");
+    press(cx, window, "secondary-3");
     assert!(dialog(cx, window));
     // The first command of the palette is a new script
     press(cx, window, "enter");
@@ -272,7 +272,7 @@ fn palette_runs_a_command_and_pinned_tabs_stay(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.run_until_parked();
-    press(cx, window, "ctrl-shift-w");
+    press(cx, window, "secondary-shift-w");
     cx.update(|cx| {
         let editors = MainWindow::editors(cx);
         assert_eq!(editors.len(), 1);

@@ -233,7 +233,7 @@ fn slow_loading_leaves_the_keys_working_and_the_search_jumps_to_the_exact_schema
         });
         answer_all(cx, &fake);
     }
-    press(cx, window, "ctrl-shift-d");
+    press(cx, window, "secondary-shift-d");
     assert!(
         cx.update_window(window, |_, window, cx| window.has_active_dialog(cx))
             .unwrap()

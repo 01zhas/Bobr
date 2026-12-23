@@ -115,3 +115,4 @@ navigator.unread: "Places not read"
 navigator.delete_text: "These files go to the trash of the workspace:"
 navigator.name: "Name"
 navigator.datasource: "Data source"
+app.name: Bobr

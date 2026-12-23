@@ -114,3 +114,4 @@ navigator.unread: "Непрочитанных мест"
 navigator.delete_text: "Эти файлы будут перемещены в корзину рабочей области:"
 navigator.name: "Имя"
 navigator.datasource: "Соединение"
+app.name: Bobr
