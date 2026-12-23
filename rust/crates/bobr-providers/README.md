@@ -60,3 +60,7 @@
 `pg::dump` запускает `pg_dump`, `pg_restore` и `psql` (см. README окна).
 
 Проверка: `cargo test -p bobr-providers` и `jdbc-worker/test.sh` (SQLite, а с `BOBR_JDBC_PG_URL` и PostgreSQL; `pg_live.rs` ждёт адрес вида `jdbc:postgresql://хост:порт/база`).
+
+## Порядок версий (BOBR-226)
+
+`version::Version` сравнивает версии драйверов как `ComparableVersion` DBeaver: 4096 пар записаны настоящим классом (`tests/fixtures/maven-version/record.sh`). Загрузки из Maven и выбора версии в клиенте пока нет.

@@ -6,5 +6,6 @@ mod driver;
 pub mod generic;
 pub mod pg;
 mod url;
+pub mod version;
 
 pub use driver::{Connection, Driver, DriverRegistry, Password, Settings};
