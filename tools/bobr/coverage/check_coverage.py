@@ -19,7 +19,8 @@ from pathlib import Path
 GROUPS = {"plugins": "bundle", "test": "test", "features": "feature", "product": "product"}
 KINDS = {"core", "ui", "provider", "jdbc", "infra", "test", "feature", "product"}
 # "excluded": Olzhas decided that Bobr does not port the module.
-STATES = {"java", "partial", "rust", "excluded"}
+# "deferred": Olzhas put the module off to stage 4; stages 2 and 3 end without it.
+STATES = {"java", "partial", "rust", "excluded", "deferred"}
 # What replaces an extension point, see docs/bobr/extensions.md.
 FATES = {"command", "exporter", "registration", "config", "ui", "core", "drop"}
 JDBC_IMPORT = re.compile(r"^import (?:static )?javax?\.sql\.", re.M)
@@ -223,7 +224,7 @@ def print_summary(modules, repeated, rows):
     print("extension points:", sum(len(modules[b]["points"]) for b in bundles))
     print("repeated declarations:", ", ".join(repeated) or "none")
     for kind in ("bundle", "test"):
-        total = [k for k in modules if k[0] == kind and (k not in rows or rows[k]["state"] != "excluded")]
+        total = [k for k in modules if k[0] == kind and (k not in rows or rows[k]["state"] not in ("excluded", "deferred"))]
         covered = [k for k in total if k in rows and rows[k]["state"] == "rust"]
         print(f"{kind}: {len(total) - len(covered)} of {len(total)} not covered by Rust")
 

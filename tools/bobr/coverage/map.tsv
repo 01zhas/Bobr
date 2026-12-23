@@ -137,7 +137,7 @@ bundle	org.jkiss.dbeaver.ui.app.msstore	infra	BOBR-144,BOBR-145		java
 bundle	org.jkiss.dbeaver.ui.app.standalone	infra	BOBR-101,BOBR-143,BOBR-144,BOBR-146,BOBR-147,BOBR-257,BOBR-258	rust/crates/bobr-ui/tests/window.rs	partial
 bundle	org.jkiss.dbeaver.ui.charts	ui	BOBR-125	rust/crates/bobr-ui/tests/results.rs	rust
 bundle	org.jkiss.dbeaver.ui.config.migration	ui	BOBR-84,BOBR-102,BOBR-145,BOBR-261		java
-bundle	org.jkiss.dbeaver.ui.config.sample	infra	BOBR-83,BOBR-102		java
+bundle	org.jkiss.dbeaver.ui.config.sample	infra	BOBR-83,BOBR-102,BOBR-267		deferred
 bundle	org.jkiss.dbeaver.ui.dashboard	ui	BOBR-125,BOBR-235	rust/crates/bobr-ui/tests/dashboard.rs	rust
 bundle	org.jkiss.dbeaver.ui.datadam	ui	BOBR-136		excluded
 bundle	org.jkiss.dbeaver.ui.editors.acl	ui	BOBR-127,BOBR-133	rust/crates/bobr-ui/tests/objects.rs	partial
@@ -159,7 +159,7 @@ bundle	org.jkiss.dbeaver.ui.navigator	ui	BOBR-88,BOBR-103,BOBR-141,BOBR-255	rust
 bundle	org.jkiss.dbeaver.ui.search	ui	BOBR-88,BOBR-103,BOBR-256	rust/crates/bobr-ui/tests/navigator.rs	partial
 bundle	org.jkiss.dbeaver.ui.statistics	ui	BOBR-96,BOBR-125		excluded
 bundle	org.jkiss.dbeaver.ui.swt.linux	infra	BOBR-87,BOBR-143		excluded
-bundle	org.jkiss.dbeaver.ui.swt.macos	infra	BOBR-87,BOBR-143		java
+bundle	org.jkiss.dbeaver.ui.swt.macos	infra	BOBR-87,BOBR-143,BOBR-266		deferred
 bundle	org.jkiss.dbeaver.ui.swt.windows	infra	BOBR-87,BOBR-143		excluded
 feature	org.jkiss.dbeaver.app.base.feature	feature	BOBR-143,BOBR-144		java
 feature	org.jkiss.dbeaver.app.local.feature	feature	BOBR-143,BOBR-144		java

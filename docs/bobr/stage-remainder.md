@@ -31,10 +31,14 @@
 
 `ui.forms` (виджеты SWT), `model.rcp` (ресурсы Eclipse; сами функции дерева в BOBR-255), `slf4j` (мост логов Java), `osgi.test.runner` (запуск тестов OSGi), `ui.swt.linux` и `ui.swt.windows` (обвязка SWT), `ui.app.eclipse`, `ui.app.devtools`. Модуль `core` остаётся: оболочка Eclipse не переносится, а его команды переносятся.
 
-## Ждёт решения Olzhas
+## Этап 4
 
-- `ui.swt.macos`: настройки трекпада и задержки подсказок на macOS.
-- `ui.config.sample`: учебная база SQLite.
-- Языки интерфейса: в DBeaver 15, в Bobr английский и русский.
-- Серверы на основе PostgreSQL внутри `ext.postgresql` (Redshift, CockroachDB, TimescaleDB и другие).
-- «Совет дня».
+Olzhas отложил 2026-12-23: этапы 2 и 3 заканчиваются без этого, никто не берёт, пока он не откроет этап 4.
+
+| Что | Задача | Модуль в `map.tsv` |
+| --- | --- | --- |
+| Настройки трекпада и задержки подсказок на macOS | 266 | `ui.swt.macos`, `deferred` |
+| Учебная база SQLite | 267 | `ui.config.sample`, `deferred` |
+| Языки интерфейса кроме английского и русского | 268 | общий для окон, отдельной строки нет |
+| Серверы на основе PostgreSQL (Redshift, CockroachDB, TimescaleDB и другие) | 269 | часть `ext.postgresql` |
+| «Совет дня» | 270 | часть `ui.app.standalone` |
