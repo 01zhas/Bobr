@@ -84,6 +84,7 @@ impl Grid {
     /// The text an editor of this cell starts with; `None` when text cannot edit it.
     pub fn editable(&self, row: RowId, column: usize) -> Option<String> {
         let value = self.table.row(row)?.swap_remove(column);
+        let value = self.readable(column, value);
         (typable(&value) && !self.table.is_removed(row)).then(|| value.text().unwrap_or_default())
     }
 
@@ -110,13 +111,14 @@ impl Grid {
         let Some(shown) = self.table.row(row).map(|mut r| r.swap_remove(column)) else {
             return Ok(());
         };
-        if shown.text().unwrap_or_default() == text {
+        let readable = |value: &Value| self.readable(column, value.clone()).text();
+        if readable(&shown).unwrap_or_default() == text {
             return Ok(());
         }
         // The text of the received value takes the edit back, whatever its type
         let original = self.table.original(row).map(|mut r| r.swap_remove(column));
         let value = match original {
-            Some(original) if original.text().as_deref() == Some(&*text) => original,
+            Some(original) if readable(&original).as_deref() == Some(&*text) => original,
             Some(original) if !original.is_null() => typed(&original, text)?,
             _ => typed(&shown, text)?,
         };

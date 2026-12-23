@@ -1,12 +1,15 @@
 //! Geometries as PostGIS 3 writes them: the hex of its `geometry` and the text of `ST_AsEWKT`.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bobr_data::{Table, Value};
-use bobr_ui::gis::panel::SpatialPanel;
+use bobr_data::{Opaque, Table, Value};
+use bobr_ui::gis::panel::{Choice, SpatialPanel, transform_query};
 use bobr_ui::gis::shape::{Kind, Primitive, from_wkt, hits, parse};
+use bobr_ui::gis::tiles::{degrees, mercator, visible};
 use bobr_ui::grid::Grid;
 use bobr_ui::results::ResultsView;
+use bobr_ui::results::panels::Area;
 use gpui_kit::prelude::*;
 use gpui_kit::{TestAppContext, px, size};
 
@@ -109,7 +112,7 @@ fn the_panel_draws_a_column_of_geometries(cx: &mut TestAppContext) {
     let mut made = None;
     let window = cx.open_window(size(px(600.), px(500.)), |window, cx| {
         let results = cx.new(|cx| ResultsView::new(window, cx));
-        let panel = cx.new(|_| SpatialPanel::new(results.clone()));
+        let panel = cx.new(|cx| SpatialPanel::new(results.clone(), window, cx));
         made = Some((results, panel.clone()));
         gpui_kit::base::Root::new(panel, window, cx)
     });
@@ -163,5 +166,89 @@ fn the_panel_draws_a_column_of_geometries(cx: &mut TestAppContext) {
     draw(cx);
     cx.update(|cx| {
         assert_eq!(panel.read(cx).chosen().map(|f| f.row), Some(1));
+        let layer = panel.read(cx).layer().unwrap();
+        // no SRID, so there is nothing to transform from
+        assert_eq!(transform_query(&layer.features, None, 4326), None);
+        let sql = transform_query(&layer.features, Some(3857), 4326).unwrap();
+        assert!(sql.contains("(1, 'SRID=3857;POINT (20 5)')"), "{sql}");
     });
+
+    // the cells show what they hold as text
+    cx.update(|cx| {
+        let grid = results.read(cx).grid().unwrap().clone();
+        let hex = text("0101000020E61000009A999999993953400000000000A04540");
+        let grid = &grid.read(cx).state.read(cx).delegate().grid;
+        assert_eq!(
+            grid.readable(1, hex.clone()),
+            text("SRID=4326;POINT (76.9 43.25)")
+        );
+        assert_eq!(grid.readable(0, hex.clone()), hex);
+        // PostgreSQL sends a geometry as a value of its own type
+        let opaque = Value::Opaque(Opaque {
+            provider: "postgresql".to_owned(),
+            type_name: "geometry".to_owned(),
+            text: hex.text(),
+        });
+        assert_eq!(
+            grid.readable(1, opaque),
+            text("SRID=4326;POINT (76.9 43.25)")
+        );
+    });
+
+    // a map is read only once it is turned on, and takes what it can place
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    cx.update(|cx| {
+        panel.update(cx, |panel, _| {
+            panel.set_fetch(Arc::new(move |url| {
+                seen.lock().unwrap().push(url.to_owned());
+                Err("offline".to_owned())
+            }));
+        })
+    });
+    draw(cx);
+    assert!(asked.lock().unwrap().is_empty());
+    cx.update(|cx| {
+        cx.default_global::<Area>().spatial = Choice {
+            tiles: Some("http://tiles/{z}/{x}/{y}".to_owned()),
+            labels: Some("id".to_owned()),
+            ..Choice::default()
+        };
+    });
+    cx.update(|cx| panel.update(cx, |_, cx| cx.notify()));
+    draw(cx);
+    cx.update(|cx| assert_eq!(panel.read(cx).layer().unwrap().unplaced, 2));
+    cx.update(|cx| cx.default_global::<Area>().spatial.srid = Some(4326));
+    cx.update(|cx| panel.update(cx, |_, cx| cx.notify()));
+    draw(cx);
+    cx.update(|cx| {
+        assert_eq!(panel.read(cx).layer().unwrap().unplaced, 0);
+        let svg = panel.read(cx).svg();
+        assert!(
+            svg.contains("fill-rule") && svg.contains(">0</text>"),
+            "{svg}"
+        );
+        let area = Area::get(cx);
+        assert_eq!(Area::from_json(&area.to_json()), area);
+    });
+    let asked = asked.lock().unwrap();
+    assert!(!asked.is_empty() && asked.iter().all(|url| url.starts_with("http://tiles/")));
+    let file = std::env::temp_dir().join(format!("bobr-gis-{}.png", std::process::id()));
+    cx.update(|cx| panel.read(cx).save(&file)).unwrap();
+    assert!(std::fs::metadata(&file).unwrap().len() > 0);
+    _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn projection_and_tiles() {
+    let almaty = [76.9, 43.25];
+    let metres = mercator(almaty);
+    assert!((metres[0] - 8_560_489.).abs() < 1000., "{metres:?}");
+    let back = degrees(metres);
+    assert!((back[0] - almaty[0]).abs() < 1e-9 && (back[1] - almaty[1]).abs() < 1e-9);
+    // the whole world in 512 pixels is four tiles of the first zoom
+    let tiles = visible([0., 0.], 512. / 40_075_016.68, (512., 512.));
+    assert_eq!(tiles.len(), 4);
+    assert_eq!(tiles[0].url("{z}/{x}/{y}"), "1/0/0");
+    assert!((tiles[0].left).abs() < 0.1 && (tiles[0].side - 256.).abs() < 0.1);
 }

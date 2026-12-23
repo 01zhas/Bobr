@@ -103,7 +103,7 @@ impl Default for Registry {
                 "spatial",
                 "results.panel.spatial",
                 "panel_spatial",
-                |view, _, cx| cx.new(|_| SpatialPanel::new(view)).into(),
+                |view, window, cx| cx.new(|cx| SpatialPanel::new(view, window, cx)).into(),
             ),
         ])
     }
@@ -126,6 +126,7 @@ pub struct Area {
     /// Ids of the metrics of the Profile panel.
     pub metrics: Vec<String>,
     pub chart: chart::Choice,
+    pub spatial: crate::gis::panel::Choice,
 }
 
 impl Global for Area {}
@@ -143,6 +144,7 @@ impl Default for Area {
                 .map(|(id, _)| (*id).to_owned())
                 .collect(),
             chart: chart::Choice::default(),
+            spatial: Default::default(),
         }
     }
 }
@@ -180,6 +182,12 @@ impl Area {
             "functions": self.functions,
             "byColumns": self.by_columns,
             "metrics": self.metrics,
+            "spatial": {
+                "tiles": self.spatial.tiles,
+                "srid": self.spatial.srid,
+                "flip": self.spatial.flip,
+                "labels": self.spatial.labels,
+            },
             "chart": {
                 "kind": self.chart.kind,
                 "aggregate": self.chart.aggregate,
@@ -209,6 +217,16 @@ impl Area {
             functions: texts(&value["functions"]).unwrap_or(default.functions),
             by_columns: value["byColumns"].as_bool().unwrap_or(false),
             metrics: texts(&value["metrics"]).unwrap_or(default.metrics),
+            spatial: {
+                let spatial = &value["spatial"];
+                let text = |key: &str| spatial[key].as_str().map(str::to_owned);
+                crate::gis::panel::Choice {
+                    tiles: text("tiles"),
+                    srid: spatial["srid"].as_i64().and_then(|s| i32::try_from(s).ok()),
+                    flip: spatial["flip"].as_bool().unwrap_or(false),
+                    labels: text("labels"),
+                }
+            },
             chart: {
                 let chart = &value["chart"];
                 let known = |key: &str, known: &[&str], default: String| {

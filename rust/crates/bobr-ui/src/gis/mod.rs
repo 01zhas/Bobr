@@ -2,3 +2,4 @@
 
 pub mod panel;
 pub mod shape;
+pub mod tiles;

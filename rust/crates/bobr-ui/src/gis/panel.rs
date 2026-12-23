@@ -1,24 +1,34 @@
 //! The Spatial panel: the geometries of the selected or the loaded rows on one plane, drawn
-//! from their own coordinates. Nothing leaves the computer and nothing is projected.
+//! from their own coordinates, or projected over a map which the user turned on. Another
+//! system of coordinates is asked from the database.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use base64::Engine as _;
 use bobr_data::Value;
 use gpui_kit::component::{
     ActiveTheme as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    input::{Input, InputState},
+    v_flex,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Bounds, ClipboardItem, Context, Entity, EntityId, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, PathBuilder, Pixels, ScrollDelta, ScrollEvent, Window, canvas, div, point, px,
+    App, Bounds, ClipboardItem, Context, Entity, EntityId, Hsla, Image, ImageFormat, MouseButton,
+    MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, ScrollDelta, ScrollEvent, SharedString,
+    Window, canvas, div, img, point, px,
 };
 use serde_json::json;
 
 use super::shape::{self, Geometry, Primitive};
+use super::tiles::{self, Fetch, Tile};
 use crate::grid::Grid;
 use crate::i18n::tr;
 use crate::results::ResultsView;
-use crate::results::panels::{chart::rows_of, message};
+use crate::results::panels::{Area, chart::rows_of, message};
 
 /// More geometries than this are not drawn.
 pub const MAX_FEATURES: usize = 5000;
@@ -27,6 +37,45 @@ const POINT: f32 = 4.;
 const NEAR: f32 = 6.;
 /// Characters of the geometry shown under the drawing.
 const SHOWN: usize = 400;
+/// Geometries which get a label, and which are sent to be transformed.
+const MAX_LABELS: usize = 200;
+const MAX_TRANSFORMED: usize = 1000;
+/// Tiles read at one time, and kept.
+const LOADING: usize = 6;
+const KEPT_TILES: usize = 256;
+const SIDE: &str = "spatial";
+/// The systems which are projected to the map without the database.
+const DEGREES: i32 = 4326;
+const MERCATOR: i32 = 3857;
+
+/// What the user chose, kept between starts.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Choice {
+    /// The address of the tiles of the map; no map and no network without it.
+    pub tiles: Option<String>,
+    /// The SRID of values which do not say theirs.
+    pub srid: Option<i32>,
+    /// x is latitude and y longitude.
+    pub flip: bool,
+    /// The column whose values stand beside the geometries.
+    pub labels: Option<String>,
+}
+
+impl Choice {
+    /// A point as it is drawn: projected to the map when there is one. `None` when the map
+    /// cannot take coordinates of that system.
+    pub fn place(&self, srid: Option<i32>, p: [f64; 2]) -> Option<[f64; 2]> {
+        let p = if self.flip { [p[1], p[0]] } else { p };
+        if self.tiles.is_none() {
+            return Some(p);
+        }
+        match srid.or(self.srid)? {
+            DEGREES => Some(tiles::mercator(p)),
+            MERCATOR | 900_913 => Some(p),
+            _ => None,
+        }
+    }
+}
 
 /// One cell which is a geometry.
 pub struct Feature {
@@ -36,7 +85,9 @@ pub struct Feature {
     pub geometry: Geometry,
     /// The value as it came.
     pub text: String,
+    /// What is drawn; empty when the map cannot place it.
     drawn: Vec<Primitive>,
+    label: Option<String>,
 }
 
 /// The geometries of a result, and what could not be drawn.
@@ -51,6 +102,8 @@ pub struct Layer {
     pub left_out: usize,
     /// The different SRIDs which were seen.
     pub srids: Vec<Option<i32>>,
+    /// Geometries of a system which the map cannot take.
+    pub unplaced: usize,
 }
 
 fn read(value: &Value) -> Option<Result<(Geometry, String), String>> {
@@ -96,7 +149,29 @@ fn columns(grid: &Grid, types: &[String]) -> Vec<usize> {
     }
 }
 
-fn collect(grid: &Grid, columns: &[usize]) -> Layer {
+fn project(primitives: &[Primitive], srid: Option<i32>, choice: &Choice) -> Vec<Primitive> {
+    let at = |p: &[f64; 2]| choice.place(srid, *p);
+    let line = |line: &Vec<[f64; 2]>| line.iter().map(at).collect::<Option<Vec<_>>>();
+    let placed = primitives.iter().map(|primitive| match primitive {
+        Primitive::Point(p) => at(p).map(Primitive::Point),
+        Primitive::Line(l) => line(l).map(Primitive::Line),
+        Primitive::Area(rings) => rings
+            .iter()
+            .map(line)
+            .collect::<Option<_>>()
+            .map(Primitive::Area),
+    });
+    placed.collect::<Option<_>>().unwrap_or_default()
+}
+
+/// The geometries of the columns. `transformed` holds what the database answered in place of
+/// the values, by the number of the geometry.
+fn collect(
+    grid: &Grid,
+    columns: &[usize],
+    choice: &Choice,
+    transformed: &HashMap<usize, Geometry>,
+) -> Layer {
     let mut layer = Layer::default();
     let (ids, selection) = rows_of(grid);
     // the numbers of the grid, also of selected rows
@@ -121,15 +196,26 @@ fn collect(grid: &Grid, columns: &[usize]) -> Layer {
                 Some(Ok((geometry, _))) if geometry.is_empty() => layer.empty += 1,
                 Some(Ok(_)) if layer.features.len() == MAX_FEATURES => layer.left_out += 1,
                 Some(Ok((geometry, text))) => {
+                    let new = transformed.get(&layer.features.len());
+                    let geometry = new.cloned().unwrap_or(geometry);
                     if !layer.srids.contains(&geometry.srid) {
                         layer.srids.push(geometry.srid);
                     }
+                    let drawn = project(&geometry.primitives(), geometry.srid, choice);
+                    if drawn.is_empty() {
+                        layer.unplaced += 1;
+                    }
+                    let label = choice.labels.as_ref().and_then(|name| {
+                        let at = grid.columns.names.iter().position(|n| n == name)?;
+                        grid.readable(at, row[at].clone()).text()
+                    });
                     layer.features.push(Feature {
                         row: number,
                         column,
-                        drawn: geometry.primitives(),
+                        drawn,
                         geometry,
                         text,
+                        label,
                     });
                 }
             }
@@ -159,11 +245,12 @@ impl Layer {
         json!({"type": "FeatureCollection", "features": features}).to_string()
     }
 
+    /// Of what is drawn.
     fn bounds(&self) -> Option<([f64; 2], [f64; 2])> {
         let corners: Vec<Primitive> = self
             .features
             .iter()
-            .filter_map(|f| f.geometry.bounds())
+            .filter_map(|f| shape::bounds(&f.drawn))
             .map(|(low, high)| Primitive::Line(vec![low, high]))
             .collect();
         shape::bounds(&corners)
@@ -211,11 +298,52 @@ impl Camera {
     }
 }
 
+/// The query which asks the database for the geometries in another system, numbered as they
+/// are drawn. Their text is written by [`Geometry::ewkt`], so it holds no quote. `None` when no
+/// geometry says or is given its system.
+pub fn transform_query(features: &[Feature], source: Option<i32>, target: i32) -> Option<String> {
+    let rows: Vec<String> = features
+        .iter()
+        .enumerate()
+        .filter_map(|(at, f)| {
+            let srid = f.geometry.srid.or(source)?;
+            Some(format!("({at}, 'SRID={srid};{}')", f.geometry.wkt()))
+        })
+        .take(MAX_TRANSFORMED)
+        .collect();
+    (!rows.is_empty()).then(|| {
+        format!(
+            "SELECT t.n, ST_AsEWKT(ST_Transform(ST_GeomFromEWKT(t.v), {target}))\n\
+             FROM (VALUES {}) AS t(n, v)",
+            rows.join(",\n")
+        )
+    })
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn image_format(bytes: &[u8]) -> ImageFormat {
+    match bytes.starts_with(&[0xff, 0xd8]) {
+        true => ImageFormat::Jpeg,
+        false => ImageFormat::Png,
+    }
+}
+
+/// A tile which is being read, was read or was refused.
+type Loaded = Option<Result<Arc<Image>, String>>;
+
 #[derive(PartialEq)]
 struct Key {
     grid: EntityId,
     revision: u64,
     selection: Option<(usize, usize, Vec<usize>)>,
+    choice: Choice,
+    transformed: Option<String>,
 }
 
 pub struct SpatialPanel {
@@ -229,11 +357,33 @@ pub struct SpatialPanel {
     /// Where a drag of the plane started, and whether it moved.
     drag: Option<((f32, f32), bool)>,
     pointer: Option<[f64; 2]>,
+    fetch: Fetch,
+    /// By address.
+    cache: HashMap<String, Loaded>,
+    srid: Entity<InputState>,
+    target: Entity<InputState>,
+    /// The query of the transformation and the result it was made from.
+    asked: Option<(u64, String)>,
+    /// What became of saving a picture.
+    saved: Option<String>,
 }
 
 impl SpatialPanel {
-    pub fn new(view: Entity<ResultsView>) -> Self {
+    pub fn new(view: Entity<ResultsView>, window: &mut Window, cx: &mut App) -> Self {
+        let field = |value: String, window: &mut Window, cx: &mut App| {
+            cx.new(|cx| InputState::new(window, cx).default_value(value))
+        };
+        let srid = Area::get(cx).spatial.srid;
+        let srid = srid.map_or_else(String::new, |s| s.to_string());
+        let srid = field(srid, window, cx);
+        let target = field(DEGREES.to_string(), window, cx);
         Self {
+            fetch: Arc::new(tiles::download),
+            cache: HashMap::new(),
+            srid,
+            target,
+            asked: None,
+            saved: None,
             view,
             layer: None,
             camera: None,
@@ -242,6 +392,12 @@ impl SpatialPanel {
             drag: None,
             pointer: None,
         }
+    }
+
+    /// Another way to read tiles, for a test.
+    pub fn set_fetch(&mut self, fetch: Fetch) {
+        self.fetch = fetch;
+        self.cache.clear();
     }
 
     pub fn layer(&self) -> Option<&Layer> {
@@ -290,9 +446,163 @@ impl SpatialPanel {
         cx.notify();
     }
 
+    /// The tiles under the drawing; those which are missing are asked for.
+    fn tiles(&mut self, template: &str, cx: &mut Context<Self>) -> Vec<(Tile, Loaded)> {
+        let camera = self.camera();
+        let visible = tiles::visible(camera.center, camera.scale, self.size());
+        if self.cache.len() > KEPT_TILES {
+            let shown: Vec<String> = visible.iter().map(|t| t.url(template)).collect();
+            self.cache.retain(|url, _| shown.contains(url));
+        }
+        let mut loading = self.cache.values().filter(|t| t.is_none()).count();
+        visible
+            .into_iter()
+            .map(|tile| {
+                let url = tile.url(template);
+                if !self.cache.contains_key(&url) && loading < LOADING {
+                    loading += 1;
+                    self.cache.insert(url.clone(), None);
+                    let (fetch, address) = (self.fetch.clone(), url.clone());
+                    let read = cx.background_spawn(async move { fetch(&address) });
+                    let url = url.clone();
+                    cx.spawn(async move |this, cx| {
+                        let read = read
+                            .await
+                            .map(|bytes| Arc::new(Image::from_bytes(image_format(&bytes), bytes)));
+                        _ = this.update(cx, |this, cx| {
+                            this.cache.insert(url, Some(read));
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+                (tile, self.cache.get(&url).cloned().flatten())
+            })
+            .collect()
+    }
+
+    /// The drawing as it is seen, the map under it.
+    pub fn svg(&self) -> String {
+        let (size, camera) = (self.size(), self.camera());
+        let (w, h) = size;
+        let mut svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" \
+             viewBox=\"0 0 {w} {h}\"><rect width=\"{w}\" height=\"{h}\" fill=\"white\"/>"
+        );
+        let choice = self.layer.as_ref().map(|(key, _)| key.choice.clone());
+        if let Some(template) = choice.and_then(|c| c.tiles) {
+            for tile in tiles::visible(camera.center, camera.scale, size) {
+                let url = tile.url(&template);
+                if let Some(Some(Ok(image))) = self.cache.get(&url) {
+                    let data = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
+                    let kind = match image.format {
+                        ImageFormat::Jpeg => "jpeg",
+                        _ => "png",
+                    };
+                    let Tile {
+                        left, top, side, ..
+                    } = tile;
+                    svg += &format!(
+                        "<image x=\"{left}\" y=\"{top}\" width=\"{side}\" height=\"{side}\" \
+                         href=\"data:image/{kind};base64,{data}\"/>"
+                    );
+                }
+            }
+        }
+        let path = |lines: &[Vec<[f64; 2]>]| {
+            let mut d = String::new();
+            for line in lines {
+                for (i, &corner) in line.iter().enumerate() {
+                    let (x, y) = camera.screen(corner, size);
+                    d += &format!("{}{x:.1} {y:.1} ", if i == 0 { 'M' } else { 'L' });
+                }
+            }
+            d
+        };
+        let features = self.layer().map_or(&[][..], |l| &l.features);
+        for feature in features {
+            for primitive in &feature.drawn {
+                svg += &match primitive {
+                    Primitive::Point(p) => {
+                        let (x, y) = camera.screen(*p, size);
+                        format!(
+                            "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"8\" height=\"8\" fill=\"#1d5fd0\"/>",
+                            x - POINT,
+                            y - POINT
+                        )
+                    }
+                    Primitive::Line(line) => format!(
+                        "<path d=\"{}\" fill=\"none\" stroke=\"#1d5fd0\" stroke-width=\"2\"/>",
+                        path(std::slice::from_ref(line))
+                    ),
+                    Primitive::Area(rings) => format!(
+                        "<path d=\"{}\" fill=\"#1d5fd0\" fill-opacity=\"0.25\" \
+                         fill-rule=\"evenodd\" stroke=\"#1d5fd0\"/>",
+                        path(rings)
+                    ),
+                };
+            }
+        }
+        for (text, (x, y)) in self.labels() {
+            svg += &format!(
+                "<text x=\"{x:.1}\" y=\"{y:.1}\" font-family=\"sans-serif\" font-size=\"12\">{}</text>",
+                escaped(&text)
+            );
+        }
+        svg + "</svg>"
+    }
+
+    /// Writes [`Self::svg`] as it is, or drawn into the picture of the extension of `file`.
+    pub fn save(&self, file: &Path) -> Result<(), String> {
+        let svg = self.svg();
+        match file.extension().and_then(|e| e.to_str()) {
+            Some("svg") => std::fs::write(file, svg).map_err(|e| e.to_string()),
+            _ => crate::erd::export::raster(&svg, file),
+        }
+    }
+
+    fn save_as(&mut self, cx: &mut Context<Self>) {
+        let start = std::env::var_os("HOME").map_or_else(PathBuf::new, PathBuf::from);
+        let path = cx.prompt_for_new_path(&start, Some("geometry.png"));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            _ = this.update(cx, |this, cx| {
+                this.saved = Some(match this.save(&path) {
+                    Ok(()) => format!("{}: {}", tr("gis.saved"), path.display()),
+                    Err(error) => format!("{}: {error}", path.display()),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The labels and their places in the drawing.
+    fn labels(&self) -> Vec<(String, (f32, f32))> {
+        let (size, camera) = (self.size(), self.camera());
+        let features = self.layer().map_or(&[][..], |l| &l.features);
+        features
+            .iter()
+            .filter_map(|f| {
+                let (low, high) = shape::bounds(&f.drawn)?;
+                let middle = [(low[0] + high[0]) / 2., (low[1] + high[1]) / 2.];
+                let (x, y) = camera.screen(middle, size);
+                let inside = x > 0. && y > 0. && x < size.0 && y < size.1;
+                f.label
+                    .clone()
+                    .filter(|_| inside)
+                    .map(|label| (label, (x + NEAR, y)))
+            })
+            .take(MAX_LABELS)
+            .collect()
+    }
+
     fn details(
         &self,
         names: &[String],
+        record: Vec<(String, String)>,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let feature = self.chosen()?;
@@ -321,6 +631,12 @@ impl SpatialPanel {
             Some((end, _)) => format!("{}…", &wkt[..end]),
             None => wkt,
         });
+        // the other values of the row
+        lines.extend(
+            record
+                .into_iter()
+                .map(|(name, value)| format!("{name}: {value}")),
+        );
         let copy = |id: &'static str, label: &str, text: String| {
             Button::new(id)
                 .ghost()
@@ -426,16 +742,46 @@ impl SpatialPanel {
 
 impl Render for SpatialPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let choice = Area::get(cx).spatial;
         let results = self.view.read(cx);
+        let serial = results.serial();
         let types = results.types().to_vec();
         let Some(view) = results.grid().cloned() else {
             return message(tr("results.empty"), cx);
+        };
+        // the answer of the database, once it came
+        let asked = self.asked.clone().filter(|(of, _)| *of == serial);
+        let answer = asked.as_ref().and_then(|(_, sql)| {
+            self.view
+                .update(cx, |view, cx| view.side(SIDE, sql.clone(), cx))
+        });
+        let mut failed = None;
+        let transformed: HashMap<usize, Geometry> = match &answer {
+            Some(Ok(rows)) => rows
+                .rows
+                .iter()
+                .filter_map(|row| match row.as_slice() {
+                    [Value::Int(n), Value::Text(text)] => {
+                        Some((usize::try_from(*n).ok()?, shape::parse(text).ok()?))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            Some(Err(error)) => {
+                failed = Some(error.clone());
+                HashMap::new()
+            }
+            None => HashMap::new(),
         };
         let delegate = view.read(cx).state.read(cx).delegate();
         let grid = &delegate.grid;
         let more = delegate.more;
         let names = grid.columns.names.clone();
         let key = Key {
+            choice: choice.clone(),
+            transformed: asked
+                .filter(|_| !transformed.is_empty())
+                .map(|(_, sql)| sql),
             grid: view.entity_id(),
             revision: delegate.revision,
             selection: grid
@@ -445,10 +791,18 @@ impl Render for SpatialPanel {
         };
         if self.layer.as_ref().is_none_or(|(of, _)| *of != key) {
             let columns = columns(grid, &types);
-            let layer = collect(grid, &columns);
-            // another result is fitted anew, another selection too
-            self.camera = None;
-            self.chosen = None;
+            let layer = collect(grid, &columns, &choice, &transformed);
+            // another result is fitted anew, another selection or projection too
+            let same = self.layer.as_ref().is_some_and(|(of, _)| {
+                (of.grid, of.revision, &of.selection) == (key.grid, key.revision, &key.selection)
+                    && of.choice.tiles.is_some() == key.choice.tiles.is_some()
+                    && (of.choice.flip, of.choice.srid, &of.transformed)
+                        == (key.choice.flip, key.choice.srid, &key.transformed)
+            });
+            if !same {
+                self.camera = None;
+                self.chosen = None;
+            }
             self.layer = Some((key, layer));
         }
         let layer = &self.layer.as_ref().expect("made above").1;
@@ -467,6 +821,7 @@ impl Render for SpatialPanel {
             ("gis.nulls", layer.nulls),
             ("gis.empty", layer.empty),
             ("gis.left_out", layer.left_out),
+            ("gis.unplaced", layer.unplaced),
         ] {
             if count > 0 {
                 status.push(format!("{}: {count}", tr(key)));
@@ -519,10 +874,133 @@ impl Render for SpatialPanel {
             }));
         let pointer = self
             .pointer
-            .map(|p| format!("x {:.6}  y {:.6}", p[0], p[1]))
+            .map(|p| match choice.tiles {
+                Some(_) => {
+                    let p = tiles::degrees(p);
+                    format!("lon {:.6}  lat {:.6}", p[0], p[1])
+                }
+                None => format!("x {:.6}  y {:.6}", p[0], p[1]),
+            })
             .unwrap_or_default();
-        let details = self.details(&names, cx);
+        let record = self.chosen().map(|f| {
+            let values = grid.record(f.row - 1).into_iter().enumerate();
+            values
+                .filter(|(_, (name, _))| names.get(f.column).is_none_or(|n| n != name))
+                .map(|(_, (name, value))| {
+                    let value = value.unwrap_or_else(|| "NULL".to_owned());
+                    (name.to_owned(), value)
+                })
+                .collect()
+        });
+        let details = self.details(&names, record.unwrap_or_default(), cx);
+
+        let choose = |cx: &mut App, change: &dyn Fn(&mut Choice)| {
+            change(&mut cx.default_global::<Area>().spatial);
+        };
+        let map = |id: SharedString, label: SharedString, template: Option<String>| {
+            Button::new(id)
+                .ghost()
+                .xsmall()
+                .label(label)
+                .selected(choice.tiles == template)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let template = template.clone();
+                    choose(cx, &|c| c.tiles = template.clone());
+                    cx.notify();
+                }))
+        };
+        let maps = std::iter::once(map("gis-map-none".into(), tr("gis.no_map").into(), None))
+            .chain(tiles::SOURCES.iter().map(|(name, url, _)| {
+                map((*name).into(), (*name).into(), Some((*url).to_owned()))
+            }));
+        let maps: Vec<_> = maps.collect();
+        let custom = Button::new("gis-map-custom")
+            .ghost()
+            .xsmall()
+            .label(tr("gis.custom_map"))
+            .on_click(cx.listener(|_, _, _, cx| {
+                // the address of the own server is read from the clipboard
+                let text = cx.read_from_clipboard().and_then(|item| item.text());
+                if let Some(url) = text.filter(|t| t.starts_with("http") && t.contains("{z}")) {
+                    cx.default_global::<Area>().spatial.tiles = Some(url.trim().to_owned());
+                    cx.notify();
+                }
+            }));
+        let flip = Button::new("gis-flip")
+            .ghost()
+            .xsmall()
+            .label(tr("gis.flip"))
+            .selected(choice.flip)
+            .on_click(cx.listener(|_, _, _, cx| {
+                let choice = &mut cx.default_global::<Area>().spatial;
+                choice.flip = !choice.flip;
+                cx.notify();
+            }));
+        let apply = Button::new("gis-srid")
+            .ghost()
+            .xsmall()
+            .label(tr("gis.source_srid"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let srid = this.srid.read(cx).value().trim().parse().ok();
+                cx.default_global::<Area>().spatial.srid = srid.filter(|s| *s != 0);
+                cx.notify();
+            }));
+        let transform = Button::new("gis-transform")
+            .ghost()
+            .xsmall()
+            .label(tr("gis.transform"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let target = this.target.read(cx).value().trim().parse().ok();
+                let source = Area::get(cx).spatial.srid;
+                // from the values as they came, not from the last answer
+                let Some(grid) = this.view.read(cx).grid().cloned() else {
+                    return;
+                };
+                let grid = &grid.read(cx).state.read(cx).delegate().grid;
+                let types = this.view.read(cx).types().to_vec();
+                let columns = columns(grid, &types);
+                let layer = collect(grid, &columns, &Choice::default(), &HashMap::new());
+                let sql = target.and_then(|t| transform_query(&layer.features, source, t));
+                if let Some(sql) = sql {
+                    this.view.update(cx, |view, _| view.forget_side(SIDE));
+                    this.asked = Some((serial, sql));
+                    cx.notify();
+                }
+            }));
+        let labels = names.iter().enumerate().map(|(at, name)| {
+            let on = choice.labels.as_ref() == Some(name);
+            let name = name.clone();
+            Button::new(("gis-label", at))
+                .ghost()
+                .xsmall()
+                .label(name.clone())
+                .selected(on)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.default_global::<Area>().spatial.labels = (!on).then(|| name.clone());
+                    cx.notify();
+                }))
+        });
+        let labels: Vec<_> = labels.collect();
+        let save = Button::new("gis-save")
+            .ghost()
+            .xsmall()
+            .label(tr("gis.save"))
+            .on_click(cx.listener(|this, _, _, cx| this.save_as(cx)));
+        let tiles = choice
+            .tiles
+            .clone()
+            .map(|template| self.tiles(&template, cx));
+        let credit = choice.tiles.as_ref().map(|template| {
+            let known = tiles::SOURCES.iter().find(|(_, url, _)| url == template);
+            known.map_or_else(|| template.clone(), |(.., credit)| (*credit).to_owned())
+        });
+        let refused = tiles.iter().flatten().find_map(|(_, t)| match t {
+            Some(Err(error)) => Some(format!("{}: {error}", tr("gis.no_tiles"))),
+            _ => None,
+        });
+        let labelled = self.labels();
         let muted = cx.theme().muted_foreground;
+        let caption = |key| div().text_color(muted).child(tr(key));
 
         v_flex()
             .size_full()
@@ -534,20 +1012,78 @@ impl Render for SpatialPanel {
                     .child(fit)
                     .child(zoom_in)
                     .child(zoom_out)
-                    .child(all),
+                    .child(flip)
+                    .child(all)
+                    .child(save),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .child(caption("gis.map"))
+                    .children(maps)
+                    .child(custom),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(apply)
+                    .child(div().w(px(70.)).child(Input::new(&self.srid).xsmall()))
+                    .child(transform)
+                    .child(div().w(px(70.)).child(Input::new(&self.target).xsmall())),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .child(caption("gis.labels"))
+                    .children(labels),
             )
             .child(div().child(status.join(" · ")))
-            .children(warning.map(|text| div().text_color(cx.theme().danger).child(text)))
-            .children(broken.map(|text| div().text_color(cx.theme().danger).child(text)))
+            .children(
+                [warning, broken, failed, refused, self.saved.clone()]
+                    .into_iter()
+                    .flatten()
+                    .map(|text| div().text_color(cx.theme().danger).child(text)),
+            )
             .child(
                 div()
                     .id("gis-plane")
                     .flex_1()
                     .min_h(px(120.))
+                    .relative()
                     .overflow_hidden()
                     .border_1()
                     .border_color(cx.theme().border)
-                    .child(self.drawing(cx))
+                    .children(tiles.into_iter().flatten().filter_map(|(tile, loaded)| {
+                        let image = loaded?.ok()?;
+                        Some(
+                            img(image)
+                                .absolute()
+                                .left(px(tile.left))
+                                .top(px(tile.top))
+                                .w(px(tile.side + 1.))
+                                .h(px(tile.side + 1.)),
+                        )
+                    }))
+                    .child(div().absolute().size_full().child(self.drawing(cx)))
+                    .children(labelled.into_iter().map(|(text, (x, y))| {
+                        div()
+                            .absolute()
+                            .left(px(x))
+                            .top(px(y - 8.))
+                            .text_xs()
+                            .child(text)
+                    }))
+                    .children(credit.map(|credit| {
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .right_0()
+                            .px_1()
+                            .bg(cx.theme().background)
+                            .text_xs()
+                            .child(credit)
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseDownEvent, _, _| {

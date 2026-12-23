@@ -171,6 +171,8 @@ pub struct Grid {
     pub table: Table,
     pub columns: Columns,
     pub selection: Option<Selection>,
+    /// Columns of geometries: their WKB hex is read and edited as EWKT, as DBeaver shows it.
+    pub geometry: Vec<usize>,
     pub(super) undo: Vec<Step>,
 }
 
@@ -180,12 +182,30 @@ impl Grid {
             table,
             columns: Columns::new(names),
             selection: None,
+            geometry: Vec::new(),
             undo: Vec::new(),
         }
     }
 
     pub fn rows(&self) -> usize {
         self.table.order().len()
+    }
+
+    /// A value of a column as it is read by the user. A value which is no geometry after all
+    /// stays as it came.
+    pub fn readable(&self, column: usize, value: Value) -> Value {
+        let text = match &value {
+            Value::Text(text) => Some(text),
+            Value::Opaque(opaque) => opaque.text.as_ref(),
+            _ => None,
+        };
+        if self.geometry.contains(&column)
+            && let Some(text) = text
+            && let Ok(geometry) = crate::gis::shape::parse(text)
+        {
+            return Value::Text(geometry.ewkt());
+        }
+        value
     }
 
     fn clamp(&self, place: Place) -> Option<Place> {
@@ -316,7 +336,8 @@ impl Grid {
                 if matches!(row[column], Value::Lob(_)) {
                     return Err(CopyRefused::Partial { row: id, column });
                 }
-                cells.push(field(row[column].text().unwrap_or_default()));
+                let value = self.readable(column, row[column].clone());
+                cells.push(field(value.text().unwrap_or_default()));
             }
             lines.push(cells.join(separator));
         }
@@ -346,7 +367,9 @@ impl Grid {
             if row.as_ref().is_none_or(|(of, _)| *of != place.row) {
                 row = Some((place.row, self.table.row(self.table.order()[place.row])));
             }
-            let text = row.as_ref()?.1.as_ref()?[visible[place.column]].text()?;
+            let column = visible[place.column];
+            let value = row.as_ref()?.1.as_ref()?[column].clone();
+            let text = self.readable(column, value).text()?;
             filter.matches(&text).then_some(place)
         })
     }
@@ -364,7 +387,10 @@ impl Grid {
         let visible = self.columns.visible();
         visible
             .into_iter()
-            .map(|c| (self.columns.names[c].as_str(), values[c].text()))
+            .map(|c| {
+                let value = self.readable(c, values[c].clone());
+                (self.columns.names[c].as_str(), value.text())
+            })
             .collect()
     }
 
@@ -386,7 +412,8 @@ impl Grid {
             let Some(values) = self.table.row(id) else {
                 continue;
             };
-            table.push(visible.iter().map(|&c| one_line(&values[c])).collect());
+            let line = |&c: &usize| one_line(&self.readable(c, values[c].clone()));
+            table.push(visible.iter().map(line).collect());
         }
         let widths: Vec<usize> = (0..visible.len())
             .map(|c| {

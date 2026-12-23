@@ -224,7 +224,10 @@ impl ResultsView {
             if at != cell {
                 cell = at;
                 let writable = !this.read_only;
-                let value = cell.as_ref().map(|(_, _, value)| value);
+                let value = cell
+                    .as_ref()
+                    .map(|(_, column, value)| grid.readable(*column, value.clone()));
+                let value = value.as_ref();
                 let target = cell
                     .as_ref()
                     .filter(|(row, ..)| writable && !grid.table.is_removed(*row))
@@ -253,6 +256,17 @@ impl ResultsView {
 
     /// Tells where the shown result came from, for the panels.
     pub fn set_source(&mut self, sql: String, types: Vec<String>, cx: &mut Context<Self>) {
+        let geometry: Vec<usize> = types
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.ends_with("geometry") || t.ends_with("geography"))
+            .map(|(at, _)| at)
+            .collect();
+        if let Some(grid) = &self.grid {
+            grid.update(cx, |view, cx| {
+                view.update(cx, |delegate| delegate.grid.geometry = geometry)
+            });
+        }
         self.source = Some(sql);
         self.types = types;
         cx.notify();

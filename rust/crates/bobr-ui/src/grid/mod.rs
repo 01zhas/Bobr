@@ -203,7 +203,7 @@ impl TableDelegate for GridDelegate {
         // `None`: the page of the row is not in memory
         let value = id
             .and_then(|id| self.grid.table.row(id))
-            .map(|mut row| row.swap_remove(column));
+            .map(|mut row| self.grid.readable(column, row.swap_remove(column)));
         let place = Place {
             row: row_ix,
             column: col_ix - 1,
