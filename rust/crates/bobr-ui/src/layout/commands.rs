@@ -28,6 +28,7 @@ actions!(
         CommandPalette,
         Quit,
         NewConnection,
+        ImportWorkspace,
         Connect,
         Reconnect,
         Disconnect,
@@ -98,6 +99,7 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
             vec![
                 entry("command.new_script", NewScript),
                 entry("command.open_file", OpenFile),
+                entry("command.import_workspace", ImportWorkspace),
                 entry("command.save", Save),
                 None,
                 entry("command.quit", Quit),

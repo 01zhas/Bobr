@@ -150,6 +150,13 @@ impl Store {
         Ok(result)
     }
 
+    /// Changes the `projects` of the saved state, for what [`Store::import`] does not copy.
+    pub fn edit_projects(&self, edit: impl FnOnce(&mut Value)) -> Result<()> {
+        let mut state = self.state()?;
+        edit(&mut state["projects"]);
+        self.save_state(&state)
+    }
+
     pub fn tabs(&self) -> Result<Vec<Tab>> {
         let state = self.state()?;
         let tabs = state["tabs"].as_array().into_iter().flatten();

@@ -25,6 +25,7 @@ menu.help: Справка
 command.new_script: Новый SQL-скрипт
 command.open_file: Открыть файл
 command.save: Сохранить
+command.import_workspace: "Перенести из DBeaver…"
 command.quit: Выход
 command.close_tab: Закрыть
 command.close_others: Закрыть остальные

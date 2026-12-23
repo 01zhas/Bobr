@@ -901,6 +901,16 @@ impl MainWindow {
         crate::connection::view::show(data.root(), &project, None, window, cx);
     }
 
+    fn import_workspace(
+        &mut self,
+        _: &ImportWorkspace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = Self::data(cx).root().to_path_buf();
+        crate::connection::import_view::show(root, window, cx);
+    }
+
     fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
         if self.may_close(window, cx) {
             cx.quit();
@@ -1019,6 +1029,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::auto_commit))
             .on_action(cx.listener(Self::manual_commit))
             .on_action(cx.listener(Self::new_connection))
+            .on_action(cx.listener(Self::import_workspace))
             .children(super::titlebar::client(window, close))
             .child(div().h_7().w_full().child(self.menu_bar.clone()))
             .child(toolbar(

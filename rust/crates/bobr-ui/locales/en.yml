@@ -26,6 +26,7 @@ menu.help: Help
 command.new_script: New SQL script
 command.open_file: Open file
 command.save: Save
+command.import_workspace: "Import from DBeaver…"
 command.quit: Exit
 command.close_tab: Close
 command.close_others: Close others

@@ -114,6 +114,17 @@ impl Vault {
         self.store.delete(&account(profile, name))
     }
 
+    /// Saves a secret of a connection which has no profile here, like one of an imported
+    /// workspace; [`Vault::kept`] reads it back.
+    pub fn keep(&mut self, connection: &str, name: &str, secret: Secret) -> Kept {
+        self.put(connection, name, secret, true)
+    }
+
+    /// What [`Vault::keep`] saved; `None` when there is nothing.
+    pub fn kept(&self, connection: &str, name: &str) -> Option<Secret> {
+        self.get(connection, name, true)
+    }
+
     /// Forgets the secrets that were entered for this session.
     pub fn close(&mut self, profile: &str) {
         self.session.retain(|(id, _), _| id != profile);

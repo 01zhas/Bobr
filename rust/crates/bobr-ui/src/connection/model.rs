@@ -378,7 +378,7 @@ impl Saved {
             .zip(NETWORK_SECRETS)
         {
             if let Some(hop) = hop {
-                hop.password = self.profiles.secret(&profile.id, name, &self.vault);
+                hop.password = self.secret(&profile.id, name);
             }
         }
     }
@@ -400,8 +400,22 @@ impl Saved {
         targets.collect()
     }
 
-    fn password(&self, id: &str) -> Option<Password> {
-        let secret = self.profiles.secret(id, PASSWORD, &self.vault)?;
+    /// The store of the passwords, for an import.
+    pub fn vault_mut(&mut self) -> &mut Vault {
+        &mut self.vault
+    }
+
+    /// A secret of a saved connection, or of an imported one, which has no profile here.
+    fn secret(&self, id: &str, name: &str) -> Option<Secret> {
+        match self.profiles.profile(id) {
+            Some(_) => self.profiles.secret(id, name, &self.vault),
+            None => self.vault.kept(id, name),
+        }
+    }
+
+    /// The saved password of a connection of the workspace.
+    pub fn password(&self, id: &str) -> Option<Password> {
+        let secret = self.secret(id, PASSWORD)?;
         Some(Password(secret.expose().to_owned()))
     }
 

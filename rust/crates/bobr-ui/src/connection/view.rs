@@ -133,10 +133,7 @@ pub fn unlock(root: &Path, profile: &mut Profile, cx: &mut App) {
 
 /// The saved password of a connection which the wizard stored.
 pub fn password(root: &Path, id: &str, cx: &mut App) -> Option<Password> {
-    let saved = saved(root, cx).ok()?;
-    let saved = saved.read(cx);
-    let draft = saved.draft(Some(id), "").ok()?;
-    saved.target(&draft).ok()?.1
+    saved(root, cx).ok()?.read(cx).password(id)
 }
 
 /// Opens the wizard in a dialog of the window: for the saved connection `id`, or for a new

@@ -140,3 +140,24 @@ connection.auth.PUBLIC_KEY:
 connection.auth.AGENT:
   en: "SSH agent"
   ru: "SSH-агент"
+import.workspace:
+  en: "DBeaver workspace folder"
+  ru: "Папка workspace DBeaver"
+import.consent:
+  en: "Also copy saved passwords into the system keychain"
+  ru: "Перенести и сохранённые пароли в хранилище паролей системы"
+import.run:
+  en: "Import"
+  ru: "Перенести"
+import.close:
+  en: "Close"
+  ru: "Закрыть"
+import.connections:
+  en: "New connections"
+  ru: "Новых подключений"
+import.scripts:
+  en: "Scripts"
+  ru: "Скриптов"
+import.passwords:
+  en: "Passwords saved"
+  ru: "Паролей сохранено"

@@ -13,6 +13,8 @@
 //! form and is handed to the driver. An open connection keeps it in memory, to open the other
 //! databases of the server; it is written nowhere.
 
+pub mod import;
+pub mod import_view;
 pub mod metadata;
 pub mod model;
 pub mod network;
