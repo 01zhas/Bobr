@@ -33,6 +33,8 @@ pub struct Project {
     pub links: Map<String, Value>,
     /// Paths under the project of the files in `Scripts`.
     pub scripts: Vec<String>,
+    /// Virtual keys, colors and the like of the tables, by connection.
+    pub virtual_models: Map<String, Value>,
 }
 
 /// An editor which was open on a script.
@@ -158,6 +160,7 @@ fn read_project(root: &Path, name: &str, problems: &mut Vec<String>) -> Project 
         types: object(&mut sources, "connection-types"),
         network_profiles: object(&mut sources, "network-profiles"),
         links: object(&mut metadata, "resources"),
+        virtual_models: object(&mut sources, "virtual-models"),
         scripts: Vec::new(),
     };
     for (id, profile) in &mut project.profiles {

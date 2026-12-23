@@ -518,6 +518,56 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     assert!(form.is_some());
     press(cx, window, "escape");
 
+    // A table without a primary key is written by its virtual key, and colored by its rules
+    script(
+        cx,
+        window,
+        "create temporary table nk(a int, v text);\n\
+         insert into nk values (1, 'x'), (2, 'y');\n\
+         select * from nk order by a;",
+    );
+    cx.update(|cx| {
+        let view = main.read(cx).result_views(cx).pop().unwrap();
+        let key = results::VirtualAction::Key(vec!["a".into()]);
+        let color = results::VirtualAction::Color {
+            column: "v".into(),
+            value: Some("y".into()),
+            background: (255, 80, 80),
+        };
+        view.update(cx, |_, cx| {
+            cx.emit(results::ResultsEvent::Virtual(key));
+            cx.emit(results::ResultsEvent::Virtual(color));
+        });
+    });
+    cx.run_until_parked();
+    let grid = cx.update(|cx| {
+        let view = main.read(cx).result_views(cx).pop().unwrap();
+        view.read(cx).grid().unwrap().clone()
+    });
+    let colors = cx.update(|cx| grid.read(cx).state.read(cx).delegate().colors.len());
+    assert_eq!(colors, 1);
+    cx.update(|cx| {
+        let view = main.read(cx).result_views(cx).pop().unwrap();
+        grid.update(cx, |grid, cx| {
+            grid.update(cx, |d| {
+                let id = d.grid.table.order()[0];
+                d.grid.table.set(id, 1, Value::Text("z".into())).unwrap();
+            })
+        });
+        view.update(cx, |_, cx| cx.emit(results::ResultsEvent::Save));
+    });
+    cx.run_until_parked();
+    dispatch(
+        cx,
+        window,
+        gpui_kit::base::actions::Confirm { secondary: false },
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    script(cx, window, "select v from nk order by a");
+    assert_eq!(rows(cx, &main), [["Text(\"z\")"], ["Text(\"y\")"]]);
+
     // A value of which a page brings the beginning is read whole by the primary key
     script(
         cx,

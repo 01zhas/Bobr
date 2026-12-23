@@ -1317,7 +1317,12 @@ impl MainWindow {
             .of(generation)
             .is_some_and(|active| active.behavior.read_only);
         let writable = !read_only && save::source_table(&sql).is_some();
-        let names = columns.iter().map(|(name, _)| name.clone()).collect();
+        let names: Vec<String> = columns.iter().map(|(name, _)| name.clone()).collect();
+        let colors = connection::global(cx)
+            .read(cx)
+            .of(generation)
+            .map(|active| self.virtual_model(&active, cx).colors(&sql, &names))
+            .unwrap_or_default();
         let types = columns.iter().map(|(_, kind)| kind.clone()).collect();
         let more = open.is_some();
         let mut shown = Grid::new(table, names);
@@ -1332,7 +1337,12 @@ impl MainWindow {
             view.set_source(sql.clone(), types, cx);
             grid
         });
-        grid.update(cx, |grid, cx| grid.update(cx, |d| d.more = more));
+        grid.update(cx, |grid, cx| {
+            grid.update(cx, |d| {
+                d.more = more;
+                d.colors = colors;
+            })
+        });
         if let Some(open) = open {
             self.console.session(generation).open = Some((number, open));
         }
@@ -1711,6 +1721,7 @@ impl MainWindow {
             ResultsEvent::Save => self.save_rows(number, window, cx),
             ResultsEvent::Export => self.export_rows(number, window, cx),
             ResultsEvent::Generate(what) => self.generate_rows(number, *what, window, cx),
+            ResultsEvent::Virtual(action) => self.change_virtual_model(number, action, window, cx),
             ResultsEvent::Side { panel, sql } => {
                 self.side_query(number, panel, sql.clone(), window, cx)
             }
@@ -1851,12 +1862,14 @@ impl MainWindow {
         session.operation += 1;
         let operation = session.operation;
         session.running = Some(cancel.clone());
+        let model = self.virtual_model(&active, cx);
         let task = cx.background_spawn(async move {
             let cancelled = || cancel.load(Ordering::Relaxed);
             let target = save::target(
                 &mut statements(&active, operation),
                 &table,
                 &columns,
+                Some(&model),
                 &cancelled,
             )?;
             Ok::<_, String>(generate::rows(
@@ -1916,12 +1929,14 @@ impl MainWindow {
         session.operation += 1;
         let operation = session.operation;
         session.running = Some(cancel.clone());
+        let model = self.virtual_model(&active, cx);
         let task = cx.background_spawn(async move {
             let cancelled = || cancel.load(Ordering::Relaxed);
             save::target(
                 &mut statements(&active, operation),
                 &table,
                 &columns,
+                Some(&model),
                 &cancelled,
             )
         });
@@ -1998,16 +2013,23 @@ impl MainWindow {
         session.operation += 1;
         let operation = session.operation;
         session.running = Some(cancel.clone());
+        let model = self.virtual_model(&active, cx);
         let task = cx.background_spawn(async move {
             let cancelled = || cancel.load(Ordering::Relaxed);
             let mut connection = statements(&active, operation);
-            let value = match save::target(&mut connection, &table, &columns, &cancelled) {
-                Ok(Some(target)) => {
-                    save::whole_value(&mut connection, &target, &cells, column, binary, &cancelled)
-                }
-                Ok(None) => Err(tr("console.no_key").to_string()),
-                Err(message) => Err(message),
-            };
+            let value =
+                match save::target(&mut connection, &table, &columns, Some(&model), &cancelled) {
+                    Ok(Some(target)) => save::whole_value(
+                        &mut connection,
+                        &target,
+                        &cells,
+                        column,
+                        binary,
+                        &cancelled,
+                    ),
+                    Ok(None) => Err(tr("console.no_key").to_string()),
+                    Err(message) => Err(message),
+                };
             (value, connection.operation)
         });
         cx.spawn_in(window, async move |this, cx| {

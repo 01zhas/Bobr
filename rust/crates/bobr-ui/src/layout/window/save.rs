@@ -2,6 +2,7 @@
 //! the plain names of its columns can be written: then a column of the result is a column of the
 //! table. Rows are found by the primary key.
 
+use super::virtual_table::VirtualModel;
 use crate::i18n::tr;
 use bobr_data::changes::{self, ColumnTarget, Dialect, Target};
 use bobr_data::{Table, Value};
@@ -50,17 +51,18 @@ fn written(name: &ObjectName) -> String {
     name.to_string()
 }
 
-/// Schema, name and the columns of the primary key, one row for each column. A view and a table
-/// without a primary key give no rows.
+/// Schema, name and the columns of the primary key, one row for each column. A table without a
+/// primary key gives one row with no column, a view none.
 fn key_query(table: &str) -> Option<String> {
     let table = changes::literal(&Value::Text(table.to_owned()), Dialect::Postgres)?;
     Some(format!(
         "SELECT n.nspname, c.relname, a.attname \
-         FROM pg_catalog.pg_index i \
-         JOIN pg_catalog.pg_class c ON c.oid = i.indrelid \
+         FROM pg_catalog.pg_class c \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY (i.indkey) \
-         WHERE i.indisprimary AND i.indrelid = pg_catalog.to_regclass({table})"
+         LEFT JOIN pg_catalog.pg_index i ON i.indrelid = c.oid AND i.indisprimary \
+         LEFT JOIN pg_catalog.pg_attribute a \
+         ON a.attrelid = c.oid AND a.attnum = ANY (i.indkey) \
+         WHERE c.relkind IN ('r', 'p', 'f') AND c.oid = pg_catalog.to_regclass({table})"
     ))
 }
 
@@ -69,6 +71,7 @@ pub(super) fn target(
     connection: &mut Statements<'_>,
     table: &str,
     columns: &[(String, String)],
+    model: Option<&VirtualModel>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<Target>, String> {
     let Some(sql) = key_query(table) else {
@@ -96,16 +99,25 @@ pub(super) fn target(
     let (Some(schema), Some(name)) = (text(&first[0]), text(&first[1])) else {
         return Ok(None);
     };
-    let mut key = Vec::new();
-    for row in &rows {
-        // A part of the key which the result does not show leaves the rows unnamed
-        let at = columns
-            .iter()
-            .position(|(column, _)| Some(column) == text(&row[2]).as_ref());
-        let Some(at) = at else {
-            return Ok(None);
+    let mut names: Vec<String> = rows.iter().filter_map(|row| text(&row[2])).collect();
+    if names.is_empty()
+        && let Some(model) = model
+    {
+        let virtual_table = model.table(table);
+        names = if virtual_table.all_columns {
+            let comparable = columns.iter().filter(|(_, kind)| changes::comparable(kind));
+            comparable.map(|(name, _)| name.clone()).collect()
+        } else {
+            virtual_table.key
         };
-        key.push(at);
+    }
+    // A part of the key which the result does not show leaves the rows unnamed
+    let at = |name: &String| columns.iter().position(|(column, _)| column == name);
+    let Some(key) = names.iter().map(at).collect::<Option<Vec<usize>>>() else {
+        return Ok(None);
+    };
+    if key.is_empty() {
+        return Ok(None);
     }
     Ok(Some(Target {
         schema: Some(schema),

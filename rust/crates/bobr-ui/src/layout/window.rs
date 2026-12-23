@@ -24,6 +24,7 @@ mod monitor;
 pub(crate) mod save;
 mod settings;
 mod transfer;
+mod virtual_table;
 
 use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};

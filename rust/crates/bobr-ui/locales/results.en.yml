@@ -24,6 +24,12 @@ results.rows: "Rows"
 results.apply: "Apply filter"
 results.filter_value: "Filter by value"
 results.exclude_value: "Exclude value"
+results.row_key: Use the selected columns as the row key
+results.forget_key: Forget the row key
+results.color_red: Color rows with this value red
+results.color_green: Color rows with this value green
+results.color_yellow: Color rows with this value yellow
+results.clear_colors: Clear the colors of this column
 results.settings: "Filter settings"
 results.settings.hint: "> 10, = 'a', IS NULL"
 results.settings.unordered: "No order"

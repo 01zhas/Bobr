@@ -1,0 +1,146 @@
+//! The virtual model of the table of a result: its key for a table without a primary one, and
+//! its color rules. Kept in the workspace in the format of DBeaver.
+
+use bobr_workspace::virtual_model::{self, Color, Table};
+use gpui_kit::{App, Context, Window};
+use serde_json::Value;
+
+use super::{MainWindow, save};
+use crate::connection::{self, Active};
+use crate::results::VirtualAction;
+
+/// The virtual models of the project of a connection, as they are now.
+pub(super) struct VirtualModel {
+    project: Value,
+    connection: String,
+    database: String,
+    /// The schema of an unqualified name.
+    schema: String,
+}
+
+impl VirtualModel {
+    /// What is said about the table of a name as written in a statement.
+    pub(super) fn table(&self, written: &str) -> Table {
+        let (schema, name) = self.name(written);
+        let path = [self.database.as_str(), &schema, &name];
+        virtual_model::read(&self.project, &self.connection, path)
+    }
+
+    fn name(&self, written: &str) -> (String, String) {
+        let (schema, name) = parts(written);
+        (schema.unwrap_or_else(|| self.schema.clone()), name)
+    }
+
+    /// The color rules of the table of `sql` which name a column of the result.
+    pub(super) fn colors(&self, sql: &str, columns: &[String]) -> Vec<(usize, Color)> {
+        let Some(written) = save::source_table(sql) else {
+            return Vec::new();
+        };
+        let at = |color: Color| {
+            let at = columns.iter().position(|column| *column == color.column)?;
+            Some((at, color))
+        };
+        let colors = self.table(&written).colors;
+        colors.into_iter().filter_map(at).collect()
+    }
+}
+
+/// Splits a written name as PostgreSQL reads it: quotes keep the case and the dots.
+fn parts(written: &str) -> (Option<String>, String) {
+    let mut parts = vec![String::new()];
+    let mut quoted = false;
+    let mut chars = written.chars().peekable();
+    while let Some(c) = chars.next() {
+        let last = parts.len() - 1;
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                parts[last].push('"');
+            }
+            '"' => quoted = !quoted,
+            '.' if !quoted => parts.push(String::new()),
+            c if quoted => parts[last].push(c),
+            c => parts[last].push(c.to_ascii_lowercase()),
+        }
+    }
+    let name = parts.pop().unwrap_or_default();
+    (parts.pop(), name)
+}
+
+impl MainWindow {
+    pub(super) fn virtual_model(&self, active: &Active, cx: &App) -> VirtualModel {
+        VirtualModel {
+            project: Self::data(cx).state()["projects"][&active.project].clone(),
+            connection: active.id.clone(),
+            database: active.database(),
+            schema: self
+                .session
+                .schema
+                .clone()
+                .unwrap_or_else(|| "public".into()),
+        }
+    }
+
+    /// Changes the virtual model of the table of a result and paints its rows anew.
+    pub(super) fn change_virtual_model(
+        &mut self,
+        number: usize,
+        action: &VirtualAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((Some(sql), generation)) = self.console.statement_of(number) else {
+            return;
+        };
+        let names = self.console.columns_of_tab(number).into_iter();
+        let columns: Vec<String> = names.map(|(name, _)| name).collect();
+        let Some(active) = connection::global(cx).read(cx).of(generation) else {
+            return;
+        };
+        let model = self.virtual_model(&active, cx);
+        let Some(written) = save::source_table(&sql) else {
+            return;
+        };
+        let (schema, name) = model.name(&written);
+        let (project, id, database) = (active.project.clone(), model.connection, model.database);
+        let stored = Self::data(cx).store.edit_projects(|projects| {
+            let at = &mut projects[&project];
+            let path = [database.as_str(), schema.as_str(), name.as_str()];
+            match action {
+                VirtualAction::Key(key) => virtual_model::set_key(at, &id, path, key),
+                VirtualAction::Color {
+                    column,
+                    value,
+                    background,
+                } => virtual_model::add_color(at, &id, path, column, value.as_deref(), *background),
+                VirtualAction::ClearColors(column) => {
+                    virtual_model::clear_colors(at, &id, path, column)
+                }
+            }
+        });
+        if let Err(error) = stored {
+            self.report(error.to_string(), window, cx);
+            return;
+        }
+        let Some(grid) = self.console.grid_of(number) else {
+            return;
+        };
+        let colors = self.virtual_model(&active, cx).colors(&sql, &columns);
+        grid.update(cx, |grid, cx| grid.update(cx, |d| d.colors = colors));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parts;
+
+    #[test]
+    fn a_written_name_splits_outside_quotes() {
+        assert_eq!(parts("Orders"), (None, "orders".into()));
+        assert_eq!(parts(r#""A.b".C"#), (Some("A.b".into()), "c".into()));
+        assert_eq!(
+            parts(r#"public."x""y""#),
+            (Some("public".into()), "x\"y".into())
+        );
+    }
+}

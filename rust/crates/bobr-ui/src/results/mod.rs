@@ -56,6 +56,8 @@ pub enum ResultsEvent {
     Export,
     /// "Generate SQL" for the selected rows.
     Generate(Generate),
+    /// Change what the workspace says about the table of the result.
+    Virtual(VirtualAction),
     /// A panel asks for rows; the owner answers with [`ResultsView::answer`].
     Side {
         panel: &'static str,
@@ -63,6 +65,35 @@ pub enum ResultsEvent {
     },
     Grid(GridEvent),
 }
+
+/// A change of the virtual model of the table of a result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VirtualAction {
+    /// These columns name a row; none takes the key away.
+    Key(Vec<String>),
+    /// Paint the rows where `column` has this value, `None` for NULL.
+    Color {
+        column: String,
+        value: Option<String>,
+        background: (u8, u8, u8),
+    },
+    ClearColors(String),
+}
+
+/// The choices of the menu; what they do depends on the selected cells.
+#[derive(Clone, Copy)]
+enum VirtualChoice {
+    Key,
+    ForgetKey,
+    Color((u8, u8, u8)),
+    ClearColors,
+}
+
+const COLORS: [(&str, (u8, u8, u8)); 3] = [
+    ("results.color_red", (255, 80, 80)),
+    ("results.color_green", (80, 200, 80)),
+    ("results.color_yellow", (240, 200, 40)),
+];
 
 /// The statements which can be written for the selected rows, named as in DBeaver.
 const GENERATORS: [(&str, Generate); 5] = [
@@ -89,6 +120,19 @@ fn generate_menu(
             _ = view.update(cx, |view, cx| view.filter_by(exclude, window, cx));
         }));
     }
+    let choice = |key: &'static str, choice: VirtualChoice| {
+        let view = view.clone();
+        PopupMenuItem::new(tr(key)).on_click(move |_, _, cx| {
+            _ = view.update(cx, |view, cx| view.change_virtual_model(choice, cx));
+        })
+    };
+    menu = menu
+        .item(choice("results.row_key", VirtualChoice::Key))
+        .item(choice("results.forget_key", VirtualChoice::ForgetKey));
+    for (key, color) in COLORS {
+        menu = menu.item(choice(key, VirtualChoice::Color(color)));
+    }
+    menu = menu.item(choice("results.clear_colors", VirtualChoice::ClearColors));
     menu.submenu(
         tr("navigator.generate_sql"),
         window,
@@ -437,6 +481,38 @@ impl ResultsView {
             input.set_value(condition.clone(), window, cx)
         });
         self.apply(condition, cx);
+    }
+
+    fn change_virtual_model(&mut self, choice: VirtualChoice, cx: &mut Context<Self>) {
+        let Some(grid) = &self.grid else {
+            return;
+        };
+        let grid = &grid.read(cx).state.read(cx).delegate().grid;
+        let names = &grid.columns.names;
+        let cursor = grid.selection.as_ref().and_then(|selection| {
+            let (row, column) = grid.cell(selection.cursor)?;
+            Some((column, grid.table.row(row)?.swap_remove(column)))
+        });
+        let action = match (choice, cursor) {
+            (VirtualChoice::ForgetKey, _) => VirtualAction::Key(Vec::new()),
+            (VirtualChoice::Key, _) => {
+                let columns = grid.selected_columns();
+                if columns.is_empty() {
+                    return;
+                }
+                VirtualAction::Key(columns.iter().map(|&at| names[at].clone()).collect())
+            }
+            (VirtualChoice::Color(background), Some((column, value))) => VirtualAction::Color {
+                column: names[column].clone(),
+                value: value.text().map(|text| text.to_string()),
+                background,
+            },
+            (VirtualChoice::ClearColors, Some((column, _))) => {
+                VirtualAction::ClearColors(names[column].clone())
+            }
+            _ => return,
+        };
+        cx.emit(ResultsEvent::Virtual(action));
     }
 
     /// `SQLQueryTransformerCount`: the statement is run again, so only one which reads.

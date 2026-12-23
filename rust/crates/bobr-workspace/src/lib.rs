@@ -13,6 +13,7 @@ pub mod legacy;
 pub mod secrets;
 mod store;
 pub mod vcs;
+pub mod virtual_model;
 
 pub use files::{Buffer, Stamp, write_atomic};
 pub use store::{Imported, Store};

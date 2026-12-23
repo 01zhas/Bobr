@@ -24,6 +24,12 @@ results.rows: "Строк"
 results.apply: "Применить фильтр"
 results.filter_value: "Фильтр по значению"
 results.exclude_value: "Исключить значение"
+results.row_key: Использовать выбранные столбцы как ключ строки
+results.forget_key: Забыть ключ строки
+results.color_red: Красить строки с этим значением красным
+results.color_green: Красить строки с этим значением зелёным
+results.color_yellow: Красить строки с этим значением жёлтым
+results.clear_colors: Убрать цвета этого столбца
 results.settings: "Настройка фильтров"
 results.settings.hint: "> 10, = 'a', IS NULL"
 results.settings.unordered: "Без порядка"

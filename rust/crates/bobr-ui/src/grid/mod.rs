@@ -13,6 +13,7 @@ use model::one_line_of;
 pub use model::{Columns, CopyFormat, CopyRefused, Grid, NULL_LABEL, Place, Selection, one_line};
 
 use bobr_data::{RowId, SortKey, SortRule, Value};
+use bobr_workspace::virtual_model::Color;
 use gpui_kit::component::{
     ActiveTheme as _,
     input::{Input, InputEvent, InputState},
@@ -117,6 +118,21 @@ pub enum GridEvent {
     EditRefused(String),
 }
 
+/// The last rule which paints the cell of `column` in this row.
+fn row_color(colors: &[(usize, Color)], row: &[Value], column: usize) -> Option<(u8, u8, u8)> {
+    let paints = |(at, rule): &&(usize, Color)| {
+        (!rule.single_column || *at == column)
+            && row
+                .get(*at)
+                .is_some_and(|value| rule.matches(value.text().as_deref()))
+    };
+    colors
+        .iter()
+        .rev()
+        .filter(paints)
+        .find_map(|(_, rule)| rule.background)
+}
+
 pub struct GridDelegate {
     pub grid: Grid,
     /// The result has rows which are not loaded yet.
@@ -126,6 +142,8 @@ pub struct GridDelegate {
     widths: Vec<Pixels>,
     /// The column the rows are sorted by, and whether descending.
     pub sorted: Option<(usize, bool)>,
+    /// The color rules of the table, each with the column it reads.
+    pub colors: Vec<(usize, Color)>,
     /// Grows with each change of rows or columns.
     pub revision: u64,
     /// Cells built so far, to check that only those in the window are.
@@ -213,6 +231,10 @@ impl TableDelegate for GridDelegate {
             row: row_ix,
             column: col_ix - 1,
         };
+        let painted = id
+            .filter(|_| !self.colors.is_empty())
+            .and_then(|id| self.grid.table.row(id))
+            .and_then(|row| row_color(&self.colors, &row, column));
         let number = matches!(
             value,
             Some(Value::Int(_) | Value::Decimal(_) | Value::Float(_) | Value::Double(_))
@@ -233,6 +255,11 @@ impl TableDelegate for GridDelegate {
             .when(number, |cell| cell.justify_end())
             .when(value.as_ref().is_some_and(Value::is_null), |cell| {
                 cell.text_color(cx.theme().muted_foreground)
+            })
+            .when_some(painted, |cell, (r, g, b)| {
+                // see-through, so that the text reads in a dark theme too
+                let color = u32::from_be_bytes([r, g, b, 0x55]);
+                cell.bg(gpui_kit::rgba(color))
             })
             .when(edited, |cell| cell.bg(cx.theme().warning.opacity(0.35)))
             .when(added, |cell| cell.bg(cx.theme().success.opacity(0.25)))
@@ -332,6 +359,7 @@ impl GridView {
             rules: Vec::new(),
             widths: Vec::new(),
             sorted: None,
+            colors: Vec::new(),
             built: 0,
             revision: 0,
             need_rows: false,
