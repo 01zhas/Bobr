@@ -90,23 +90,27 @@ jobs:
           rustup toolchain install
           rustc --version --verbose
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
           cargo build --release --locked
+          cargo test --locked --no-fail-fast
       - name: Check the crates below the client, with the Keychain
+        if: ${{ !cancelled() }}
         working-directory: dbeaver/rust
         run: |
-          cargo test --locked
+          cargo test --locked --no-fail-fast
           cargo test --locked -p bobr-credentials -- --ignored
       - name: Package the application
+        if: ${{ !cancelled() }}
         working-directory: dbeaver
         run: tools/bobr/macos/package.sh "$RUNNER_TEMP/out"
       - name: Start PostgreSQL
+        if: ${{ !cancelled() }}
         run: |
           brew install postgresql@16
           pg="$(brew --prefix postgresql@16)/bin"
           "$pg/initdb" -D "$RUNNER_TEMP/pg" -U postgres --auth=trust --encoding=UTF8
           "$pg/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -h 127.0.0.1" -l "$RUNNER_TEMP/pg.log" start
       - name: Connect to PostgreSQL with the Java, worker and driver of the application
+        if: ${{ !cancelled() }}
         working-directory: dbeaver/rust/crates/bobr-ui
         env:
           BOBR_PG_PORT: 55432
@@ -117,6 +121,7 @@ jobs:
           export BOBR_JDBC_WORKER="$resources/jdbc-worker.jar" BOBR_JDBC_DRIVERS="$resources/drivers"
           cargo test --locked --test console --test connection -- --include-ignored
       - name: Open the application as the Finder does and take a picture of its window
+        if: ${{ !cancelled() }}
         run: |
           mkdir "$RUNNER_TEMP/unpacked"
           ditto -x -k "$RUNNER_TEMP"/out/*.zip "$RUNNER_TEMP/unpacked"
