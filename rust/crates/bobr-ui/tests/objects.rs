@@ -737,3 +737,21 @@ fn the_matrix_marks_the_rights_of_each_role() {
     assert_eq!(of("cat"), of("PUBLIC"));
     assert!(Matrix::new(ObjectKind::Role, &sheet, &roles).is_none());
 }
+
+#[test]
+fn the_query_of_a_materialized_view_is_changed_by_making_it_again() {
+    let properties = Sheet {
+        columns: ["property", "value"].map(str::to_owned).to_vec(),
+        rows: [
+            ["type", "MATERIALIZED VIEW"],
+            ["definition", " SELECT 1 AS n;"],
+        ]
+        .map(|row| row.map(str::to_owned).to_vec())
+        .to_vec(),
+    };
+    let view = ObjectRef::new(ObjectKind::View, "s", "v");
+    assert!(Action::of(&view, "MATERIALIZED VIEW").contains(&Action::Source));
+    assert!(source_text(&view, &properties).ends_with(
+        "DROP MATERIALIZED VIEW \"s\".\"v\";\nCREATE MATERIALIZED VIEW \"s\".\"v\" AS\n SELECT 1 AS n"
+    ));
+}

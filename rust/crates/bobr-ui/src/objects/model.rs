@@ -314,11 +314,21 @@ pub fn source_text(object: &ObjectRef, properties: &Sheet) -> String {
             let options = options
                 .first()
                 .map_or_else(String::new, |options| format!(" WITH ({options})"));
-            format!(
-                "CREATE OR REPLACE VIEW {}.{}{options} AS\n{definition}",
+            let name = format!(
+                "{}.{}",
                 quote_identifier(&object.schema),
                 quote_identifier(&object.name)
-            )
+            );
+            if value("type").contains(&"MATERIALIZED VIEW") {
+                // there is no statement which replaces its query; both run in one transaction
+                let definition = definition.trim_end().trim_end_matches(';');
+                return format!(
+                    "-- The indexes, rights and comment of the view are not made again\n\
+                     DROP MATERIALIZED VIEW {name};\n\
+                     CREATE MATERIALIZED VIEW {name}{options} AS\n{definition}"
+                );
+            }
+            format!("CREATE OR REPLACE VIEW {name}{options} AS\n{definition}")
         }
         ObjectKind::Trigger => {
             definition.replacen("CREATE TRIGGER", "CREATE OR REPLACE TRIGGER", 1)

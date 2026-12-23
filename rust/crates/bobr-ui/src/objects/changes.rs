@@ -80,7 +80,7 @@ impl Action {
                 Drop,
             ],
             Kind::View if type_name == "MATERIALIZED VIEW" => &[
-                Rename, Comment, Owner, Grant, Revoke, Refresh, Vacuum, Analyze, Drop,
+                Source, Rename, Comment, Owner, Grant, Revoke, Refresh, Vacuum, Analyze, Drop,
             ],
             Kind::View => &[Source, Rename, Comment, Owner, Grant, Revoke, Drop],
             Kind::Procedure => &[Source, Rename, Comment, Owner, Grant, Revoke, Drop],
