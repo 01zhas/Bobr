@@ -33,6 +33,7 @@ import org.jkiss.dbeaver.model.impl.sql.BasicSQLDialect;
 import org.jkiss.dbeaver.model.preferences.DBPPreferenceStore;
 import org.jkiss.dbeaver.model.sql.*;
 import org.jkiss.dbeaver.model.sql.registry.SQLCommandsRegistry;
+import org.jkiss.dbeaver.model.stm.LSMInspections;
 import org.jkiss.dbeaver.runtime.DBWorkbench;
 import org.jkiss.junit.DBeaverUnitTest;
 import org.jkiss.utils.Pair;
@@ -125,11 +126,11 @@ public class SQLScriptCorpusRecorder extends DBeaverUnitTest {
                     String options = "";
                     DBPPreferenceStore preferences = basePreferences;
                     int variant = random.nextInt(8);
-                    if (variant < 2) {
-                        options = variant == 0 ? "no-blank-lines" : "anonymous";
+                    if (variant < 5) {
+                        options = variant == 0 ? "no-blank-lines" : variant == 1 ? "anonymous" : "smart";
                         preferences = Mockito.mock(DBPPreferenceStore.class, AdditionalAnswers.delegatesTo(basePreferences));
-                        if (variant == 0) {
-                            Mockito.doReturn("ONLY_SEPARATOR").when(preferences)
+                        if (variant != 1) {
+                            Mockito.doReturn(variant == 0 ? "ONLY_SEPARATOR" : "SMART").when(preferences)
                                 .getString(ModelPreferences.SCRIPT_STATEMENT_DELIMITER_BLANK);
                         } else {
                             Mockito.doReturn(true).when(preferences).getBoolean(ModelPreferences.SQL_ANONYMOUS_PARAMETERS_ENABLED);
@@ -246,6 +247,20 @@ public class SQLScriptCorpusRecorder extends DBeaverUnitTest {
             return element == null ? "" : render(element);
         } catch (Throwable e) {
             return "!" + e.getClass().getSimpleName();
+        }
+    }
+
+    /** {@code SQLScriptParser.ScriptElementContinuationDetector.statementStartKeywords}. */
+    @SuppressWarnings("unchecked")
+    private Set<String> smartStartKeywords(SQLDialect dialect, DBPPreferenceStore preferences) throws IOException {
+        try {
+            Class<?> detector = Class.forName(
+                SQLScriptParser.class.getName() + "$ScriptElementContinuationDetector", true, SQLScriptParser.class.getClassLoader());
+            var method = detector.getDeclaredMethod("getStatementStartKeywords", SQLParserContext.class);
+            method.setAccessible(true);
+            return (Set<String>) method.invoke(null, context(dialect, preferences, new Document()));
+        } catch (ReflectiveOperationException e) {
+            throw new IOException(e);
         }
     }
 
@@ -410,6 +425,12 @@ public class SQLScriptCorpusRecorder extends DBeaverUnitTest {
         }
         for (var command : SQLCommandsRegistry.getInstance().getCommandHandlers()) {
             line(out, "command", command.getId());
+        }
+        // The words which may start a statement in the smart delimiter mode.
+        Set<String> starts = new TreeSet<>(LSMInspections.prepareOffquerySyntaxInspection().predictedWords());
+        starts.addAll(smartStartKeywords(dialect, preferences));
+        for (String word : starts) {
+            line(out, "start", escape(word.toUpperCase(Locale.ENGLISH)));
         }
     }
 }

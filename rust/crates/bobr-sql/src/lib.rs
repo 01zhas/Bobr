@@ -2,8 +2,8 @@
 //! cursor, parameters and the offsets an editor needs.
 //!
 //! It gives the same boundaries as the Java parser (`SQLScriptParser`) for the dialects in
-//! [`Dialect`]. Other dialects, and the "smart" delimiter mode, are not ported: [`Dialect::from_id`]
-//! returns `None` for them, and the caller must not guess boundaries of its own.
+//! [`Dialect`]. Other dialects are not ported: [`Dialect::from_id`] returns `None` for them, and
+//! the caller must not guess boundaries of its own.
 
 pub mod analysis;
 pub mod completion;
@@ -11,6 +11,7 @@ pub mod format;
 mod profile;
 mod scanner;
 pub mod script;
+mod smart;
 mod splitter;
 
 /// The tree types of [`analysis::Analysis::tree`].
@@ -65,6 +66,9 @@ impl Dialect {
 pub struct Options {
     /// A blank line ends the statement at the cursor, and every statement outside script mode.
     pub blank_lines: bool,
+    /// The "smart" delimiter mode: blank lines end statements in scripts too, and a part which
+    /// does not start like a statement is joined to the one before it.
+    pub smart: bool,
     pub anonymous_parameters: bool,
     /// Statement delimiters besides those of the dialect. `"\n"` ends a statement at every line.
     pub extra_delimiters: Vec<String>,
@@ -79,6 +83,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             blank_lines: true,
+            smart: false,
             anonymous_parameters: false,
             extra_delimiters: Vec::new(),
             script_mode: true,
@@ -169,8 +174,12 @@ impl Splitter {
             script: self.options.script_mode,
             keep_delimiters: self.options.keep_delimiters,
             batch_elements: self.options.batch_elements,
-            // In script mode only the smart mode, which is not ported, looks at blank lines.
-            blank_lines: !self.options.script_mode && self.options.blank_lines,
+            // In script mode only the smart mode looks at blank lines.
+            blank_lines: if self.options.script_mode {
+                self.options.smart
+            } else {
+                self.options.blank_lines
+            },
             line_feed_delimiter: self.options.extra_delimiters.iter().any(|d| d == "\n"),
         }
     }
@@ -185,6 +194,7 @@ impl Splitter {
             parameters: Scanner::new(&self.rules, &script.units),
             offset: 0,
             done: script.units.is_empty(),
+            candidate: None,
         }
     }
 
@@ -211,7 +221,13 @@ impl Splitter {
             blank_lines: self.options.blank_lines,
             ..self.mode()
         };
-        splitter::query_at(&self.rules, &script.units, mode, cursor)
+        let element = splitter::query_at(&self.rules, &script.units, mode, cursor)?;
+        if !self.options.smart {
+            return Some(element);
+        }
+        let mut element = smart::expand(&self.rules, &script.units, mode, element);
+        self.parameters(script, &mut element);
+        Some(element)
     }
 }
 
@@ -261,12 +277,13 @@ pub struct Statements<'a> {
     parameters: Scanner<'a>,
     offset: usize,
     done: bool,
+    /// Read while looking for continuations of the element before it.
+    candidate: Option<Element>,
 }
 
-impl Iterator for Statements<'_> {
-    type Item = Element;
-
-    fn next(&mut self) -> Option<Element> {
+impl Statements<'_> {
+    /// The next part as the delimiters give it, without its parameters.
+    fn read(&mut self) -> Option<Element> {
         if self.done {
             return None;
         }
@@ -280,13 +297,39 @@ impl Iterator for Statements<'_> {
             end,
             self.offset as isize,
         );
-        let Some(mut element) = found else {
+        let Some(element) = found else {
             self.done = true;
             return None;
         };
         let next = element.offset + element.length;
         self.done = next <= self.offset;
         self.offset = next;
+        Some(element)
+    }
+}
+
+impl Iterator for Statements<'_> {
+    type Item = Element;
+
+    fn next(&mut self) -> Option<Element> {
+        let mut element = match self.candidate.take() {
+            Some(element) => element,
+            None => self.read()?,
+        };
+        let rules = &self.splitter.rules;
+        if self.splitter.options.smart && matches!(element.kind, Kind::Query { .. }) {
+            let mut tail = element.clone();
+            while let Some(next) = self.read() {
+                if !smart::is_continuation(rules, &tail, &next) {
+                    self.candidate = Some(next);
+                    break;
+                }
+                tail = next;
+            }
+            if tail.offset != element.offset {
+                element = smart::join(self.splitting.text, &element, &tail);
+            }
+        }
         if let Kind::Query { parameters, .. } = &mut element.kind {
             *parameters = splitter::parse_parameters(
                 &mut self.parameters,

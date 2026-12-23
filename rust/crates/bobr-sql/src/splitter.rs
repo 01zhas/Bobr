@@ -531,7 +531,7 @@ impl<'a> Lines<'a> {
     }
 }
 
-/// `extractQueryAtPos`: the statement the editor would run with the cursor at `position`.
+/// `extractQueryAtPosImpl`: the statement the editor would run with the cursor at `position`.
 pub(crate) fn query_at(
     rules: &Rules,
     text: &[u16],

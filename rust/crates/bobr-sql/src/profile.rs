@@ -79,6 +79,8 @@ pub(crate) struct Profile {
     pub identifier_part: CharSet,
     pub rules: Vec<String>,
     pub commands: Vec<String>,
+    /// Upper-case words which may start a statement in the smart delimiter mode.
+    pub starts: Vec<String>,
 }
 
 impl Profile {
@@ -161,6 +163,7 @@ fn parse(data: &str) -> Profiles {
                     "identifier_part" => dialect.identifier_part = CharSet::parse(fields[1]),
                     "rule" => dialect.rules.push(value()),
                     "command" => dialect.commands.push(value()),
+                    "start" => dialect.starts.push(value()),
                     other => panic!("unknown profile key {other}"),
                 }
             }

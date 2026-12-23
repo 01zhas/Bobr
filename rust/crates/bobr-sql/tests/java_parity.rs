@@ -65,6 +65,7 @@ fn run(dialect: &str, options: &str, mode: &str, script: &str) -> String {
     let mut settings = Options {
         blank_lines: options != "no-blank-lines",
         anonymous_parameters: options == "anonymous",
+        smart: options == "smart",
         ..Options::default()
     };
     match mode {
@@ -77,6 +78,16 @@ fn run(dialect: &str, options: &str, mode: &str, script: &str) -> String {
     if let Some(cursor) = mode.strip_prefix("at:") {
         splitter
             .statement_at(&Script::new(script), cursor.parse().unwrap())
+            .map(|mut element| {
+                // Java builds the smart element anew and leaves its parameters to the caller;
+                // here they are filled, so they are not compared.
+                if options == "smart"
+                    && let Kind::Query { parameters, .. } = &mut element.kind
+                {
+                    parameters.clear();
+                }
+                element
+            })
             .map(|element| render(&element))
             .unwrap_or_default()
     } else {
