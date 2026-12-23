@@ -84,6 +84,11 @@ pub(crate) enum Request {
         database: Option<String>,
         restore: bool,
     },
+    /// The dashboards of the server of an open connection.
+    Dashboard {
+        project: String,
+        id: String,
+    },
     /// The sessions and locks of the server of an open connection.
     Sessions {
         project: String,

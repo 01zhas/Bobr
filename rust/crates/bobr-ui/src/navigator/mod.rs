@@ -25,6 +25,7 @@ actions!(
         ImportRows,
         ExportRows,
         ShowSessions,
+        ShowDashboard,
         BackupDatabase,
         RestoreDatabase,
         RenameRow,

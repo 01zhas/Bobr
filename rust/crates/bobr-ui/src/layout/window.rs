@@ -32,6 +32,7 @@ use super::status::status_line;
 use super::toolbar::{Session, toolbar};
 use super::value::ValuePanel;
 use crate::admin::{AdminPanel, PgAdmin};
+use crate::dashboard::{Choice as Dashboards, view::DashboardPanel};
 use crate::erd;
 use crate::i18n::{self, tr};
 use crate::navigator;
@@ -62,6 +63,7 @@ pub struct MainWindow {
     exporting: Option<WeakEntity<ExportForm>>,
     importing: Option<WeakEntity<ImportForm>>,
     admin: Vec<WeakEntity<AdminPanel>>,
+    dashboards: Vec<WeakEntity<DashboardPanel>>,
     /// The tabs of backups and restores, with the generation of their connection.
     tools: Vec<(u64, WeakEntity<DumpPanel>)>,
     _subscriptions: Vec<Subscription>,
@@ -134,6 +136,9 @@ impl MainWindow {
                         let kind = if restore { Kind::Restore } else { Kind::Backup };
                         this.show_tool(&project, &id, database, kind, window, cx)
                     }
+                    Request::Dashboard { project, id } => {
+                        this.show_dashboard(&project, &id, window, cx)
+                    }
                     Request::Sessions { project, id } => {
                         this.show_sessions(&project, &id, window, cx)
                     }
@@ -184,6 +189,7 @@ impl MainWindow {
             exporting: None,
             importing: None,
             admin: Vec::new(),
+            dashboards: Vec::new(),
             tools: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -224,6 +230,7 @@ impl MainWindow {
         let saved = data.layout();
         if let Some(layout) = &saved {
             cx.set_global(Area::from_json(&layout["resultPanels"]));
+            cx.set_global(Dashboards::from_json(&layout["dashboard"]));
         }
         let loaded = saved
             .as_ref()
@@ -325,6 +332,7 @@ impl MainWindow {
         let mut layout = data.layout().filter(Value::is_object).unwrap_or(json!({}));
         layout["dock"] = dock;
         layout["resultPanels"] = Area::get(cx).to_json();
+        layout["dashboard"] = Dashboards::get(cx).to_json();
         if let Some(bounds) = window {
             layout["window"] = json!([
                 f32::from(bounds.origin.x),
@@ -446,6 +454,57 @@ impl MainWindow {
     }
 
     /// One tab of sessions and locks for each open connection.
+    fn show_dashboard(
+        &mut self,
+        project: &str,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = Self::open_postgresql(project, id, cx) else {
+            return;
+        };
+        let generation = active.generation;
+        self.dashboards.retain(|panel| panel.upgrade().is_some());
+        let open = self
+            .dashboards
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .find(|panel| panel.read(cx).generation() == Some(generation));
+        if let Some(panel) = open {
+            self.select_panel(panel_handle(panel), window, cx);
+            return;
+        }
+        let from = active.clone();
+        let session = cx.background_spawn(async move { from.monitor_session() });
+        cx.spawn_in(window, async move |this, cx| {
+            let session = session.await;
+            _ = this.update_in(cx, |this, window, cx| match session {
+                Ok(session) => {
+                    let source = objects::pg::PgSource::new(
+                        active.worker.clone(),
+                        session,
+                        Duration::from_secs(60),
+                    );
+                    let load: erd::view::Load = Arc::new(move |sql| {
+                        source
+                            .rows(sql.to_owned())
+                            .map_err(|error| error.to_string())
+                    });
+                    let panel = cx.new(|cx| DashboardPanel::new(load, generation, cx));
+                    this.dashboards.push(panel.downgrade());
+                    let view = panel_handle(panel);
+                    this.area.update(cx, |area, cx| {
+                        area.add_panel_view(view.clone(), DockPlacement::Center, None, window, cx);
+                    });
+                    this.select_panel(view, window, cx);
+                }
+                Err(message) => this.report(message, window, cx),
+            });
+        })
+        .detach();
+    }
+
     fn show_sessions(
         &mut self,
         project: &str,

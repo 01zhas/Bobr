@@ -5,6 +5,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 pub mod admin;
 pub mod components;
 pub mod connection;
+pub mod dashboard;
 pub mod diagnostics;
 pub mod editor;
 pub mod erd;
