@@ -43,8 +43,8 @@ bundle	org.jkiss.dbeaver.ext.firebird.ui	ui	BOBR-124		java
 bundle	org.jkiss.dbeaver.ext.gaussdb	provider	BOBR-183		java
 bundle	org.jkiss.dbeaver.ext.gaussdb.ui	ui	BOBR-183		java
 bundle	org.jkiss.dbeaver.ext.gbase8s	provider	BOBR-124		java
-bundle	org.jkiss.dbeaver.ext.generic	provider	BOBR-98,BOBR-110,BOBR-138	rust/crates/bobr-providers/tests/live.rs	partial
-bundle	org.jkiss.dbeaver.ext.generic.ui	ui	BOBR-110,BOBR-135		java
+bundle	org.jkiss.dbeaver.ext.generic	provider	BOBR-98,BOBR-110,BOBR-138,BOBR-213	rust/crates/bobr-providers/tests/live.rs	partial
+bundle	org.jkiss.dbeaver.ext.generic.ui	ui	BOBR-110,BOBR-135,BOBR-213		java
 bundle	org.jkiss.dbeaver.ext.greenplum	provider	BOBR-183		java
 bundle	org.jkiss.dbeaver.ext.greptime	provider	BOBR-123		java
 bundle	org.jkiss.dbeaver.ext.h2	provider	BOBR-111		java
@@ -98,28 +98,28 @@ bundle	org.jkiss.dbeaver.ext.yashandb	provider	BOBR-124		java
 bundle	org.jkiss.dbeaver.ext.yashandb.ui	ui	BOBR-124		java
 bundle	org.jkiss.dbeaver.headless	infra	BOBR-112,BOBR-143		java
 bundle	org.jkiss.dbeaver.launcher	infra	BOBR-101,BOBR-143,BOBR-144,BOBR-147	rust/crates/bobr-ui/tests/window.rs	partial
-bundle	org.jkiss.dbeaver.model	core	BOBR-74,BOBR-77,BOBR-80,BOBR-81,BOBR-93,BOBR-96,BOBR-99,BOBR-128,BOBR-140,BOBR-86	rust/crates/bobr-core/src/hex.rs,rust/crates/bobr-data/tests/value_parity.rs,rust/crates/bobr-catalog/tests/cache.rs,rust/crates/bobr-data/tests/pages.rs,rust/crates/bobr-data/tests/view.rs,rust/crates/bobr-core/tests/query_log.rs,rust/crates/bobr-data/tests/profile.rs,rust/crates/bobr-jdbc/tests/worker.rs	partial
+bundle	org.jkiss.dbeaver.model	core	BOBR-74,BOBR-77,BOBR-80,BOBR-81,BOBR-93,BOBR-96,BOBR-99,BOBR-128,BOBR-140,BOBR-86,BOBR-210	rust/crates/bobr-core/src/hex.rs,rust/crates/bobr-data/tests/value_parity.rs,rust/crates/bobr-catalog/tests/cache.rs,rust/crates/bobr-data/tests/pages.rs,rust/crates/bobr-data/tests/view.rs,rust/crates/bobr-core/tests/query_log.rs,rust/crates/bobr-data/tests/profile.rs,rust/crates/bobr-jdbc/tests/worker.rs	partial
 bundle	org.jkiss.dbeaver.model.ai	core	BOBR-137		java
 bundle	org.jkiss.dbeaver.model.cli	core	BOBR-112		java
 bundle	org.jkiss.dbeaver.model.dashboard	core	BOBR-125		java
 bundle	org.jkiss.dbeaver.model.datadam	core	BOBR-136		java
 bundle	org.jkiss.dbeaver.model.erd	core	BOBR-129		java
 bundle	org.jkiss.dbeaver.model.event	core	BOBR-79,BOBR-86,BOBR-194		excluded
-bundle	org.jkiss.dbeaver.model.jdbc	jdbc	BOBR-82,BOBR-98,BOBR-99,BOBR-138	rust/crates/bobr-jdbc/tests/worker.rs	partial
+bundle	org.jkiss.dbeaver.model.jdbc	jdbc	BOBR-82,BOBR-98,BOBR-99,BOBR-138,BOBR-213	rust/crates/bobr-jdbc/tests/worker.rs	partial
 bundle	org.jkiss.dbeaver.model.lsm	core	BOBR-78,BOBR-85,BOBR-92,BOBR-190	rust/crates/bobr-sql/tests/analysis.rs,rust/crates/bobr-sql/tests/completion.rs	partial
-bundle	org.jkiss.dbeaver.model.lsp	core	BOBR-85,BOBR-92,BOBR-122		java
+bundle	org.jkiss.dbeaver.model.lsp	core	BOBR-85,BOBR-92,BOBR-122,BOBR-212		java
 bundle	org.jkiss.dbeaver.model.nio	core	BOBR-84,BOBR-193		java
 bundle	org.jkiss.dbeaver.model.rcp	infra	BOBR-76,BOBR-105,BOBR-143		java
 bundle	org.jkiss.dbeaver.model.security	core	BOBR-83,BOBR-100,BOBR-191	rust/crates/bobr-core/tests/profiles.rs	partial
 bundle	org.jkiss.dbeaver.model.sm	core	BOBR-77,BOBR-194		excluded
-bundle	org.jkiss.dbeaver.model.sql	core	BOBR-78,BOBR-85,BOBR-89,BOBR-91,BOBR-92,BOBR-108	rust/crates/bobr-sql/tests/java_parity.rs,rust/crates/bobr-sql/tests/completion.rs,rust/crates/bobr-sql/tests/script.rs	partial
-bundle	org.jkiss.dbeaver.model.sql.jdbc	jdbc	BOBR-82,BOBR-85,BOBR-98,BOBR-110		java
-bundle	org.jkiss.dbeaver.net.ssh	core	BOBR-100,BOBR-189,BOBR-196	rust/crates/bobr-network/tests/ssh.rs	partial
-bundle	org.jkiss.dbeaver.net.ssh.jsch	core	BOBR-100,BOBR-189,BOBR-196	rust/crates/bobr-network/tests/ssh.rs	partial
-bundle	org.jkiss.dbeaver.net.ssh.sshj	core	BOBR-100,BOBR-189,BOBR-196	rust/crates/bobr-network/tests/ssh.rs	partial
+bundle	org.jkiss.dbeaver.model.sql	core	BOBR-78,BOBR-85,BOBR-89,BOBR-91,BOBR-92,BOBR-108,BOBR-211	rust/crates/bobr-sql/tests/java_parity.rs,rust/crates/bobr-sql/tests/completion.rs,rust/crates/bobr-sql/tests/script.rs	partial
+bundle	org.jkiss.dbeaver.model.sql.jdbc	jdbc	BOBR-82,BOBR-85,BOBR-98,BOBR-110,BOBR-211		java
+bundle	org.jkiss.dbeaver.net.ssh	core	BOBR-100,BOBR-189,BOBR-196,BOBR-209	rust/crates/bobr-network/tests/ssh.rs	partial
+bundle	org.jkiss.dbeaver.net.ssh.jsch	core	BOBR-100,BOBR-189,BOBR-196,BOBR-209	rust/crates/bobr-network/tests/ssh.rs	partial
+bundle	org.jkiss.dbeaver.net.ssh.sshj	core	BOBR-100,BOBR-189,BOBR-196,BOBR-209	rust/crates/bobr-network/tests/ssh.rs	partial
 bundle	org.jkiss.dbeaver.net.ssh.ui	ui	BOBR-100,BOBR-118		java
 bundle	org.jkiss.dbeaver.osgi.test.runner	infra	BOBR-73,BOBR-140,BOBR-142,BOBR-143,BOBR-146		java
-bundle	org.jkiss.dbeaver.registry	core	BOBR-80,BOBR-83,BOBR-84,BOBR-103,BOBR-118	rust/crates/bobr-workspace/tests/workspace.rs,rust/crates/bobr-core/tests/profiles.rs	partial
+bundle	org.jkiss.dbeaver.registry	core	BOBR-80,BOBR-83,BOBR-84,BOBR-103,BOBR-118,BOBR-214	rust/crates/bobr-workspace/tests/workspace.rs,rust/crates/bobr-core/tests/profiles.rs	partial
 bundle	org.jkiss.dbeaver.slf4j	infra	BOBR-74,BOBR-86,BOBR-143		java
 bundle	org.jkiss.dbeaver.tasks.native	core	BOBR-120,BOBR-130		java
 bundle	org.jkiss.dbeaver.tasks.native.ui	ui	BOBR-130		java

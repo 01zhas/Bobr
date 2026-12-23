@@ -82,3 +82,9 @@ BOBR-192	Перенести отчёт сравнения свойств объ�
 BOBR-193	Перенести виртуальные файловые системы (model.nio)
 BOBR-194	Решить, переносить ли серверные API model.event и model.sm
 BOBR-196	Windows: SSH-агент (OpenSSH и Pageant) в bobr-network
+BOBR-209	macOS: проверить сборку и работу нового клиента, вернуть macOS в CI интерфейса
+BOBR-210	Довести model до полного переноса: составить остаток и перенести
+BOBR-211	Довести model.sql и model.sql.jdbc до полного переноса
+BOBR-212	Довести model.lsp до полного переноса
+BOBR-213	Довести model.jdbc и ext.generic до полного переноса
+BOBR-214	Довести registry до полного переноса
