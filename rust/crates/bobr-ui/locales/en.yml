@@ -173,3 +173,4 @@ transfer.import_canceled: "Canceled. Rows which were not committed are taken bac
 transfer.stopped: "Stopped. Lines"
 transfer.unknown: "The outcome is unknown, check the table. Lines"
 transfer.no_table: "The table has no columns to read"
+app.name: Bobr

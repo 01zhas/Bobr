@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use bobr_ui::components::assets::Assets;
+use bobr_ui::connection::{self, Java};
 use bobr_ui::layout::{self, MainWindow, data::Data};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, WindowBounds, WindowOptions};
@@ -29,6 +30,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    copy_drivers(&data);
     if let Some(workspace) = import {
         match data.store.import(&workspace) {
             Ok(imported) => {
@@ -67,4 +69,22 @@ fn main() -> ExitCode {
             .detach_and_log_err(cx);
         });
     ExitCode::SUCCESS
+}
+
+/// The drivers which come with the application go where the wizard adds others, because the
+/// application itself must not change.
+fn copy_drivers(data: &Data) {
+    let java = Java::from_environment(data.root());
+    let Some(bundled) = connection::resources().map(|r| r.join("drivers")) else {
+        return;
+    };
+    for jar in std::fs::read_dir(bundled).into_iter().flatten().flatten() {
+        let copy = java.drivers.join(jar.file_name());
+        if !copy.exists()
+            && let Err(error) = std::fs::create_dir_all(&java.drivers)
+                .and_then(|()| std::fs::copy(jar.path(), &copy).map(drop))
+        {
+            eprintln!("bobr: {}: {error}", copy.display());
+        }
+    }
 }

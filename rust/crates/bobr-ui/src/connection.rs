@@ -50,9 +50,15 @@ impl Java {
     /// in the data folder of the client when they are not set.
     pub fn from_environment(data: &Path) -> Self {
         let path = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        // A program started from the Finder has no variables of a shell, so it brings its own
+        let bundled = |file: &str| resources().map(|r| r.join(file)).filter(|p| p.exists());
         Self {
-            java: path("JAVA_HOME").map_or_else(|| "java".into(), |home| home.join("bin/java")),
-            worker: path("BOBR_JDBC_WORKER").unwrap_or_else(|| data.join("jdbc-worker")),
+            java: bundled("jre/bin/java")
+                .or_else(|| path("JAVA_HOME").map(|home| home.join("bin/java")))
+                .unwrap_or_else(|| "java".into()),
+            worker: path("BOBR_JDBC_WORKER")
+                .or_else(|| bundled("jdbc-worker.jar"))
+                .unwrap_or_else(|| data.join("jdbc-worker")),
             drivers: path("BOBR_JDBC_DRIVERS").unwrap_or_else(|| data.join("drivers")),
         }
     }
@@ -69,6 +75,13 @@ impl Java {
         jars.sort();
         jars
     }
+}
+
+/// `Contents/Resources` of the macOS application the program runs from.
+pub fn resources() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    let resources = program.parent()?.parent()?.join("Resources");
+    resources.is_dir().then_some(resources)
 }
 
 /// A connection profile of the workspace.

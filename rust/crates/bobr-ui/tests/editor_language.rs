@@ -137,7 +137,7 @@ fn a_proposal_is_taken_with_enter_and_one_undo_returns(cx: &mut TestAppContext) 
     // in FROM the proposal brings an alias
     press(cx, &open, "enter");
     assert_eq!(text(cx, &open), "select * from rhub_orders ro");
-    press(cx, &open, "ctrl-z");
+    press(cx, &open, "secondary-z");
     assert_eq!(text(cx, &open), "select * from rhub");
 }
 
@@ -194,14 +194,14 @@ fn formatting_a_selection_is_one_step_of_undo(cx: &mut TestAppContext) {
         let state = open.editor.read(cx).state().clone();
         state.update(cx, |state, cx| state.set_selected_range(0..18, cx));
     });
-    press(cx, &open, "ctrl-shift-f");
+    press(cx, &open, "secondary-shift-f");
     let formatted = text(cx, &open);
     assert!(formatted.ends_with("\nselect c,d from u;"), "{formatted}");
     assert!(
         formatted.starts_with("select\n    a,\n    b\n"),
         "{formatted}"
     );
-    press(cx, &open, "ctrl-z");
+    press(cx, &open, "secondary-z");
     assert_eq!(text(cx, &open), script);
 }
 

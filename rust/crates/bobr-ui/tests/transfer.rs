@@ -66,7 +66,7 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let script = |cx: &mut TestAppContext, text: &str| {
-        cx.simulate_keystrokes(window, "ctrl-a");
+        cx.simulate_keystrokes(window, "secondary-a");
         cx.simulate_input(window, text);
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
