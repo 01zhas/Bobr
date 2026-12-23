@@ -136,6 +136,23 @@ fn a_script_of_a_file_and_of_the_input_is_written_as_csv() {
     let agreed = run(&root, &["run", "-c", "local", "--yes"], drop);
     assert!(agreed.status.success(), "{}", text(&agreed.stderr));
 
+    // a saved task of a script runs, and its run is kept
+    let change = root.join("change.sql");
+    fs::write(
+        &change,
+        "CREATE TEMP TABLE bobr_task (x int);\nDROP TABLE bobr_task;",
+    )
+    .unwrap();
+    let tasks = serde_json::json!([{"name": "clean up", "project": "General",
+        "connection": "p1", "action": {"kind": "script", "file": change}}]);
+    fs::write(root.join("tasks.json"), tasks.to_string()).unwrap();
+    assert_eq!(text(&run(&root, &["task"], "").stdout), "clean up\n");
+    assert_eq!(run(&root, &["task", "clean up"], "").status.code(), Some(1));
+    let ran = run(&root, &["task", "clean up", "--yes"], "");
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let history = text(&fs::read(root.join("task-history.json")).unwrap());
+    assert_eq!(history.matches("\"clean up\"").count(), 2, "{history}");
+
     let unreachable = data("closed", "1", &user);
     let refused = run(&unreachable, &["run", "-c", "local", "-e", "SELECT 1"], "");
     assert_eq!(refused.status.code(), Some(4));

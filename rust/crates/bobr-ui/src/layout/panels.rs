@@ -109,6 +109,11 @@ pub(crate) enum Request {
         project: String,
         id: String,
     },
+    /// The saved tasks; a new one is made for this connection.
+    Tasks {
+        project: String,
+        id: String,
+    },
     /// The debugger of a function.
     Debug(ObjectRef),
     /// The sessions and locks of the server of an open connection.

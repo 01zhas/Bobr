@@ -121,11 +121,11 @@ bundle	org.jkiss.dbeaver.net.ssh.ui	ui	BOBR-100,BOBR-118,BOBR-207	rust/crates/bo
 bundle	org.jkiss.dbeaver.osgi.test.runner	infra	BOBR-73,BOBR-140,BOBR-142,BOBR-143,BOBR-146		java
 bundle	org.jkiss.dbeaver.registry	core	BOBR-80,BOBR-83,BOBR-84,BOBR-103,BOBR-118,BOBR-214,BOBR-224,BOBR-225,BOBR-226	rust/crates/bobr-workspace/tests/workspace.rs,rust/crates/bobr-core/tests/profiles.rs,rust/crates/bobr-workspace/tests/behavior.rs,rust/crates/bobr-workspace/tests/filters.rs,rust/crates/bobr-workspace/tests/folders.rs,rust/crates/bobr-providers/tests/version.rs,rust/crates/bobr-providers/tests/maven.rs,rust/crates/bobr-providers/tests/range.rs,rust/crates/bobr-providers/tests/pom.rs,rust/crates/bobr-ui/tests/behavior.rs	partial
 bundle	org.jkiss.dbeaver.slf4j	infra	BOBR-74,BOBR-86,BOBR-143		java
-bundle	org.jkiss.dbeaver.tasks.native	core	BOBR-120,BOBR-130		java
-bundle	org.jkiss.dbeaver.tasks.native.ui	ui	BOBR-130		java
-bundle	org.jkiss.dbeaver.tasks.sql.ui	ui	BOBR-130		java
-bundle	org.jkiss.dbeaver.tasks.ui	ui	BOBR-130		java
-bundle	org.jkiss.dbeaver.tasks.ui.view	ui	BOBR-130		java
+bundle	org.jkiss.dbeaver.tasks.native	core	BOBR-120,BOBR-130	rust/crates/bobr-providers/tests/pg_live.rs	partial
+bundle	org.jkiss.dbeaver.tasks.native.ui	ui	BOBR-130	rust/crates/bobr-ui/tests/tasks.rs	partial
+bundle	org.jkiss.dbeaver.tasks.sql.ui	ui	BOBR-130	rust/crates/bobr-ui/tests/saved_tasks.rs	partial
+bundle	org.jkiss.dbeaver.tasks.ui	ui	BOBR-130	rust/crates/bobr-ui/tests/saved_tasks.rs	partial
+bundle	org.jkiss.dbeaver.tasks.ui.view	ui	BOBR-130	rust/crates/bobr-ui/tests/saved_tasks.rs	partial
 bundle	org.jkiss.dbeaver.team.git.ui	ui	BOBR-106	rust/crates/bobr-workspace/tests/vcs.rs,rust/crates/bobr-ui/tests/git.rs	rust
 bundle	org.jkiss.dbeaver.ui	ui	BOBR-75,BOBR-87,BOBR-101,BOBR-105,BOBR-116,BOBR-139,BOBR-141	rust/crates/bobr-ui/tests/window.rs	partial
 bundle	org.jkiss.dbeaver.ui.ai	ui	BOBR-137		java

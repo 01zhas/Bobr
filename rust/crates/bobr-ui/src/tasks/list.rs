@@ -1,0 +1,418 @@
+//! The tab of saved tasks: run, delete, a new task of a script, and the history of the runs.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+
+use futures_channel::mpsc;
+use futures_util::StreamExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, panel_handle, register_panel};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, Window, div, px};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+
+use super::saved::{Action, Record, Store, Task};
+use crate::i18n::tr;
+
+/// Written into the layout file. A restored tab is empty until it is opened again.
+pub const PANEL: &str = "database-tasks";
+
+/// Lines of a run which the tab keeps, and runs of the history which it shows.
+const LINES: usize = 8;
+const RUNS: usize = 30;
+
+pub(crate) fn register(cx: &mut App) {
+    register_panel(cx, PANEL, |_, _, cx| {
+        panel_handle(cx.new(|cx| TasksPanel {
+            view: None,
+            focus: cx.focus_handle(),
+        }))
+    });
+}
+
+/// The connection which a new task of a script belongs to.
+#[derive(Debug, Clone, Default)]
+pub struct For {
+    pub project: String,
+    pub id: String,
+    pub name: String,
+}
+
+enum Said {
+    Line(String),
+    Ended(Result<(), String>),
+}
+
+pub struct TasksView {
+    store: Store,
+    chosen: For,
+    name: Entity<InputState>,
+    file: Entity<InputState>,
+    tasks: Vec<Task>,
+    history: Vec<Record>,
+    /// A restore or a script which waits for the user to confirm it.
+    asked: Option<Task>,
+    /// Set while a task runs; setting the flag ends it.
+    running: Option<Arc<AtomicBool>>,
+    lines: VecDeque<String>,
+    message: Option<String>,
+}
+
+impl TasksView {
+    pub fn new(store: Store, chosen: For, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.name")));
+        let file = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.script_file")));
+        let mut this = Self {
+            store,
+            chosen,
+            name,
+            file,
+            tasks: Vec::new(),
+            history: Vec::new(),
+            asked: None,
+            running: None,
+            lines: VecDeque::new(),
+            message: None,
+        };
+        this.reload(cx);
+        this
+    }
+
+    pub fn choose(&mut self, chosen: For, cx: &mut Context<Self>) {
+        self.chosen = chosen;
+        self.reload(cx);
+    }
+
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        match (self.store.tasks(), self.store.history()) {
+            (Ok(tasks), Ok(history)) => {
+                self.tasks = tasks;
+                self.history = history;
+            }
+            (Err(message), _) | (_, Err(message)) => self.message = Some(message),
+        }
+        cx.notify();
+    }
+
+    pub fn tasks(&self) -> &[Task] {
+        &self.tasks
+    }
+
+    pub fn asked(&self) -> Option<&Task> {
+        self.asked.as_ref()
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    /// A new task which runs the script of a file on the chosen connection.
+    pub fn add_script(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().trim().to_owned();
+        let file = std::path::PathBuf::from(self.file.read(cx).value().trim());
+        if !file.is_absolute() {
+            self.message = Some(tr("tasks.need_path"));
+            cx.notify();
+            return;
+        }
+        let task = Task {
+            name,
+            project: self.chosen.project.clone(),
+            connection: self.chosen.id.clone(),
+            database: String::new(),
+            programs: String::new(),
+            action: Action::Script { file },
+        };
+        self.message = self.store.save(task).err();
+        if self.message.is_none() {
+            for input in [&self.name, &self.file] {
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
+        self.reload(cx);
+    }
+
+    pub fn set_script(
+        &mut self,
+        name: &str,
+        file: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.name
+            .update(cx, |input, cx| input.set_value(name.to_owned(), window, cx));
+        self.file
+            .update(cx, |input, cx| input.set_value(file.to_owned(), window, cx));
+    }
+
+    pub fn delete(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.message = self.store.remove(name).err();
+        self.reload(cx);
+    }
+
+    /// A backup starts at once; a restore and a script ask first.
+    pub fn start(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.running.is_some() {
+            return;
+        }
+        let Some(task) = self.tasks.iter().find(|task| task.name == name).cloned() else {
+            return;
+        };
+        self.message = None;
+        match task.action {
+            Action::Backup { .. } | Action::BackupAll { .. } => self.run(task, window, cx),
+            _ => self.asked = Some(task),
+        }
+        cx.notify();
+    }
+
+    pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(task) = self.asked.take().filter(|_| self.running.is_none()) {
+            self.run(task, window, cx);
+            cx.notify();
+        }
+    }
+
+    fn run(&mut self, task: Task, window: &mut Window, cx: &mut Context<Self>) {
+        let connections = crate::connection::global(cx);
+        let active = connections
+            .read(cx)
+            .all()
+            .iter()
+            .find(|open| open.project == task.project && open.id == task.connection)
+            .cloned();
+        let Some(active) = active else {
+            self.message = Some(tr("tasks.connect_first"));
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.running = Some(cancel.clone());
+        self.lines.clear();
+        let store = self.store.clone();
+        let (sender, mut receiver) = mpsc::unbounded();
+        // a task may take hours, which is no work for the pool of short ones
+        thread::spawn(move || {
+            let result = store.run(&task, &active, true, &cancel, &mut |line| {
+                _ = sender.unbounded_send(Said::Line(line.to_owned()));
+            });
+            _ = sender.unbounded_send(Said::Ended(result));
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(said) = receiver.next().await {
+                let kept = this.update(cx, |this, cx| {
+                    match said {
+                        Said::Line(line) => {
+                            this.lines.push_back(line);
+                            if this.lines.len() > LINES {
+                                this.lines.pop_front();
+                            }
+                        }
+                        Said::Ended(result) => {
+                            this.running = None;
+                            this.message = Some(match result {
+                                Ok(()) => tr("tasks.done"),
+                                Err(message) => message,
+                            });
+                            this.reload(cx);
+                        }
+                    }
+                    cx.notify();
+                });
+                if kept.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn cancel(&mut self) {
+        if let Some(cancel) = &self.running {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A tab which is closed takes its task with it.
+impl Drop for TasksView {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+fn kind(action: &Action) -> String {
+    tr(match action {
+        Action::Backup { .. } | Action::BackupAll { .. } => "tasks.backup",
+        Action::Restore { .. } => "tasks.restore",
+        Action::Script { .. } => "tasks.script",
+    })
+}
+
+fn when(seconds: u64) -> String {
+    let time = i64::try_from(seconds)
+        .ok()
+        .and_then(|seconds| Timestamp::from_second(seconds).ok());
+    time.map_or_else(String::new, |time| {
+        time.to_zoned_datetime(TimeZone::system())
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string()
+    })
+}
+
+impl Render for TasksView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let running = self.running.is_some();
+        let muted = cx.theme().muted_foreground;
+        let rows = self.tasks.iter().enumerate().map(|(at, task)| {
+            let (run, delete) = (task.name.clone(), task.name.clone());
+            h_flex()
+                .gap_2()
+                .child(div().w(px(200.)).truncate().child(task.name.clone()))
+                .child(div().w(px(90.)).child(kind(&task.action)))
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .child(task.action.path().display().to_string()),
+                )
+                .child(
+                    Button::new(("run", at))
+                        .xsmall()
+                        .primary()
+                        .disabled(running)
+                        .label(tr("tasks.start"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start(&run, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new(("delete", at))
+                        .xsmall()
+                        .disabled(running)
+                        .label(tr("tasks.delete"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.delete(&delete, cx))),
+                )
+        });
+        let new = h_flex()
+            .gap_2()
+            .child(div().w(px(200.)).child(Input::new(&self.name).small()))
+            .child(div().w(px(420.)).child(Input::new(&self.file).small()))
+            .child(
+                Button::new("add")
+                    .small()
+                    .label(format!("{} {}", tr("tasks.add_script"), self.chosen.name))
+                    .on_click(cx.listener(|this, _, window, cx| this.add_script(window, cx))),
+            );
+        let question = self.asked.clone().map(|task| {
+            h_flex()
+                .gap_2()
+                .child(div().text_color(cx.theme().danger).child(format!(
+                    "{} {} · {}",
+                    tr("tasks.ask_run"),
+                    task.name,
+                    task.action.path().display()
+                )))
+                .child(
+                    Button::new("confirm")
+                        .small()
+                        .primary()
+                        .label(tr("tasks.start"))
+                        .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                )
+                .child(
+                    Button::new("abort")
+                        .small()
+                        .label(tr("button.cancel"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.asked = None;
+                            cx.notify();
+                        })),
+                )
+        });
+        let history = self.history.iter().rev().take(RUNS).map(|run| {
+            let outcome = run.error.clone().unwrap_or_else(|| tr("tasks.done"));
+            h_flex()
+                .gap_2()
+                .child(div().w(px(160.)).child(when(run.started)))
+                .child(div().w(px(200.)).truncate().child(run.task.clone()))
+                .child(div().w(px(60.)).child(format!("{} s", run.seconds)))
+                .child(div().flex_1().truncate().child(outcome))
+        });
+        v_flex()
+            .id("tasks")
+            .size_full()
+            .overflow_y_scroll()
+            .p_2()
+            .gap_2()
+            .children(rows)
+            .child(new)
+            .children(question)
+            .when(running, |view| {
+                view.child(
+                    Button::new("cancel")
+                        .small()
+                        .label(tr("tasks.cancel"))
+                        .on_click(cx.listener(|this, _, _, _| this.cancel())),
+                )
+            })
+            .when_some(self.message.clone(), |view, message| {
+                view.child(div().child(message))
+            })
+            .children(self.lines.iter().cloned())
+            .child(div().pt_2().text_color(muted).child(tr("tasks.history")))
+            .children(history)
+    }
+}
+
+pub struct TasksPanel {
+    view: Option<Entity<TasksView>>,
+    focus: FocusHandle,
+}
+
+impl TasksPanel {
+    pub fn new(view: Entity<TasksView>, cx: &mut Context<Self>) -> Self {
+        Self {
+            view: Some(view),
+            focus: cx.focus_handle(),
+        }
+    }
+
+    pub fn view(&self) -> Option<&Entity<TasksView>> {
+        self.view.as_ref()
+    }
+}
+
+impl BasePanel for TasksPanel {
+    fn panel_name(&self) -> &'static str {
+        PANEL
+    }
+}
+
+impl Panel for TasksPanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        tr("tasks.list_title")
+    }
+}
+
+impl EventEmitter<PanelEvent> for TasksPanel {}
+
+impl Focusable for TasksPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for TasksPanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let panel = div().track_focus(&self.focus).size_full();
+        match &self.view {
+            Some(view) => panel.child(view.clone()),
+            None => panel.p_2().child(tr("objects.disconnected")),
+        }
+    }
+}

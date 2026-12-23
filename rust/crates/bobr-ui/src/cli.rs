@@ -24,11 +24,12 @@ use bobr_sql::{Options as SplitOptions, Splitter};
 use bobr_transfer::csv::{CsvExport, ExportOptions};
 use bobr_transfer::formats::{self, Context, Kind};
 use bobr_transfer::{Column, Destination, Format, Options, run};
-use bobr_workspace::behavior::Event as Moment;
+use bobr_workspace::behavior::{Behavior, Event as Moment};
 
 use crate::connection::events::{self, Hooks};
 use crate::connection::{self, Active, Java, Profile};
 use crate::layout::data::Data;
+use crate::tasks::saved::Store;
 use crate::transfer::export::Query;
 
 const HELP: &str = "\
@@ -38,6 +39,8 @@ bobr-cli [--data <directory>] <command>
   connections          the saved connections: project, name, driver
   drivers              the drivers of the client
   run -c <connection>  runs a script on a saved connection
+  task [<name>]        lists the saved tasks, or runs one; a restore and a script which
+                       drops or changes much need --yes
 
 Options of run:
   -c, --connection <name or id>
@@ -109,6 +112,7 @@ struct Run {
 fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
     let mut root = None;
     let mut name = None;
+    let mut wanted = None;
     let mut run = Run::default();
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy().into_owned();
@@ -142,6 +146,9 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
             "--yes" => run.yes = true,
             "--commit" => run.commit = true,
             _ if name.is_none() && !text.starts_with('-') => name = Some(text.clone()),
+            _ if name.as_deref() == Some("task") && wanted.is_none() && !text.starts_with('-') => {
+                wanted = Some(text.clone())
+            }
             // the argument is not repeated: it may be a password given in vain
             _ => return Err(usage("unknown argument, see bobr-cli help")),
         }
@@ -167,6 +174,7 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
             print(&lines.join("\n"))
         }
         "run" => script(&open(root)?, &run),
+        "task" => task(&open(root)?, wanted.as_deref(), run.yes),
         _ => Err(usage("unknown command, see bobr-cli help")),
     }
 }
@@ -392,6 +400,15 @@ fn script(data: &Data, run: &Run) -> Result<(), Failed> {
         }
     };
 
+    let interrupted = interrupts()?;
+    let behavior = profile.behavior.clone();
+    connected(data, &mut profile, |active| {
+        execute(active, &behavior, run, form, &text, &interrupted)
+    })
+}
+
+/// Set by Ctrl+C.
+fn interrupts() -> Result<Arc<AtomicBool>, Failed> {
     let interrupted = Arc::new(AtomicBool::new(false));
     // a second Ctrl+C ends the program when the first one is not answered
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
@@ -399,28 +416,68 @@ fn script(data: &Data, run: &Run) -> Result<(), Failed> {
             .and_then(|_| signal_hook::flag::register(signal, interrupted.clone()))
             .map_err(|error| usage(error.to_string()))?;
     }
+    Ok(interrupted)
+}
 
+/// Lists the saved tasks, or runs the one of `name`.
+fn task(data: &Data, name: Option<&str>, agreed: bool) -> Result<(), Failed> {
+    let store = Store::new(data.root());
+    let tasks = store.tasks().map_err(usage)?;
+    let Some(name) = name else {
+        let names: Vec<_> = tasks.iter().map(|task| task.name.as_str()).collect();
+        return print(&names.join("\n"));
+    };
+    let task = tasks
+        .iter()
+        .find(|task| task.name == name)
+        .ok_or_else(|| usage("no task of this name"))?;
+    let mut profile = data
+        .profiles()
+        .into_iter()
+        .find(|p| p.project == task.project && p.id == task.connection)
+        .ok_or_else(|| Failed(Code::NoConnection, "the connection is gone".to_owned()))?;
+    let interrupted = interrupts()?;
+    connected(data, &mut profile, |active| {
+        let result = store.run(task, active, agreed, &interrupted, &mut |line| {
+            eprintln!("{line}")
+        });
+        result.map_err(|message| {
+            let code = match interrupted.load(Ordering::Relaxed) {
+                true => Code::Interrupted,
+                false => Code::Sql,
+            };
+            Failed(code, message)
+        })
+    })
+}
+
+/// Opens the connection of `profile`, runs `then` on it and closes it again.
+fn connected(
+    data: &Data,
+    profile: &mut Profile,
+    then: impl FnOnce(&Active) -> Result<(), Failed>,
+) -> Result<(), Failed> {
     // without a credential store the connection is tried without a password
     let saved = connection::model::Saved::open(data.root(), bobr_credentials::system_store())
         .map_err(|error| Failed(Code::NotConnected, error.to_string()))?;
-    saved.unlock(&mut profile);
+    saved.unlock(profile);
     let password = saved.password(&profile.id);
     // the commands of the connection run as in the window, after they were allowed there
-    if !events::unapproved(data.root(), &profile).is_empty() {
+    if !events::unapproved(data.root(), profile).is_empty() {
         return Err(Failed(
             Code::Refused,
             "the connection runs commands which are not allowed yet: connect once in Bobr"
                 .to_owned(),
         ));
     }
-    let mut hooks = Hooks::new(&profile);
+    let mut hooks = Hooks::new(profile);
     let said = |lines: Vec<String>| lines.iter().for_each(|line| eprintln!("{line}"));
     said(hooks.run(Moment::BeforeConnect));
     let java = Java::from_environment(data.root());
-    match connection::open(&java, &profile, password, 1) {
+    match connection::open(&java, profile, password, 1) {
         Ok(active) => {
             said(hooks.run(Moment::AfterConnect));
-            let result = execute(&active, &profile, run, form, &text, &interrupted);
+            let result = then(&active);
             said(hooks.run(Moment::BeforeDisconnect));
             drop(active);
             hooks.stop();
@@ -437,7 +494,7 @@ fn script(data: &Data, run: &Run) -> Result<(), Failed> {
 /// Runs the script on the open connection.
 fn execute(
     active: &Active,
-    profile: &Profile,
+    behavior: &Behavior,
     run: &Run,
     form: Form,
     text: &str,
@@ -516,7 +573,7 @@ fn execute(
                 .to_owned(),
         ));
     }
-    if !profile.behavior.auto_commit {
+    if !behavior.auto_commit {
         if run.commit && failed.is_none() {
             let wait = Duration::from_secs(60);
             transaction(&active.worker, active.session, Transaction::Commit, wait)

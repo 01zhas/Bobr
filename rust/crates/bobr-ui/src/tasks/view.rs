@@ -51,6 +51,9 @@ const FORMATS: [(Format, &str, &str); 4] = [
     (Format::Directory, "tasks.format.directory", "dir"),
 ];
 
+/// Keeps a job as a task: its name, the job and the folder of the programs.
+pub type Saver = Arc<dyn Fn(&str, &Job, &str) -> Result<(), String>>;
+
 enum Said {
     Line(String),
     Ended(Result<(), String>),
@@ -78,6 +81,9 @@ pub struct DumpView {
     running: Option<Arc<AtomicBool>>,
     lines: VecDeque<String>,
     message: Option<String>,
+    /// The name under which the job is saved as a task, and what saves it.
+    task: Entity<InputState>,
+    saver: Option<Saver>,
 }
 
 impl DumpView {
@@ -108,7 +114,25 @@ impl DumpView {
             running: None,
             lines: VecDeque::new(),
             message: None,
+            task: cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.name"))),
+            saver: None,
         }
+    }
+
+    pub fn set_saver(&mut self, saver: Saver, cx: &mut Context<Self>) {
+        self.saver = Some(saver);
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(saver) = self.saver.clone() else {
+            return;
+        };
+        let name = self.task.read(cx).value().trim().to_owned();
+        let programs = self.programs.read(cx).value().trim().to_owned();
+        let saved = self.job(cx).and_then(|job| saver(&name, &job, &programs));
+        self.message = Some(saved.err().unwrap_or_else(|| tr("tasks.saved")));
+        cx.notify();
     }
 
     pub fn database(&self) -> &str {
@@ -451,6 +475,19 @@ impl Render for DumpView {
                             .on_click(cx.listener(|this, _, _, _| this.cancel())),
                     ),
             )
+            .when(self.saver.is_some(), |view| {
+                view.child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().w(px(220.)).child(Input::new(&self.task).small()))
+                        .child(
+                            Button::new("save-task")
+                                .small()
+                                .label(tr("tasks.save"))
+                                .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                        ),
+                )
+            })
             .when_some(asked, |view, job| view.child(self.question(&job, cx)))
             .when_some(self.message.clone(), |view, message| {
                 view.child(div().child(message))

@@ -43,7 +43,9 @@ use crate::i18n::{self, tr};
 use crate::navigator;
 use crate::objects::{self, ObjectPanel, ObjectRef};
 use crate::results::panels::Area;
+use crate::tasks::saved::{Action, Store, Task as SavedTask};
 use crate::tasks::{DumpPanel, DumpView, Kind, PgPrograms};
+use crate::tasks::{For, Saver, TasksPanel, TasksView};
 use crate::theme;
 use crate::transfer::export::ExportForm;
 use crate::transfer::import::ImportForm;
@@ -68,6 +70,7 @@ pub struct MainWindow {
     exporting: Option<WeakEntity<ExportForm>>,
     importing: Option<WeakEntity<ImportForm>>,
     admin: Vec<WeakEntity<AdminPanel>>,
+    tasks: Option<WeakEntity<TasksPanel>>,
     /// The debuggers by connection and function.
     debuggers: Vec<((u64, ObjectRef), WeakEntity<DebugPanel>)>,
     dashboards: Vec<WeakEntity<DashboardPanel>>,
@@ -146,6 +149,7 @@ impl MainWindow {
                     Request::Dashboard { project, id } => {
                         this.show_dashboard(&project, &id, None, window, cx)
                     }
+                    Request::Tasks { project, id } => this.show_tasks(&project, &id, window, cx),
                     Request::Debug(object) => this.show_debugger(object, window, cx),
                     Request::Sessions { project, id } => {
                         this.show_sessions(&project, &id, window, cx)
@@ -198,6 +202,7 @@ impl MainWindow {
             importing: None,
             admin: Vec::new(),
             debuggers: Vec::new(),
+            tasks: None,
             dashboards: Vec::new(),
             tools: Vec::new(),
             _subscriptions: subscriptions,
@@ -673,9 +678,11 @@ impl MainWindow {
                 Ok(session) => {
                     let name = server.name();
                     let programs = PgPrograms::new(active.worker.clone(), session, server);
+                    let saver = task_saver(&active, &database, cx);
                     let view = cx.new(|cx| {
                         DumpView::new(kind, database, name, Arc::new(programs), window, cx)
                     });
+                    view.update(cx, |view, cx| view.set_saver(saver, cx));
                     let panel = cx.new(|cx| DumpPanel::new(view, cx));
                     this.tools.push((generation, panel.downgrade()));
                     let view = panel_handle(panel);
@@ -688,6 +695,39 @@ impl MainWindow {
             });
         })
         .detach();
+    }
+
+    /// One tab of saved tasks; a new task of a script is made for the connection it was opened on.
+    fn show_tasks(&mut self, project: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = Self::open_postgresql(project, id, cx) else {
+            return;
+        };
+        let chosen = For {
+            project: active.project.clone(),
+            id: active.id.clone(),
+            name: active.name.clone(),
+        };
+        let open = self.tasks.as_ref().and_then(WeakEntity::upgrade);
+        let panel = match open.filter(|panel| panel.read(cx).view().is_some()) {
+            Some(panel) => {
+                if let Some(view) = panel.read(cx).view().cloned() {
+                    view.update(cx, |view, cx| view.choose(chosen, cx));
+                }
+                panel
+            }
+            None => {
+                let store = Store::new(cx.global::<Shared>().data.root());
+                let view = cx.new(|cx| TasksView::new(store, chosen, window, cx));
+                let panel = cx.new(|cx| TasksPanel::new(view, cx));
+                self.tasks = Some(panel.downgrade());
+                let view = panel_handle(panel.clone());
+                self.area.update(cx, |area, cx| {
+                    area.add_panel_view(view, DockPlacement::Center, None, window, cx);
+                });
+                panel
+            }
+        };
+        self.select_panel(panel_handle(panel), window, cx);
     }
 
     fn open_postgresql(
@@ -1431,4 +1471,21 @@ impl Render for MainWindow {
             .child(div().flex_1().min_h_0().child(self.area.clone()))
             .child(status_line(self.status(cx), Self::active_editor(cx), cx))
     }
+}
+
+/// Keeps the jobs of a tool tab as tasks of its connection and database.
+fn task_saver(active: &crate::connection::Active, database: &str, cx: &App) -> Saver {
+    let store = Store::new(cx.global::<Shared>().data.root());
+    let (project, connection) = (active.project.clone(), active.id.clone());
+    let database = database.to_owned();
+    Arc::new(move |name, job, programs| {
+        store.save(SavedTask {
+            name: name.to_owned(),
+            project: project.clone(),
+            connection: connection.clone(),
+            database: database.clone(),
+            programs: programs.to_owned(),
+            action: Action::of(job),
+        })
+    })
 }

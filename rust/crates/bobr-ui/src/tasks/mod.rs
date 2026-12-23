@@ -1,6 +1,8 @@
 //! Backup and restore of a PostgreSQL database with its own programs, as the "Tools" of DBeaver.
 //! A restore is confirmed before it starts. Closing the tab cancels the job of the tab.
 
+mod list;
+pub mod saved;
 mod view;
 
 use std::path::Path;
@@ -12,8 +14,13 @@ use bobr_core::Error;
 use bobr_jdbc::supervisor::{Session, Supervisor};
 use bobr_providers::pg::dump::{self, Job, Server};
 
-pub(crate) use view::register;
-pub use view::{DumpPanel, DumpView, Kind, PANEL};
+pub use list::{For, PANEL as TASKS_PANEL, TasksPanel, TasksView};
+pub use view::{DumpPanel, DumpView, Kind, PANEL, Saver};
+
+pub(crate) fn register(cx: &mut gpui_kit::App) {
+    view::register(cx);
+    list::register(cx);
+}
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 

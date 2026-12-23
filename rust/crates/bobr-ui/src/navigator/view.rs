@@ -36,7 +36,7 @@ use super::{
     GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect,
     GenerateUpdate, ImportRows, MoveRow, NewFolder, NewObject, OpenProperties, OpenRow, RefreshRow,
     RenameRow, RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowDashboard, ShowDiagram,
-    ShowDiagrams, ShowSessions, ToggleFavorite,
+    ShowDiagrams, ShowSessions, ShowTasks, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -1197,6 +1197,7 @@ fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -
         .menu(tr("navigator.debug"), Box::new(DebugFunction))
         .menu(tr("navigator.show_sessions"), Box::new(ShowSessions))
         .menu(tr("navigator.show_dashboard"), Box::new(ShowDashboard))
+        .menu(tr("navigator.tasks"), Box::new(ShowTasks))
         .menu(tr("navigator.backup"), Box::new(BackupDatabase))
         .menu(tr("navigator.restore"), Box::new(RestoreDatabase))
         .menu(tr("menu.refresh"), Box::new(RefreshRow))
@@ -1302,6 +1303,13 @@ impl Render for TreePanel {
                 if let Some((project, id)) = node {
                     let (project, id) = (project.to_owned(), id.to_owned());
                     panels::request(Request::Sessions { project, id }, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ShowTasks, window, cx| {
+                let node = this.tree.cursor.as_ref().and_then(Node::connection);
+                if let Some((project, id)) = node {
+                    let (project, id) = (project.to_owned(), id.to_owned());
+                    panels::request(Request::Tasks { project, id }, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowDashboard, window, cx| {
