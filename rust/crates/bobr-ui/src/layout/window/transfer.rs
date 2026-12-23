@@ -485,6 +485,32 @@ impl MainWindow {
                         _ => export::write(&job, &mut query, &progress),
                     };
                     query.close();
+                    // one table which fails does not stop the others
+                    let mut report = report;
+                    for also in &job.also {
+                        if canceled() {
+                            break;
+                        }
+                        let said = match export::Query::start(
+                            &mut connection,
+                            also.sql.clone(),
+                            &canceled,
+                        ) {
+                            Ok(mut query) => {
+                                let mut next = job.clone();
+                                next.path.clone_from(&also.path);
+                                if let export::Written::Other { context, .. } = &mut next.format {
+                                    context.table.clone_from(&also.table);
+                                    context.json_columns = query.json.clone();
+                                }
+                                let said = export::write(&next, &mut query, &progress);
+                                query.close();
+                                said
+                            }
+                            Err(error) => format!("{}: {error}", also.table),
+                        };
+                        report = format!("{report}\n{said}");
+                    }
                     report
                 }
                 Err(error) => {

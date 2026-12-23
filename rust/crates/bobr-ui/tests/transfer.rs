@@ -447,6 +447,34 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
         ),
     );
     assert_eq!(rows(cx), ["[Int(0)]"]);
+    // Two tables of a schema in one run, each to a file named after it
+    let pattern = root.join("all_${table}.csv");
+    cx.update_window(window, |_, window, cx| {
+        let table = ObjectRef::new(ObjectKind::Table, "public", &copy);
+        main.update(cx, |main, cx| {
+            main.transfer_table(table, false, window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
+    cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+            form.choose_format("CSV", window, cx);
+            form.set_path(&pattern.to_string_lossy(), window, cx);
+            form.set_also(&made, window, cx);
+            form.start(cx);
+        });
+        gpui_kit::component::WindowExt::close_dialog(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    for table in [&copy, &made] {
+        let file = root.join(format!("all_{table}.csv"));
+        let written = fs::read_to_string(file).expect("a file of the table");
+        assert_eq!(written.lines().count(), 2502, "{table}");
+    }
+
     script(cx, &format!("drop table {made};"));
     cx.update_window(window, |_, window, cx| {
         window.dispatch_action(

@@ -283,6 +283,14 @@ impl Written {
     }
 }
 
+/// One more table of the same export.
+#[derive(Debug, Clone)]
+pub struct Also {
+    pub table: String,
+    pub sql: String,
+    pub path: PathBuf,
+}
+
 /// What the dialog asks for.
 #[derive(Debug, Clone)]
 pub struct ExportJob {
@@ -297,6 +305,13 @@ pub struct ExportJob {
     pub command: String,
     /// The form of dates and numbers, and where large values go.
     pub conversion: Conversion,
+    /// Tables which are written after the statement, each to its own file.
+    pub also: Vec<Also>,
+}
+
+/// A name of the database as SQL reads it.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 /// Starts `command` for `file` and leaves it running.
@@ -573,6 +588,8 @@ pub struct ExportForm {
     types: Vec<(String, String)>,
     create: bool,
     renames: Entity<InputState>,
+    /// Other tables of the schema which are exported in the same run, by name.
+    also: Entity<InputState>,
     load: Load,
     step: usize,
     /// The schema and name of the exported table, for the formats which write them.
@@ -668,6 +685,7 @@ impl ExportForm {
         };
         let table = input(into);
         let renames = input(String::new());
+        let also = input(String::new());
         let mut inputs = BTreeMap::new();
         for property in all_properties() {
             if property.values.is_empty() {
@@ -690,6 +708,7 @@ impl ExportForm {
             types: from.columns,
             create: false,
             renames,
+            also,
             load: Load::default(),
             step: 0,
             schema: from.schema,
@@ -1004,6 +1023,13 @@ impl ExportForm {
         cx.notify();
     }
 
+    /// Other tables of the schema, separated by commas.
+    pub fn set_also(&mut self, tables: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let tables = tables.to_owned();
+        self.also
+            .update(cx, |input, cx| input.set_value(tables, window, cx));
+    }
+
     /// Binary values and long texts go to files beside the result.
     pub fn set_large_to_files(&mut self, on: bool, cx: &mut Context<Self>) {
         self.large_to_files = on;
@@ -1066,6 +1092,7 @@ impl ExportForm {
                 reveal: false,
                 command: String::new(),
                 conversion: Conversion::default(),
+                also: Vec::new(),
             }));
             return;
         }
@@ -1111,6 +1138,30 @@ impl ExportForm {
         };
         let path = PathBuf::from(self.path.read(cx).value().as_ref());
         let now = jiff::ZonedDateTime::now();
+        let also = self.also.read(cx).value().to_string();
+        let also: Vec<&str> = also
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .collect();
+        let also = match &self.schema {
+            _ if also.is_empty() => Vec::new(),
+            // each table is read by a statement of its own, so the first one is read so too
+            Some(schema)
+                if self.scope == Scope::Query
+                    && !clipboard
+                    && path.to_string_lossy().contains("${table}") =>
+            {
+                also.iter()
+                    .map(|&table| Also {
+                        table: table.to_owned(),
+                        sql: format!("SELECT * FROM {}.{}", quoted(schema), quoted(table)),
+                        path: expand(&path, Some(schema), table, &now),
+                    })
+                    .collect()
+            }
+            _ => return self.finished(tr("transfer.also_needs"), cx),
+        };
         let path = expand(&path, self.schema.as_deref(), &self.name, &now);
         keep(&self.root, "export", self.settings(cx));
         cx.emit(ExportRequested(ExportJob {
@@ -1122,6 +1173,7 @@ impl ExportForm {
             reveal: self.reveal && !clipboard,
             command: self.command.read(cx).value().trim().to_owned(),
             conversion,
+            also,
         }));
     }
 
@@ -1346,6 +1398,11 @@ impl Render for ExportForm {
                             })),
                     );
                 form.child(row(tr("transfer.file"), Input::new(&self.path)))
+                    .children(
+                        self.schema
+                            .is_some()
+                            .then(|| row(tr("transfer.also"), Input::new(&self.also))),
+                    )
                     .children((!binary).then(|| row(tr("transfer.split"), Input::new(&self.split))))
                     .child(
                         h_flex()
