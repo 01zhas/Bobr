@@ -12,7 +12,7 @@ use bobr_data::changes::{self, Dialect, Dml};
 use bobr_data::{Table, Value};
 use bobr_jdbc::execution::{Event, Execution, Transaction, transaction};
 use bobr_jdbc::script::{Connection as Statements, next_page};
-use bobr_providers::Password;
+use bobr_providers::{Password, pg};
 use bobr_sql::analysis::Grammar;
 use bobr_sql::script::{Finish, Host, Outcome, Risk, Runner, Status, Stop, Target, Variables};
 use bobr_sql::{Options, Splitter};
@@ -46,6 +46,60 @@ const TABLE_LIMIT: usize = 256 << 20;
 const TABS: usize = 10;
 /// More columns than a key of PostgreSQL can have, which is 32.
 const KEY_ROWS: u64 = 64;
+
+/// What the command which shows a plan puts before the statement.
+const PLAN_OF: &str = "EXPLAIN (VERBOSE false, FORMAT JSON)";
+
+/// The answer to that command as a tree in rows: a node below its parent, indented. Any other
+/// result stays as it is.
+type Columns = Vec<(String, String)>;
+
+fn plan_table(sql: &str, columns: Columns, rows: Vec<Vec<Value>>) -> (Columns, Vec<Vec<Value>>) {
+    let plan = sql
+        .starts_with(PLAN_OF)
+        .then(|| rows.first()?.first()?.text());
+    let Some(plan) = plan.flatten().and_then(|text| pg::parse_plan(&text)) else {
+        return (columns, rows);
+    };
+    const NUMBERS: [&str; 3] = ["Startup Cost", "Total Cost", "Plan Rows"];
+    fn add(node: &pg::Node, depth: usize, rows: &mut Vec<Vec<Value>>) {
+        let property = |name: &str| {
+            let found = node.properties.iter().find(|(key, _)| key == name);
+            found.map(|(_, value)| value.as_str())
+        };
+        let mut label = "  ".repeat(depth) + &node.kind;
+        if let Some(relation) = property("Relation Name") {
+            label = format!("{label} on {relation}");
+        }
+        let mut row = vec![Value::Text(label)];
+        row.extend(NUMBERS.map(|name| {
+            let number = property(name).and_then(|text| text.parse().ok());
+            number.map_or(Value::Null, Value::Double)
+        }));
+        let rest = node.properties.iter().filter(|(key, value)| {
+            !NUMBERS.contains(&key.as_str())
+                && !["Relation Name", "Parent Relationship"].contains(&key.as_str())
+                && value != "false"
+        });
+        let rest: Vec<String> = rest.map(|(key, value)| format!("{key}: {value}")).collect();
+        row.push(Value::Text(rest.join("; ")));
+        rows.push(row);
+        for child in &node.children {
+            add(child, depth + 1, rows);
+        }
+    }
+    let mut table = Vec::new();
+    add(&plan.root, 0, &mut table);
+    let columns = [
+        ("Node", "text"),
+        (NUMBERS[0], "float8"),
+        (NUMBERS[1], "float8"),
+        (NUMBERS[2], "float8"),
+        ("Details", "text"),
+    ];
+    let columns = columns.map(|(name, kind)| (name.to_owned(), kind.to_owned()));
+    (columns.to_vec(), table)
+}
 
 pub(super) struct Console {
     pub(super) java: Java,
@@ -1048,6 +1102,7 @@ impl MainWindow {
         let Some(view) = self.console.tab(number).and_then(|tab| tab.view.upgrade()) else {
             return;
         };
+        let (columns, rows) = plan_table(&sql, columns, rows);
         let mut table = Table::new(columns.len(), TABLE_LIMIT);
         if table.append(rows).is_err() {
             self.report(tr("console.too_large"), window, cx);
@@ -1268,7 +1323,7 @@ impl MainWindow {
         };
         // With the options given, what follows has to be a statement: `ANALYZE`, which would
         // run it, is a syntax error there
-        let text = format!("EXPLAIN (VERBOSE false) {statement}");
+        let text = format!("{PLAN_OF} {statement}");
         let end = text.encode_utf16().count();
         let Some(editor) = Self::active_editor(cx) else {
             return;

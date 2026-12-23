@@ -158,7 +158,8 @@ fn node(json: &Json) -> Option<Node> {
     })
 }
 
-fn parse(text: &str) -> Option<Plan> {
+/// The plan in the answer of `EXPLAIN (FORMAT JSON)`.
+pub fn parse(text: &str) -> Option<Plan> {
     let json: Json = serde_json::from_str(text).ok()?;
     let top = json.as_array()?.first()?.as_object()?;
     Some(Plan {

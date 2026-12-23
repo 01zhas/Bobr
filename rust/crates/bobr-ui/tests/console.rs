@@ -222,7 +222,8 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     cx.simulate_input(window, "delete from t");
     dispatch(cx, window, commands::ExplainPlan);
     assert!(
-        rows(cx, &main)[0][0].contains("Delete on t"),
+        // a tree: the change, and the scan below it
+        rows(cx, &main)[0][0].contains("ModifyTable on t") && rows(cx, &main).len() == 2,
         "{:?}",
         rows(cx, &main)
     );
