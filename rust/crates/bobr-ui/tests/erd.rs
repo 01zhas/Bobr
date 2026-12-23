@@ -17,9 +17,15 @@
 
 //! ER diagrams: what is read from the catalog rows, where cards stand and what is kept.
 
-use bobr_ui::erd::doc::{Attributes, History, Logical, Look, Notation, Note, Saved};
-use bobr_ui::erd::export::{erd, graphml, raster, read_erd, svg};
-use bobr_ui::erd::model::{Diagram, Scope, query, read};
+use bobr_ui::erd::doc::{Attributes, History, Logical, Look, Member, Notation, Note, Saved, Style};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use bobr_ui::erd::export::{erd, graphml, pdf, raster, read_erd, svg};
+use bobr_ui::erd::model::{Diagram, Scope, Source, query, read};
+use bobr_ui::erd::view::{DiagramPanel, DraggedTable, Load, Sources, Target};
+use gpui_kit::TestAppContext;
+use gpui_kit::prelude::*;
 
 fn column(table: &str, name: &str, key: bool, place: &str) -> Vec<String> {
     let text = |v: bool| v.to_string();
@@ -306,4 +312,128 @@ fn a_line_goes_around_a_card_in_its_way() {
 
 fn card_width(diagram: &Diagram, name: &str) -> f32 {
     diagram.table(name).expect(name).size().0
+}
+
+#[test]
+fn tables_of_another_connection_join_a_diagram() {
+    let member = Member {
+        connection: "c2".to_owned(),
+        database: Some("other".to_owned()),
+        schema: "s".to_owned(),
+        table: "a".to_owned(),
+    };
+    let mut diagram = read("", &rows());
+    let source = Source {
+        connection: "c2".to_owned(),
+        database: Some("other".to_owned()),
+        label: "second".to_owned(),
+    };
+    diagram.merge(read("", &rows()), source);
+    let mut saved = Saved {
+        others: vec![member.clone()],
+        ..Saved::default()
+    };
+    diagram.restore(&saved, None);
+    saved.place(&diagram);
+    let table = diagram.table(&member.name()).expect("the other one");
+    assert_eq!(table.title, "second: s.a");
+    // its keys stay between its own tables
+    let inside = |r: &bobr_ui::erd::model::Relation| {
+        r.from.starts_with("c2/other/") == r.to.starts_with("c2/other/")
+    };
+    assert!(diagram.relations.iter().all(inside));
+    assert_eq!(diagram.relations.len(), 6);
+
+    let text = erd(&diagram, &saved, "both", "c1");
+    let back = read_erd(&text).expect("our own file");
+    assert_eq!(back.members.len(), 3);
+    assert!(back.others.contains(&member), "{:?}", back.others);
+    assert_eq!(back.others.len(), 3);
+    assert!(back.positions.contains_key(&member.name()));
+
+    saved.remove(&member.name());
+    assert!(saved.others.is_empty());
+}
+
+#[test]
+fn a_diagram_is_printed_on_pages() {
+    let diagram = read("", &rows());
+    let picture = svg(&diagram, &[]);
+    let file = std::env::temp_dir().join(format!("bobr-erd-{}.pdf", std::process::id()));
+    let pages = |style: &Style, picture: &str| {
+        pdf(picture, style, &file).unwrap();
+        let written = std::fs::read(&file).unwrap();
+        assert!(written.starts_with(b"%PDF-1.4") && written.ends_with(b"%%EOF\n"));
+        String::from_utf8_lossy(&written)
+            .matches("/Type /Page ")
+            .count()
+    };
+    let mut style = Style::default();
+    let large = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2000\" height=\"1000\"/>";
+    assert_eq!(pages(&style, &picture), 1);
+    assert_eq!(pages(&style, large), 1, "shrunk onto one page");
+    style.split = true;
+    // 1500 by 750 points over pages of 538 by 785
+    assert_eq!(pages(&style, large), 3);
+    style.landscape = true;
+    assert_eq!(pages(&style, large), 4);
+    _ = std::fs::remove_file(file);
+}
+
+#[gpui_kit::test]
+fn a_table_of_another_connection_is_dropped_on_an_own_diagram(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let file = std::env::temp_dir().join(format!("bobr-erd-own-{}.json", std::process::id()));
+    Saved {
+        name: Some("both".to_owned()),
+        ..Saved::default()
+    }
+    .store(&file)
+    .unwrap();
+    let target = Target {
+        title: "both".to_owned(),
+        connection: "c1".to_owned(),
+        database: None,
+        schema: String::new(),
+        tables: None,
+        file: file.clone(),
+    };
+    let load: Load = Arc::new(|_| Ok(Vec::new()));
+    let panel = cx.update(|cx| cx.new(|cx| DiagramPanel::new(target, load, cx)));
+    let open = Arc::new(AtomicBool::new(true));
+    let still = open.clone();
+    let sources: Sources = Arc::new(move |id, _, _| {
+        let load: Load = Arc::new(|_| Ok(rows()));
+        (still.load(Ordering::SeqCst) && id == "c2").then(|| ("second".to_owned(), load))
+    });
+    let dragged = DraggedTable {
+        connection: "c2".to_owned(),
+        database: None,
+        schema: "s".to_owned(),
+        table: "a".to_owned(),
+    };
+    cx.update(|cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_sources(sources, cx);
+            panel.drop_table(&dragged, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let panel = panel.read(cx);
+        assert_eq!(panel.state().others.len(), 1);
+        let table = panel.diagram().table("c2//s.a").expect("read elsewhere");
+        assert_eq!(table.title, "second: s.a");
+        assert!(!table.missing);
+    });
+    // the other connection is closed: its card stays, marked as missing
+    open.store(false, Ordering::SeqCst);
+    cx.update(|cx| panel.update(cx, |panel, cx| panel.refresh(cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let panel = panel.read(cx);
+        assert!(panel.diagram().table("c2//s.a").expect("kept").missing);
+        assert!(panel.message().is_some());
+    });
+    _ = std::fs::remove_file(file);
 }

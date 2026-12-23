@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use super::doc::{Logical, Note, Saved};
+use super::doc::{Logical, Member, Note, Saved, Style};
 use super::model::{Diagram, HEADER, ROW, Relation, Table, key};
 
 /// The colour of a line by the `ON DELETE` rule of its key.
@@ -43,6 +43,19 @@ pub fn schema_colour(schema: &str) -> u32 {
     ];
     let sum: usize = schema.bytes().map(usize::from).sum();
     COLOURS[sum % COLOURS.len()]
+}
+
+/// The colour of the title of a card: by its connection when the diagram holds several, else
+/// by its schema when that is not the diagram's.
+pub fn header_colour(diagram: &Diagram, table: &Table) -> Option<u32> {
+    if !diagram.style.colour_schemas {
+        return None;
+    }
+    match &table.source {
+        Some(source) => Some(schema_colour(&source.label)),
+        None => (!table.schema.is_empty() && table.schema != diagram.schema)
+            .then(|| schema_colour(&table.schema)),
+    }
 }
 
 /// `#rrggbb` as a number.
@@ -170,12 +183,11 @@ fn draw_card(svg: &mut String, diagram: &Diagram, table: &Table) {
         ""
     };
     let fill = table.color.as_deref().filter(|c| parse_colour(c).is_some());
-    let head = match diagram.style.colour_schemas && !table.schema.is_empty() {
-        true if table.schema != diagram.schema => {
-            format!("#{:06x}", schema_colour(&table.schema))
-        }
-        _ => "none".to_owned(),
-    };
+    let head = header_colour(diagram, table)
+        .map_or_else(|| "none".to_owned(), |colour| format!("#{colour:06x}"));
+    if let Some(font) = &table.look.font {
+        let _ = writeln!(svg, "<g font-family=\"{}\">", escape(font));
+    }
     let _ = writeln!(
         svg,
         "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"{}\" stroke=\"black\" \
@@ -212,6 +224,120 @@ fn draw_card(svg: &mut String, diagram: &Diagram, table: &Table) {
             escape(right)
         );
     }
+    if table.look.font.is_some() {
+        svg.push_str("</g>\n");
+    }
+}
+
+/// The most pages of a diagram printed at its size.
+const PAGES: u32 = 100;
+
+/// Writes the diagram as a PDF of pictures of the pages of `style`, to print it from.
+pub fn pdf(svg: &str, style: &Style, file: &Path) -> Result<(), String> {
+    let mut options = resvg::usvg::Options::default();
+    options.fontdb_mut().load_system_fonts();
+    let tree = resvg::usvg::Tree::from_str(svg, &options).map_err(|error| error.to_string())?;
+    // the paper and what is inside its margins, in points
+    let (mut width, mut height) = match style.letter {
+        true => (612., 792.),
+        false => (595., 842.),
+    };
+    if style.landscape {
+        std::mem::swap(&mut width, &mut height);
+    }
+    let margin = f32::from(style.margin.min(40)) * 72. / 25.4;
+    let (inner, tall) = (width - 2. * margin, height - 2. * margin);
+    // a unit of the diagram is a pixel of a screen, three quarters of a point
+    let (across, down) = (tree.size().width() * 0.75, tree.size().height() * 0.75);
+    let fit = match style.split {
+        true => 1.,
+        false => (inner / across).min(tall / down).min(1.),
+    };
+    let columns = (across * fit / inner - 0.001).ceil().max(1.) as u32;
+    let rows = (down * fit / tall - 0.001).ceil().max(1.) as u32;
+    if columns.saturating_mul(rows) > PAGES {
+        return Err(format!("more than {PAGES} pages"));
+    }
+    // 150 dots in an inch
+    let dots = 150. / 72.;
+    let (w, h) = ((inner * dots) as u32, (tall * dots) as u32);
+    let mut pages = Vec::new();
+    for row in 0..rows {
+        for column in 0..columns {
+            let mut pixels = resvg::tiny_skia::Pixmap::new(w, h).ok_or("the page has no size")?;
+            pixels.fill(resvg::tiny_skia::Color::WHITE);
+            let scale = 0.75 * fit * dots;
+            let transform = resvg::tiny_skia::Transform::from_scale(scale, scale)
+                .post_translate(-((column * w) as f32), -((row * h) as f32));
+            resvg::render(&tree, transform, &mut pixels.as_mut());
+            let image =
+                image::RgbaImage::from_raw(w, h, pixels.take()).ok_or("the page has no size")?;
+            let image = image::DynamicImage::ImageRgba8(image).into_rgb8();
+            let mut picture = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut picture, 92)
+                .encode_image(&image)
+                .map_err(|error| error.to_string())?;
+            pages.push(picture);
+        }
+    }
+
+    // the objects 1 and 2 are the catalog and the list of pages, then three for each page
+    let kids: Vec<String> = (0..pages.len())
+        .map(|i| format!("{} 0 R", 3 + 3 * i))
+        .collect();
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!(
+            "<< /Type /Pages /Count {} /Kids [{}] >>",
+            pages.len(),
+            kids.join(" ")
+        )
+        .into_bytes(),
+    ];
+    for (i, picture) in pages.into_iter().enumerate() {
+        let page = 3 + 3 * i;
+        objects.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] \
+                 /Resources << /XObject << /I {} 0 R >> >> /Contents {} 0 R >>",
+                page + 2,
+                page + 1
+            )
+            .into_bytes(),
+        );
+        let place = format!("q {inner} 0 0 {tall} {margin} {margin} cm /I Do Q");
+        objects.push(
+            format!("<< /Length {} >>\nstream\n{place}\nendstream", place.len()).into_bytes(),
+        );
+        let mut image = format!(
+            "<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB \
+             /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+            picture.len()
+        )
+        .into_bytes();
+        image.extend(picture);
+        image.extend(b"\nendstream");
+        objects.push(image);
+    }
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).into_bytes());
+        out.extend(object);
+        out.extend(b"\nendobj\n");
+    }
+    let table = out.len();
+    let count = objects.len() + 1;
+    out.extend(format!("xref\n0 {count}\n0000000000 65535 f \n").into_bytes());
+    for offset in offsets {
+        out.extend(format!("{offset:010} 00000 n \n").into_bytes());
+    }
+    out.extend(
+        format!("trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n")
+            .into_bytes(),
+    );
+    std::fs::write(file, out).map_err(|error| error.to_string())
 }
 
 /// The most pixels of a side of a picture; larger diagrams are scaled down.
@@ -285,31 +411,51 @@ pub fn graphml(diagram: &Diagram) -> String {
 pub fn erd(diagram: &Diagram, saved: &Saved, name: &str, connection: &str) -> String {
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<diagram version=\"1\" name=\"{}\">\n\
-         <entities>\n<data-source id=\"{}\">\n",
-        escape(name),
-        escape(connection)
+         <entities>\n",
+        escape(name)
     );
-    let mut ids = BTreeMap::new();
+    // the diagram's own tables first, then those of each other connection and database
+    let mut sources: BTreeMap<(&str, &str), Vec<(usize, &Table)>> = BTreeMap::new();
+    let mut own = Vec::new();
     for (i, table) in diagram.cards().filter(|(_, t)| !t.missing) {
-        ids.insert(table.name.as_str(), i + 1);
-        let colour = table.color.as_deref().and_then(parse_colour).map(|c| {
-            let [_, r, g, b] = c.to_be_bytes();
-            format!(" color-bg=\"{r},{g},{b}\"")
-        });
-        let _ = writeln!(
-            out,
-            "<entity id=\"{}\" name=\"{}\" fq-name=\"{}\"{} x=\"{}\" y=\"{}\">\n\
-             <path name=\"{}\"/>\n</entity>",
-            i + 1,
-            escape(&table.table),
-            escape(&format!("{}.{}", table.schema, table.table)),
-            colour.unwrap_or_default(),
-            table.x as i32,
-            table.y as i32,
-            escape(&table.schema)
-        );
+        match &table.source {
+            Some(s) => sources
+                .entry((&s.connection, s.database.as_deref().unwrap_or_default()))
+                .or_default()
+                .push((i, table)),
+            None => own.push((i, table)),
+        }
     }
-    out.push_str("</data-source>\n</entities>\n");
+    let mut ids = BTreeMap::new();
+    let blocks = std::iter::once(((connection, ""), own)).chain(sources);
+    for ((connection, database), tables) in blocks {
+        let database = match database {
+            "" => String::new(),
+            name => format!(" database=\"{}\"", escape(name)),
+        };
+        let _ = writeln!(out, "<data-source id=\"{}\"{database}>", escape(connection));
+        for (i, table) in tables {
+            ids.insert(table.name.as_str(), i + 1);
+            let colour = table.color.as_deref().and_then(parse_colour).map(|c| {
+                let [_, r, g, b] = c.to_be_bytes();
+                format!(" color-bg=\"{r},{g},{b}\"")
+            });
+            let _ = writeln!(
+                out,
+                "<entity id=\"{}\" name=\"{}\" fq-name=\"{}\"{} x=\"{}\" y=\"{}\">\n\
+                 <path name=\"{}\"/>\n</entity>",
+                i + 1,
+                escape(&table.table),
+                escape(&format!("{}.{}", table.schema, table.table)),
+                colour.unwrap_or_default(),
+                table.x as i32,
+                table.y as i32,
+                escape(&table.schema)
+            );
+        }
+        out.push_str("</data-source>\n");
+    }
+    out.push_str("</entities>\n");
     if !saved.notes.is_empty() {
         out.push_str("<notes>\n");
         for note in &saved.notes {
@@ -407,8 +553,27 @@ pub fn read_erd(text: &str) -> Result<Saved, String> {
                     .find(|c| c.has_tag_name("path"))
                     .and_then(|c| c.attribute("name"))
                     .unwrap_or("public");
-                let name = key("", schema, table);
-                saved.members.push((schema.to_owned(), table.to_owned()));
+                // tables of the first data source are the diagram's own
+                let source = node.parent_element().filter(|s| {
+                    s.has_tag_name("data-source") && s.prev_sibling_element().is_some()
+                });
+                let name = match source {
+                    Some(source) => {
+                        let member = Member {
+                            connection: source.attribute("id").unwrap_or_default().to_owned(),
+                            database: source.attribute("database").map(str::to_owned),
+                            schema: schema.to_owned(),
+                            table: table.to_owned(),
+                        };
+                        let name = member.name();
+                        saved.others.push(member);
+                        name
+                    }
+                    None => {
+                        saved.members.push((schema.to_owned(), table.to_owned()));
+                        key("", schema, table)
+                    }
+                };
                 if let (Some(x), Some(y)) = (number(node, "x"), number(node, "y")) {
                     saved.positions.insert(name.clone(), (x, y));
                 }

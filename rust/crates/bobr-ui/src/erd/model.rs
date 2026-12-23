@@ -29,7 +29,7 @@ use layout::core::style::StyleAttr;
 use layout::std_shapes::shapes::{Arrow, Element, ShapeKind};
 use layout::topo::layout::VisualGraph;
 
-use super::doc::{Attributes, Logical, Look, Notation, Saved, Style};
+use super::doc::{Attributes, Logical, Look, Member, Notation, Saved, Style};
 
 pub const HEADER: f32 = 26.;
 pub const ROW: f32 = 20.;
@@ -75,6 +75,17 @@ pub struct Table {
     pub title: String,
     /// The text of each shown column: the name and what stands at the right.
     pub rows: Vec<(String, String)>,
+    /// The other connection or database the table is of.
+    pub source: Option<Source>,
+}
+
+/// A connection and database which is not the diagram's own.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Source {
+    pub connection: String,
+    pub database: Option<String>,
+    /// The name of the connection, with the database when it is named.
+    pub label: String,
 }
 
 impl Table {
@@ -137,9 +148,12 @@ impl Table {
             })
             .collect();
         self.shown = shown;
-        self.title = match style.schema_names && !self.schema.is_empty() {
-            true => format!("{}.{}", self.schema, self.table),
-            false => self.name.clone(),
+        self.title = match &self.source {
+            Some(source) => format!("{}: {}.{}", source.label, self.schema, self.table),
+            None if style.schema_names && !self.schema.is_empty() => {
+                format!("{}.{}", self.schema, self.table)
+            }
+            None => self.name.clone(),
         };
         if style.comments && !self.comment.is_empty() {
             self.title = format!("{} · {}", self.title, self.comment);
@@ -365,6 +379,22 @@ pub fn safe(text: &str) -> String {
 pub type Line = Vec<(f32, f32)>;
 
 impl Diagram {
+    /// Takes over the tables and keys of another connection, read for a diagram of the
+    /// user's own.
+    pub fn merge(&mut self, other: Diagram, source: Source) {
+        let prefix = Member::prefix(&source.connection, source.database.as_deref());
+        for mut table in other.tables {
+            table.name = format!("{prefix}{}", table.name);
+            table.source = Some(source.clone());
+            self.tables.push(table);
+        }
+        for mut relation in other.relations {
+            relation.from = format!("{prefix}{}", relation.from);
+            relation.to = format!("{prefix}{}", relation.to);
+            self.relations.push(relation);
+        }
+    }
+
     pub fn table(&self, name: &str) -> Option<&Table> {
         self.tables.iter().find(|t| t.name == name)
     }
@@ -442,7 +472,7 @@ impl Diagram {
             if !here && asked.is_none_or(|names| names.contains(name)) {
                 self.tables.push(Table {
                     name: name.clone(),
-                    title: name.clone(),
+                    title: name.rsplit('/').next().unwrap_or(name).to_owned(),
                     x,
                     y,
                     hidden: saved.hidden.contains(name),

@@ -173,3 +173,21 @@ erd.border:
 erd.text_colour:
   en: "Text colour"
   ru: "Цвет текста"
+erd.closed_connection:
+  en: "Connect the other connections of the diagram to read their tables"
+  ru: "Подключите остальные подключения диаграммы, чтобы прочитать их таблицы"
+erd.font:
+  en: "Font, then Enter"
+  ru: "Шрифт, затем Enter"
+erd.letter:
+  en: "Letter"
+  ru: "Letter"
+erd.landscape:
+  en: "Landscape"
+  ru: "Альбомная"
+erd.split:
+  en: "Several pages"
+  ru: "Несколько листов"
+erd.margin:
+  en: "Margin"
+  ru: "Поля"

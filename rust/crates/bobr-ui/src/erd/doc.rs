@@ -71,6 +71,12 @@ pub struct Style {
     pub snap: bool,
     /// The small picture of the whole diagram in the corner.
     pub overview: bool,
+    /// The pages of printing: Letter instead of A4, on its side, the margin in millimetres,
+    /// and the diagram at its size over several pages instead of shrunk onto one.
+    pub letter: bool,
+    pub landscape: bool,
+    pub margin: u8,
+    pub split: bool,
 }
 
 impl Default for Style {
@@ -91,6 +97,10 @@ impl Default for Style {
             grid: false,
             snap: false,
             overview: false,
+            letter: false,
+            landscape: false,
+            margin: 10,
+            split: false,
         }
     }
 }
@@ -131,6 +141,8 @@ pub struct Look {
     pub size: u16,
     /// `#rrggbb` of its text.
     pub text: Option<String>,
+    /// A font family of the system; the usual one without it.
+    pub font: Option<String>,
 }
 
 impl Look {
@@ -164,6 +176,32 @@ pub struct Saved {
     pub name: Option<String>,
     /// Its tables, as `(schema, table)`.
     pub members: Vec<(String, String)>,
+    /// Its tables of other connections and databases.
+    pub others: Vec<Member>,
+}
+
+/// A table of another connection or database than the diagram's own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Member {
+    /// The id of the connection.
+    pub connection: String,
+    pub database: Option<String>,
+    pub schema: String,
+    pub table: String,
+}
+
+impl Member {
+    /// What stands in front of the names of the tables of a connection and database.
+    pub fn prefix(connection: &str, database: Option<&str>) -> String {
+        format!("{connection}/{}/", database.unwrap_or_default())
+    }
+
+    /// How the diagram calls the table.
+    pub fn name(&self) -> String {
+        let prefix = Self::prefix(&self.connection, self.database.as_deref());
+        format!("{prefix}{}.{}", self.schema, self.table)
+    }
 }
 
 impl Saved {
@@ -183,6 +221,7 @@ impl Saved {
     /// Forgets a table of the user's own diagram, with what hung on it.
     pub fn remove(&mut self, name: &str) {
         self.members.retain(|(s, t)| format!("{s}.{t}") != name);
+        self.others.retain(|member| member.name() != name);
         self.positions.remove(name);
         self.hidden.remove(name);
         self.colors.remove(name);

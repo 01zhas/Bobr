@@ -19,9 +19,10 @@
 //! Every change of the kept state goes through [`DiagramPanel::change`], so that it can be
 //! taken back. `draw` shows it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bobr_catalog::ObjectKind;
 use gpui_kit::component::ActiveTheme as _;
@@ -33,12 +34,13 @@ use gpui_kit::{
     Subscription, Task, Window, div,
 };
 
-use super::doc::{Attributes, History, Logical, Look, Note, Saved, Style, defaults};
+use super::doc::{Attributes, History, Logical, Look, Member, Note, Saved, Style, defaults};
 use super::export;
-use super::model::{Diagram, GRID, Scope, key, query, read};
+use super::model::{Diagram, GRID, Scope, Source, key, query, read};
 use crate::i18n::tr;
 use crate::layout::panels::{self, Request};
 use crate::objects::ObjectRef;
+use crate::objects::pg::PgSource;
 
 /// Written into the layout file. A restored tab is empty: there is no connection yet.
 pub const PANEL: &str = "diagram";
@@ -50,6 +52,29 @@ pub(crate) fn register(cx: &mut App) {
     register_panel(cx, PANEL, |_, _, cx| {
         panel_handle(cx.new(DiagramPanel::empty))
     });
+}
+
+/// The name of an open connection and the reader of one of its databases, by the id of the
+/// connection; `None` when it is not open.
+pub type Sources = Arc<dyn Fn(&str, Option<&str>, &mut App) -> Option<(String, Load)>>;
+
+/// The open connections of the window.
+fn open_connections() -> Sources {
+    Arc::new(|id, database, cx| {
+        let connections = crate::connection::global(cx);
+        let active = connections.read(cx).all().iter().find(|a| a.id == id)?;
+        let (active, database) = (active.clone(), database.map(str::to_owned));
+        let name = active.name.clone();
+        let load: Load = Arc::new(move |sql| {
+            let session = active.session_of(database.as_deref())?;
+            let timeout = Duration::from_secs(60);
+            let source = PgSource::new(active.worker.clone(), session, timeout);
+            source
+                .rows(sql.to_owned())
+                .map_err(|error| error.to_string())
+        });
+        Some((name, load))
+    })
 }
 
 /// The tables which can be added to a diagram of the user's own.
@@ -119,6 +144,9 @@ pub(super) enum Drag {
 pub struct DiagramPanel {
     pub(super) target: Option<Target>,
     load: Option<Load>,
+    sources: Sources,
+    /// The input of the font of the selected cards.
+    pub(super) font: Option<Entity<InputState>>,
     pub(super) diagram: Diagram,
     pub(super) state: Saved,
     history: History,
@@ -161,6 +189,8 @@ impl DiagramPanel {
         Self {
             target: None,
             load: None,
+            sources: open_connections(),
+            font: None,
             diagram: Diagram::default(),
             state: Saved::default(),
             history: History::default(),
@@ -214,6 +244,12 @@ impl DiagramPanel {
         this
     }
 
+    /// Where the tables of other connections are read from, instead of the open ones.
+    pub fn set_sources(&mut self, sources: Sources, cx: &mut Context<Self>) {
+        self.sources = sources;
+        self.refresh(cx);
+    }
+
     pub fn target(&self) -> Option<&Target> {
         self.target.as_ref()
     }
@@ -240,19 +276,57 @@ impl DiagramPanel {
             return;
         };
         let members = self.state.members.clone();
+        type Tables = Vec<(String, String)>;
+        let mut others: BTreeMap<(String, Option<String>), Tables> = BTreeMap::new();
+        for member in &self.state.others {
+            let at = (member.connection.clone(), member.database.clone());
+            let tables = others.entry(at).or_default();
+            tables.push((member.schema.clone(), member.table.clone()));
+        }
+        // the tables of a connection which is not open stand as missing ones
+        let mut closed = false;
+        let others: Vec<(Source, Tables, Load)> = others
+            .into_iter()
+            .filter_map(|((connection, database), tables)| {
+                let found = (self.sources)(&connection, database.as_deref(), cx);
+                closed |= found.is_none();
+                let (name, load) = found?;
+                let label = match &database {
+                    Some(database) => format!("{name}/{database}"),
+                    None => name,
+                };
+                let source = Source {
+                    connection,
+                    database,
+                    label,
+                };
+                Some((source, tables, load))
+            })
+            .collect();
         let read_rows = cx.background_executor().spawn(async move {
             let scope = match target.is_own() {
                 true => Scope::Tables(&members),
                 false => Scope::Schema(&target.schema, target.tables.as_deref()),
             };
-            load(&query(scope)).map(|rows| read(&target.schema, &rows))
+            let mut diagram = read(&target.schema, &load(&query(scope))?);
+            for (source, tables, load) in others {
+                let rows = load(&query(Scope::Tables(&tables)))
+                    .map_err(|error| format!("{}: {error}", source.label))?;
+                diagram.merge(read("", &rows), source);
+            }
+            Ok::<_, String>(diagram)
         });
         if !self.keep_file {
             self.message = Some(tr("erd.loading"));
         }
         self.loading = Some(cx.spawn(async move |this, cx| {
             let read = read_rows.await;
-            _ = this.update(cx, |this, cx| this.show(read, cx));
+            _ = this.update(cx, |this, cx| {
+                this.show(read, cx);
+                if closed && this.message.is_none() {
+                    this.message = Some(tr("erd.closed_connection"));
+                }
+            });
         }));
         cx.notify();
     }
@@ -281,6 +355,7 @@ impl DiagramPanel {
         let members: Option<Vec<String>> = self.target.as_ref().filter(|t| t.is_own()).map(|_| {
             (self.state.members.iter())
                 .map(|(s, t)| key("", s, t))
+                .chain(self.state.others.iter().map(Member::name))
                 .collect()
         });
         let asked = members.as_deref().or(tables);
@@ -321,7 +396,7 @@ impl DiagramPanel {
         if before == self.state {
             return;
         }
-        let members = before.members != self.state.members;
+        let members = before.members != self.state.members || before.others != self.state.others;
         self.history.push(before);
         self.apply();
         self.save();
@@ -335,7 +410,7 @@ impl DiagramPanel {
         let Some(state) = state else {
             return;
         };
-        let members = state.members != self.state.members;
+        let members = state.members != self.state.members || state.others != self.state.others;
         self.state = state;
         self.editing = None;
         self.apply();
@@ -636,14 +711,25 @@ impl DiagramPanel {
         });
     }
 
-    /// Adds a table dragged here, when it is of the database of this diagram.
-    pub(super) fn drop_table(&mut self, dragged: &DraggedTable, cx: &mut Context<Self>) {
-        let same = self.target.as_ref().is_some_and(|t| {
-            t.is_own() && t.connection == dragged.connection && t.database == dragged.database
-        });
-        if same {
-            self.add_table(&dragged.schema, &dragged.table, cx);
+    /// Adds a table dragged here to a diagram of the user's own, of any connection.
+    pub fn drop_table(&mut self, dragged: &DraggedTable, cx: &mut Context<Self>) {
+        let Some(target) = self.target.as_ref().filter(|t| t.is_own()) else {
+            return;
+        };
+        if target.connection == dragged.connection && target.database == dragged.database {
+            return self.add_table(&dragged.schema, &dragged.table, cx);
         }
+        let member = Member {
+            connection: dragged.connection.clone(),
+            database: dragged.database.clone(),
+            schema: dragged.schema.clone(),
+            table: dragged.table.clone(),
+        };
+        self.change(cx, |state| {
+            if !state.others.contains(&member) {
+                state.others.push(member);
+            }
+        });
     }
 
     /// Opens or closes the list of the tables which can be added.
@@ -711,9 +797,16 @@ impl DiagramPanel {
         let mut taken = Saved::default();
         for name in &self.selected {
             if let Some(table) = self.diagram.table(name) {
-                taken
-                    .members
-                    .push((table.schema.clone(), table.table.clone()));
+                let (schema, of) = (table.schema.clone(), table.table.clone());
+                match &table.source {
+                    Some(source) => taken.others.push(Member {
+                        connection: source.connection.clone(),
+                        database: source.database.clone(),
+                        schema,
+                        table: of,
+                    }),
+                    None => taken.members.push((schema, of)),
+                }
                 taken.positions.insert(name.clone(), (table.x, table.y));
             }
         }
@@ -746,6 +839,15 @@ impl DiagramPanel {
                         state.members.push(member);
                     }
                 }
+                for member in taken.others {
+                    if !state.others.contains(&member) {
+                        let name = member.name();
+                        if let Some(&at) = taken.positions.get(&name) {
+                            state.positions.insert(name, at);
+                        }
+                        state.others.push(member);
+                    }
+                }
             }
         });
     }
@@ -754,13 +856,20 @@ impl DiagramPanel {
         let (Some(target), Some(table)) = (&self.target, self.diagram.table(name)) else {
             return;
         };
-        if !table.missing {
+        // the properties are read on the connection which is in front
+        let elsewhere = table.source.as_ref().is_some_and(|source| {
+            crate::connection::active(cx).is_none_or(|active| active.id != source.connection)
+        });
+        if !table.missing && !elsewhere {
             let kind = match table.view {
                 true => ObjectKind::View,
                 false => ObjectKind::Table,
             };
-            let object = ObjectRef::new(kind, &*table.schema, &*table.table)
-                .in_database(target.database.as_deref());
+            let database = match &table.source {
+                Some(source) => source.database.as_deref(),
+                None => target.database.as_deref(),
+            };
+            let object = ObjectRef::new(kind, &*table.schema, &*table.table).in_database(database);
             panels::request(Request::Object(object), window, cx);
         }
     }
@@ -782,6 +891,10 @@ impl DiagramPanel {
             ),
             "png" | "gif" | "bmp" => {
                 return export::raster(&export::svg(&self.diagram, &self.state.notes), path);
+            }
+            "pdf" => {
+                let picture = export::svg(&self.diagram, &self.state.notes);
+                return export::pdf(&picture, &self.state.style, path);
             }
             _ => return Err(format!("{}: .{extension}", tr("erd.unknown_format"))),
         };
@@ -810,10 +923,10 @@ impl DiagramPanel {
         .detach();
     }
 
-    /// Opens the picture in the program of the system, which prints it.
+    /// Opens the pages in the program of the system, which prints them.
     pub(super) fn print(&mut self, cx: &mut Context<Self>) {
         let folder = std::env::temp_dir().join(format!("bobr-diagram-{}", std::process::id()));
-        let file = folder.join("diagram.png");
+        let file = folder.join("diagram.pdf");
         let written = std::fs::create_dir_all(&folder)
             .map_err(|error| error.to_string())
             .and_then(|()| self.write(&file));
@@ -838,6 +951,21 @@ impl DiagramPanel {
                 },
             ));
             self.search = Some(search);
+        }
+        if self.font.is_none() {
+            let font = cx.new(|cx| InputState::new(window, cx).placeholder(tr("erd.font")));
+            self.subscriptions.push(cx.subscribe(
+                &font,
+                |this: &mut Self, input, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        let name = input.read(cx).value().trim().to_string();
+                        this.set_look(cx, |look| {
+                            look.font = (!name.is_empty()).then(|| name.clone())
+                        });
+                    }
+                },
+            ));
+            self.font = Some(font);
         }
         if self.editor.is_none() {
             let editor = cx.new(|cx| TextareaState::new(window, cx));

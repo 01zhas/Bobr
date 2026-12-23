@@ -29,7 +29,7 @@ use gpui_kit::{
 };
 
 use super::doc::{Attributes, Notation};
-use super::export::{delete_colour, parse_colour, schema_colour};
+use super::export::{delete_colour, header_colour, parse_colour};
 use super::model::{GRID, HEADER, Line, ROW};
 use super::view::{DiagramPanel, Drag, DraggedTable, Target};
 use crate::i18n::tr;
@@ -211,6 +211,17 @@ impl DiagramPanel {
         switch!(grid, "erd.grid");
         switch!(snap, "erd.snap");
         switch!(overview, "erd.overview");
+        switch!(letter, "erd.letter");
+        switch!(landscape, "erd.landscape");
+        switch!(split, "erd.split");
+        let margin = style.margin;
+        row = row.child(
+            button("margin", format!("{}: {margin} mm", tr("erd.margin"))).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.set_style(cx, |style| style.margin = (margin / 5 + 1) % 5 * 5)
+                },
+            )),
+        );
         row.child(
             button("keep-style", tr("erd.keep_style"))
                 .on_click(cx.listener(|this, _, _, cx| this.keep_style(cx))),
@@ -222,7 +233,7 @@ impl DiagramPanel {
             .gap_1()
             .px_1()
             .children(
-                ["svg", "png", "gif", "bmp", "graphml", "erd"].map(|extension| {
+                ["svg", "png", "gif", "bmp", "pdf", "graphml", "erd"].map(|extension| {
                     button(format!("export-{extension}"), extension.to_uppercase())
                         .on_click(cx.listener(move |this, _, _, cx| this.export(extension, cx)))
                 }),
@@ -315,6 +326,11 @@ impl DiagramPanel {
                             })
                         },
                     )),
+                )
+                .children(
+                    self.font
+                        .as_ref()
+                        .map(|font| div().w(px(140.)).child(Input::new(font).xsmall())),
                 );
         }
         if note {
@@ -551,10 +567,7 @@ impl DiagramPanel {
             None => fill.map_or(cx.theme().foreground, |_| rgb(0x20_20_20).into()),
         };
         let width = f32::from(table.look.border.max(1));
-        let schema = (self.diagram.style.colour_schemas
-            && !table.schema.is_empty()
-            && table.schema != self.diagram.schema)
-            .then(|| schema_colour(&table.schema));
+        let schema = header_colour(&self.diagram, table);
         let hidden = name.clone();
         let header = h_flex()
             .h(px(HEADER * zoom))
@@ -622,6 +635,7 @@ impl DiagramPanel {
             .overflow_hidden()
             .text_size(px(12. * zoom))
             .text_color(text)
+            .when_some(table.look.font.clone(), |d, font| d.font_family(font))
             .when(!table.look.transparent, |d| d.bg(background))
             .border(px(width))
             .border_color(border)
