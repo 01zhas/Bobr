@@ -11,4 +11,7 @@ pub mod range;
 mod url;
 pub mod version;
 
-pub use driver::{Connection, Driver, DriverRegistry, Password, Settings};
+pub use driver::{
+    Connection, Driver, DriverRegistry, Password, Settings, USER_FILE, save_user_drivers,
+    user_drivers,
+};

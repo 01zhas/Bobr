@@ -286,8 +286,15 @@ impl Saved {
             profiles: Profiles::load(&path)?,
             path,
             vault: Vault::new(store),
-            drivers: DriverRegistry::built_in(),
+            drivers: DriverRegistry::with_user(
+                &crate::connection::Java::from_environment(root).drivers,
+            ),
         })
+    }
+
+    /// Reads the user's own drivers again, after the driver manager changed them.
+    pub fn read_drivers(&mut self, directory: &Path) {
+        self.drivers = DriverRegistry::with_user(directory);
     }
 
     pub fn drivers(&self) -> &DriverRegistry {

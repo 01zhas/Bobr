@@ -9,6 +9,7 @@ pub mod connection;
 pub mod dashboard;
 pub mod debug;
 pub mod diagnostics;
+pub mod drivers;
 pub mod editor;
 pub mod erd;
 pub mod generate;

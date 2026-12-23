@@ -27,7 +27,7 @@ use super::MainWindow;
 use crate::diagnostics;
 use crate::i18n::tr;
 use crate::layout::commands::{
-    About, DeveloperInfo, ExportDiagnostics, ImportWorkspace, Preferences,
+    About, DeveloperInfo, DriverManager, ExportDiagnostics, ImportWorkspace, Preferences,
 };
 use crate::layout::data::DEFAULT_PROJECT;
 use crate::layout::panels::Source;
@@ -43,6 +43,15 @@ const SAMPLE: &str = if cfg!(target_os = "macos") {
 const SAMPLE_PROJECT: &str = "Sample";
 
 impl MainWindow {
+    pub(super) fn driver_manager(
+        &mut self,
+        _: &DriverManager,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::drivers::show(Self::data(cx).root(), window, cx);
+    }
+
     pub(super) fn preferences(
         &mut self,
         _: &Preferences,

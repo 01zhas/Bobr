@@ -69,9 +69,20 @@ impl Java {
         }
     }
 
+    /// The jars of a driver: those of its own folder, else the ones of the folder of the
+    /// drivers.
+    pub fn jars_of(&self, driver: &str) -> Vec<String> {
+        let own = Self::jars_in(&self.drivers.join(driver));
+        if own.is_empty() { self.jars() } else { own }
+    }
+
     /// The jars in the folder of the drivers.
     pub fn jars(&self) -> Vec<String> {
-        let entries = std::fs::read_dir(&self.drivers).into_iter().flatten();
+        Self::jars_in(&self.drivers)
+    }
+
+    fn jars_in(folder: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(folder).into_iter().flatten();
         let mut jars: Vec<String> = entries
             .flatten()
             .map(|entry| entry.path())
@@ -326,7 +337,7 @@ pub fn dial(
     password: Option<Password>,
     generation: u64,
 ) -> Result<Active, Refusal> {
-    let drivers = DriverRegistry::built_in();
+    let drivers = DriverRegistry::with_user(&java.drivers);
     let driver = drivers
         .get(&profile.driver)
         .ok_or_else(|| format!("No driver {}", profile.driver))?;
@@ -352,7 +363,7 @@ pub fn dial(
         options: vec!["-Xmx512m".to_owned()],
         start_timeout: CONNECT_WAIT,
     }));
-    let jars = java.jars();
+    let jars = java.jars_of(&profile.driver);
     bootstrap::restrict(&mut settings, driver, &profile.behavior);
     let session = start(&worker, driver, &settings, password.as_ref(), jars.clone())?;
     bootstrap::run(&worker, session, driver, &profile.behavior)?;

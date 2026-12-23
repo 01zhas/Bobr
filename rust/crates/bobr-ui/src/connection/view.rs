@@ -165,6 +165,7 @@ pub fn show(root: &Path, project: &str, id: Option<&str>, window: &mut Window, c
         Err(error) => return window.push_notification(error.to_string(), cx),
     };
     let java = Java::from_environment(root);
+    saved.update(cx, |saved, _| saved.read_drivers(&java.drivers));
     let tester = tester(java.clone());
     let wizard = cx.new(|cx| Wizard::new(saved, draft, java, tester, window, cx));
     window
@@ -503,6 +504,40 @@ impl Wizard {
         }
     }
 
+    /// The name of the driver, or the list of them when the user has own ones.
+    fn driver_choice(&self, label: String, cx: &Context<Self>) -> gpui_kit::AnyElement {
+        let drivers: Vec<(String, String)> = self
+            .connections
+            .read(cx)
+            .drivers()
+            .iter()
+            .map(|driver| (driver.id.clone(), driver.label.clone()))
+            .collect();
+        if drivers.len() < 2 {
+            return label.into_any_element();
+        }
+        let (this, current) = (cx.entity(), self.draft.driver.clone());
+        Button::new("driver")
+            .label(label)
+            .dropdown_menu(move |mut menu, _, _| {
+                for (id, name) in &drivers {
+                    let (this, id) = (this.clone(), id.clone());
+                    menu = menu.item(
+                        PopupMenuItem::new(name.clone())
+                            .checked(id == current)
+                            .on_click(move |_, _, cx| {
+                                this.update(cx, |this, cx| {
+                                    this.draft.driver = id.clone();
+                                    cx.notify();
+                                });
+                            }),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     fn choice(
         &self,
         id: &'static str,
@@ -573,7 +608,10 @@ impl Render for Wizard {
             .on_click(cx.listener(|this, index: &usize, _, cx| this.show_tab(*index, cx)));
         let mut form = v_flex()
             .gap_2()
-            .child(Self::row(tr("connection.driver"), driver))
+            .child(Self::row(
+                tr("connection.driver"),
+                self.driver_choice(driver, cx),
+            ))
             .child(Self::row(tr("connection.name"), Input::new(&self.name)));
         for (field, input) in pg::form().iter().zip(&self.fields) {
             form = match (input, field.kind) {

@@ -37,6 +37,27 @@ command.log: Show or hide log
 command.value: Show or hide value panel
 command.reset_layout: Reset layout
 command.preferences: Preferences
+command.drivers: "Driver manager"
+drivers.title: "Driver manager"
+drivers.new: "New from this one"
+drivers.copy: "copy"
+drivers.field.label: "Name"
+drivers.field.class: "Class"
+drivers.field.url: "URL template"
+drivers.field.port: "Port"
+drivers.field.database: "Database"
+drivers.field.user: "User"
+drivers.field.properties: "Properties"
+drivers.field.artifacts: "Maven"
+drivers.maven: "Version"
+drivers.versions: "Show versions"
+drivers.choose: "Choose"
+drivers.download: "Download"
+drivers.downloading: "Downloading…"
+drivers.downloaded: "Downloaded"
+drivers.no_artifacts: "The driver names no Maven library"
+drivers.incomplete: "A driver needs a name, a class and a URL template"
+drivers.saved: "Saved"
 command.palette: Find actions
 panel.navigator: Database Navigator
 panel.projects: Projects

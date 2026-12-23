@@ -1440,6 +1440,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::reset_layout))
             .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::preferences))
+            .on_action(cx.listener(Self::driver_manager))
             .on_action(cx.listener(Self::about))
             .on_action(cx.listener(Self::export_diagnostics))
             .on_action(cx.listener(Self::developer_info))

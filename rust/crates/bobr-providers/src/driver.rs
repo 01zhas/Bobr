@@ -158,29 +158,84 @@ const DECLARED: &str = include_str!("../drivers.json");
 fn declared(id: &str) -> Option<Driver> {
     let all: serde_json::Value = serde_json::from_str(DECLARED).ok()?;
     let entry = all.as_array()?.iter().find(|entry| entry["id"] == id)?;
-    let text = |key: &str| entry[key].as_str().map(str::to_owned);
-    Some(Driver {
-        id: id.to_owned(),
-        provider: crate::pg::ID.to_owned(),
-        label: text("label")?,
-        class: text("class")?,
-        url_template: text("url")?,
-        default_port: text("port"),
-        default_database: text("database"),
-        default_user: text("user"),
-        dialect: Some(Dialect::PostgreSql),
-        properties: entry["properties"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
-            .collect(),
-        artifacts: entry["artifacts"]
-            .as_array()?
+    Driver::from_value(entry)
+}
+
+/// The file of the user's own drivers, in the folder of the driver files.
+pub const USER_FILE: &str = "drivers.json";
+
+impl Driver {
+    /// A driver of the PostgreSQL provider from the shape of [`DECLARED`].
+    pub fn from_value(entry: &serde_json::Value) -> Option<Self> {
+        let text = |key: &str| {
+            entry[key]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
+        Some(Self {
+            id: text("id")?,
+            provider: crate::pg::ID.to_owned(),
+            label: text("label")?,
+            class: text("class")?,
+            url_template: text("url")?,
+            default_port: text("port"),
+            default_database: text("database"),
+            default_user: text("user"),
+            dialect: Some(Dialect::PostgreSql),
+            properties: entry["properties"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
+                .collect(),
+            artifacts: entry["artifacts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|path| path.as_str().map(str::to_owned))
+                .collect(),
+        })
+    }
+
+    pub fn to_value(&self) -> serde_json::Value {
+        let properties: serde_json::Map<String, serde_json::Value> = self
+            .properties
             .iter()
-            .filter_map(|path| path.as_str().map(str::to_owned))
-            .collect(),
-    })
+            .map(|(name, value)| (name.clone(), value.clone().into()))
+            .collect();
+        serde_json::json!({
+            "id": self.id,
+            "label": self.label,
+            "class": self.class,
+            "url": self.url_template,
+            "port": self.default_port,
+            "database": self.default_database,
+            "user": self.default_user,
+            "properties": properties,
+            "artifacts": self.artifacts,
+        })
+    }
+}
+
+/// The user's own drivers, which `directory` keeps. None when there is no file or it cannot be
+/// read.
+pub fn user_drivers(directory: &std::path::Path) -> Vec<Driver> {
+    let content = std::fs::read(directory.join(USER_FILE)).unwrap_or_default();
+    let all: serde_json::Value = serde_json::from_slice(&content).unwrap_or_default();
+    all.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Driver::from_value)
+        .collect()
+}
+
+pub fn save_user_drivers(directory: &std::path::Path, drivers: &[Driver]) -> std::io::Result<()> {
+    let all: serde_json::Value = drivers.iter().map(Driver::to_value).collect();
+    std::fs::create_dir_all(directory)?;
+    let part = directory.join("drivers.json.part");
+    std::fs::write(&part, format!("{all:#}\n"))?;
+    std::fs::rename(part, directory.join(USER_FILE))
 }
 
 /// Drivers by id.
@@ -195,6 +250,15 @@ impl DriverRegistry {
         registry
             .register(driver)
             .expect("an empty registry takes any id");
+        registry
+    }
+
+    /// The built-in drivers and the user's own ones. An own driver with a taken id is left out.
+    pub fn with_user(directory: &std::path::Path) -> Self {
+        let mut registry = Self::built_in();
+        for driver in user_drivers(directory) {
+            _ = registry.register(driver);
+        }
         registry
     }
 

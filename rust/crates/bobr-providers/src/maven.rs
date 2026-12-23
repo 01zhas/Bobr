@@ -269,6 +269,54 @@ pub fn download(
     Ok(file)
 }
 
+/// Puts an artifact and all it needs into `directory`. Older versions of the same libraries there
+/// are removed, so that the worker loads one of each. `java` is the version profiles of a POM
+/// are chosen by.
+pub fn install(
+    artifact: &Artifact,
+    java: &str,
+    repository: &str,
+    directory: &Path,
+    mut fetch: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+) -> Result<Vec<PathBuf>, Error> {
+    let resolved = crate::pom::resolve(artifact, false, java, repository, &mut fetch)?;
+    if let Some(missing) = resolved.missing.first() {
+        return Err(bad(&format!("The repository does not have {missing}")));
+    }
+    let mut files = Vec::new();
+    for library in &resolved.libraries {
+        files.push(download(library, repository, directory, &mut fetch)?);
+    }
+    // only after everything has arrived
+    let old = fs::read_dir(directory).into_iter().flatten().flatten();
+    for path in old.map(|entry| entry.path()) {
+        let replaced = resolved
+            .libraries
+            .iter()
+            .any(|library| is_version_of(&path, library));
+        if replaced && !files.contains(&path) {
+            _ = fs::remove_file(path);
+        }
+    }
+    Ok(files)
+}
+
+/// Whether the file is `artifact-<version>[-classifier].jar`.
+fn is_version_of(path: &Path, artifact: &Artifact) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let tail = match &artifact.classifier {
+        Some(classifier) => format!("-{classifier}.jar"),
+        None => ".jar".to_owned(),
+    };
+    name.strip_prefix(&artifact.artifact)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .and_then(|rest| rest.strip_suffix(&tail))
+        .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// Reads an HTTPS address with the `curl` of the system, which macOS, Linux and Windows have. It
 /// uses the certificates and the proxy variables of the system.
 pub fn curl(url: &str) -> Result<Vec<u8>, Error> {

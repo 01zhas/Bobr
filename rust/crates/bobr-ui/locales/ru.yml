@@ -36,6 +36,27 @@ command.log: Показать или скрыть журнал
 command.value: Показать или скрыть панель значения
 command.reset_layout: Сбросить раскладку
 command.preferences: Настройки
+command.drivers: "Менеджер драйверов"
+drivers.title: "Менеджер драйверов"
+drivers.new: "Новый на основе этого"
+drivers.copy: "копия"
+drivers.field.label: "Имя"
+drivers.field.class: "Класс"
+drivers.field.url: "Шаблон URL"
+drivers.field.port: "Порт"
+drivers.field.database: "База данных"
+drivers.field.user: "Пользователь"
+drivers.field.properties: "Свойства"
+drivers.field.artifacts: "Maven"
+drivers.maven: "Версия"
+drivers.versions: "Показать версии"
+drivers.choose: "Выбрать"
+drivers.download: "Скачать"
+drivers.downloading: "Загрузка…"
+drivers.downloaded: "Скачано"
+drivers.no_artifacts: "У драйвера не указана библиотека Maven"
+drivers.incomplete: "Драйверу нужны имя, класс и шаблон URL"
+drivers.saved: "Сохранено"
 command.palette: Поиск действий
 panel.navigator: Навигатор БД
 panel.projects: Проекты

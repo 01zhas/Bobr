@@ -25,6 +25,7 @@ actions!(
         ToggleValue,
         ResetLayout,
         Preferences,
+        DriverManager,
         About,
         ExportDiagnostics,
         DeveloperInfo,
@@ -135,6 +136,7 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
             "menu.database",
             vec![
                 entry("command.new_connection", NewConnection),
+                entry("command.drivers", DriverManager),
                 entry("command.connect", Connect),
                 entry("command.reconnect", Reconnect),
                 entry("command.disconnect", Disconnect),
