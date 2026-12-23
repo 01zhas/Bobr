@@ -19,12 +19,16 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::time::Duration;
 
 use bobr_catalog::{Answer, Catalog, ConnectionId, Load, Object, ObjectKind, Request, Segment};
 use bobr_sql::Dialect;
 use bobr_sql::completion::Session;
+#[cfg(unix)]
+use bobr_sql::format::External;
 use bobr_ui::editor::language::{Language, Source};
-use bobr_ui::editor::view::{MetadataRefreshed, SqlEditor, SqlEditorEvent};
+use bobr_ui::editor::view::{Formatting, MetadataRefreshed, SqlEditor, SqlEditorEvent};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px, size};
 
@@ -203,6 +207,43 @@ fn formatting_a_selection_is_one_step_of_undo(cx: &mut TestAppContext) {
     );
     press(cx, &open, "secondary-z");
     assert_eq!(text(cx, &open), script);
+}
+
+#[gpui_kit::test]
+fn the_formatter_of_the_settings_is_used(cx: &mut TestAppContext) {
+    let open = open(cx);
+    type_text(cx, &open, "select a,b from t");
+    press(cx, &open, "escape");
+    cx.update(|cx| {
+        open.editor.update(cx, |editor, _| {
+            editor.set_formatting(|_| Formatting {
+                compact: true,
+                ..Formatting::default()
+            })
+        });
+    });
+    press(cx, &open, "secondary-shift-f");
+    assert_eq!(text(cx, &open), "select a, b\nfrom t");
+
+    #[cfg(unix)]
+    {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            open.editor.update(cx, |editor, _| {
+                editor.set_formatting(|_| Formatting {
+                    external: Some(External {
+                        command: "tr a-z A-Z".to_owned(),
+                        use_file: false,
+                        timeout: Duration::from_secs(10),
+                    }),
+                    ..Formatting::default()
+                })
+            });
+        });
+        press(cx, &open, "secondary-shift-f");
+        cx.run_until_parked();
+        assert_eq!(text(cx, &open), "SELECT A, B\nFROM T");
+    }
 }
 
 #[gpui_kit::test]

@@ -80,7 +80,20 @@ pub enum SqlEditorEvent {
     OpenObject(Vec<String>),
 }
 
+/// How [`SqlEditor::format`] lays the text out, from the settings.
+#[derive(Clone, Debug, Default)]
+pub struct Formatting {
+    pub compact: bool,
+    pub delimiter_on_blank_lines: bool,
+    /// The command of the user takes the place of the built-in formatter.
+    pub external: Option<format::External>,
+}
+
 pub struct SqlEditor {
+    /// Reads the settings at the time of formatting.
+    formatting: fn(&App) -> Formatting,
+    /// The running external formatter; replacing it drops its answer.
+    formatter: Task<()>,
     state: Entity<EditorState>,
     document: Option<Document>,
     /// Length and hash of the text in the file.
@@ -150,6 +163,8 @@ impl SqlEditor {
             state.create_gutter_decorations_collection(Vec::new(), cx)
         });
         Self {
+            formatting: |_| Formatting::default(),
+            formatter: Task::ready(()),
             state,
             document: None,
             saved: hash(&Rope::new()),
@@ -335,11 +350,46 @@ impl SqlEditor {
         });
         let cursor = text.offset_to_offset_utf16(state.cursor());
         let script = text.to_string();
-        let options = format::Options::new(dialect);
-        match format::format(dialect, &script, selection, cursor, &options) {
+        let formatting = (self.formatting)(cx);
+        if let Some(external) = formatting.external {
+            let revision = self.revision;
+            let answer = cx.background_spawn(async move {
+                format::format_external(&external, &script, selection, cursor)
+            });
+            self.formatter = cx.spawn_in(window, async move |this, cx| {
+                let answer = answer.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    // The answer is for the text which was sent
+                    if this.revision == revision {
+                        this.formatted(answer, window, cx);
+                    }
+                });
+            });
+            return;
+        }
+        let options = format::Options {
+            compact: formatting.compact,
+            delimiter_on_blank_lines: formatting.delimiter_on_blank_lines,
+            ..format::Options::new(dialect)
+        };
+        let answer = format::format(dialect, &script, selection, cursor, &options);
+        self.formatted(answer, window, cx);
+    }
+
+    fn formatted(
+        &mut self,
+        answer: Result<format::Formatted, Diagnostic>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match answer {
             Ok(formatted) => self.apply(&formatted.edits, formatted.cursor, window, cx),
             Err(refused) => cx.emit(SqlEditorEvent::FormatRefused(refused)),
         }
+    }
+
+    pub fn set_formatting(&mut self, formatting: fn(&App) -> Formatting) {
+        self.formatting = formatting;
     }
 
     fn apply(

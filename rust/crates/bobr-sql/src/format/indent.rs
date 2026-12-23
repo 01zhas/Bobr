@@ -19,6 +19,7 @@ pub(super) struct Rules<'a> {
     pub indent: &'a str,
     pub comma_first: bool,
     pub break_before_close_bracket: bool,
+    pub compact: bool,
     pub line_comments: &'a [String],
     pub block_comment_start: Option<&'a str>,
     pub block_headers: &'a [String],
@@ -86,10 +87,10 @@ impl<'a> Indenter<'a> {
                 Kind::Comment => self.comment(at),
                 Kind::Command => self.command(at),
                 Kind::Space | Kind::Name | Kind::Value | Kind::Unknown => {
-                    if kind == Kind::Space {
-                        self.space(at);
-                    }
                     let mut next = at;
+                    if kind == Kind::Space && self.space(at) {
+                        next -= 1;
+                    }
                     if self.is_delimiter(&upper) {
                         self.indent = 0;
                         next += self.newline(at + 1, 0);
@@ -131,7 +132,7 @@ impl<'a> Indenter<'a> {
                 });
                 self.functions += usize::from(function);
                 self.first_condition_in_brackets = true;
-                if !constraint && self.rules.break_before_close_bracket {
+                if !self.rules.compact && !constraint && self.rules.break_before_close_bracket {
                     self.indent += 1;
                     // Java does not move past this break.
                     self.newline(index + 1, self.indent);
@@ -143,7 +144,7 @@ impl<'a> Indenter<'a> {
                     let function = bracket.function;
                     self.indent = bracket.indent;
                     // The bracket still counts while its closing line is decided.
-                    if !constraint && self.rules.break_before_close_bracket {
+                    if !self.rules.compact && !constraint && self.rules.break_before_close_bracket {
                         result += self.newline(index, self.indent);
                     }
                     self.functions -= usize::from(function);
@@ -155,7 +156,7 @@ impl<'a> Indenter<'a> {
                 let after_in = !self.brackets.is_empty()
                     && self.previous_keyword(index).is_some_and(|k| is(k, "IN"));
                 let constraint = self.brackets.last().is_some_and(|b| b.constraint);
-                if !function && !after_in && !constraint {
+                if !self.rules.compact && !function && !after_in && !constraint {
                     let at = if self.rules.comma_first {
                         index
                     } else {
@@ -200,7 +201,8 @@ impl<'a> Indenter<'a> {
         }
         match word {
             "CREATE" => {
-                if let Some(next) = self.next_keyword(index).filter(|&i| i > 0)
+                if !self.rules.compact
+                    && let Some(next) = self.next_keyword(index).filter(|&i| i > 0)
                     && is(&self.tokens[next].text, "OR")
                     && let Some(next) = self.next_keyword(next).filter(|&i| i > 0)
                     && is(&self.tokens[next].text, "REPLACE")
@@ -208,7 +210,9 @@ impl<'a> Indenter<'a> {
                     self.newline(next + 1, self.indent);
                 }
             }
-            "DELETE" | "SELECT" | "UPDATE" | "INSERT" | "INTO" | "TRUNCATE" => {
+            "DELETE" | "SELECT" | "UPDATE" | "INSERT" | "INTO" | "TRUNCATE"
+                if !self.rules.compact =>
+            {
                 if !self.brackets.is_empty() {
                     result += self.newline(index, self.indent);
                 } else if index > 0 {
@@ -218,17 +222,19 @@ impl<'a> Indenter<'a> {
                 self.indent += 1;
                 result += self.newline(result + 1, self.indent);
             }
-            "CASE" => {
+            "CASE" if !self.rules.compact => {
                 self.indent += 1;
                 result += self.newline(index + 1, self.indent);
             }
-            "END" => {
+            "END" if !self.rules.compact => {
                 self.indent -= 1;
                 result += self.newline(index, self.indent);
             }
             "FROM" | "WHERE" | "START WITH" | "CONNECT BY" | "ORDER BY" | "GROUP BY" | "HAVING" => {
                 result += self.newline(index, self.indent - 1);
-                result += self.newline(index + 1, self.indent);
+                if !self.rules.compact {
+                    result += self.newline(index + 1, self.indent);
+                }
                 self.first_condition_in_brackets = false;
             }
             "LEFT" | "RIGHT" | "INNER" | "OUTER" | "FULL" | "CROSS" | "NATURAL" | "JOIN" => {
@@ -297,14 +303,20 @@ impl<'a> Indenter<'a> {
         result
     }
 
-    /// Restores the indent of a name that follows a comment.
-    fn space(&mut self, index: usize) {
-        if index == 0
-            || index + 1 >= self.tokens.len()
-            || self.tokens[index - 1].kind != Kind::Comment
-            || self.tokens[index + 1].kind != Kind::Name
+    /// Restores the indent of a name that follows a comment. The compact format drops the blank
+    /// after a list comma or a clause word; returns whether it did.
+    fn space(&mut self, index: usize) -> bool {
+        if index == 0 || index + 1 >= self.tokens.len() {
+            return false;
+        }
+        const NO_SPACE: [&str; 7] = [",", "SELECT", "UPDATE", "INSERT", "DELETE", "FROM", "WHERE"];
+        if self.rules.compact && NO_SPACE.iter().any(|w| is(&self.tokens[index - 1].text, w)) {
+            self.tokens.remove(index);
+            return true;
+        }
+        if self.tokens[index - 1].kind != Kind::Comment || self.tokens[index + 1].kind != Kind::Name
         {
-            return;
+            return false;
         }
         let indentation = self.indentation(self.indent);
         let token = &mut self.tokens[index];
@@ -312,6 +324,7 @@ impl<'a> Indenter<'a> {
             token.text.truncate(last + 1);
             token.text.push_str(&indentation);
         }
+        false
     }
 
     fn command(&mut self, mut index: usize) -> usize {

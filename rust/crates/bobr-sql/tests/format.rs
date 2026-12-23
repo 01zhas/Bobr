@@ -120,3 +120,17 @@ fn leaves_what_it_cannot_format_with_a_diagnostic() {
     let text = "select 1;\nselect 'abc";
     assert!(refused(text, Some(0..9)).is_ok());
 }
+
+#[test]
+fn an_empty_line_ends_a_statement_if_asked() {
+    let options = Options {
+        delimiter_on_blank_lines: true,
+        ..options()
+    };
+    let text = "select 1\n\nselect 2";
+    let result = format(Dialect::PostgreSql, text, None, 0, &options).expect("formats");
+    assert_eq!(
+        apply(text, &result.edits),
+        "select\n    1;\n\nselect\n    2"
+    );
+}

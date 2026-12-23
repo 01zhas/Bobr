@@ -41,16 +41,19 @@ pub(super) fn java_format(
         }
     }
 
-    let mut list = GapList::new(tokens);
-    spaces_around_comments(&mut list);
-    join_words(&mut list);
-
     let delimiters: Vec<String> = profile
         .delimiters
         .iter()
         .filter(|d| !d.trim().is_empty())
         .map(|d| d.to_uppercase())
         .collect();
+    if options.delimiter_on_blank_lines {
+        delimit_empty_lines(&mut tokens, &delimiters);
+    }
+    let mut list = GapList::new(tokens);
+    spaces_around_comments(&mut list);
+    join_words(&mut list);
+
     let words = lexer.words;
     let is_function = |name: &str| words.functions.contains(&name.to_uppercase());
     let is_identifier = |name: &str| {
@@ -71,6 +74,7 @@ pub(super) fn java_format(
         indent: &options.indent,
         comma_first: options.comma_first,
         break_before_close_bracket: options.break_before_close_bracket,
+        compact: options.compact,
         line_comments: &profile.line_comments,
         block_comment_start: profile.block_comment.as_ref().map(|c| c.0.as_str()),
         block_headers: &profile.block_headers,
@@ -89,6 +93,24 @@ pub(super) fn java_format(
     let mut result: String = list.into_vec().into_iter().map(|t| t.text).collect();
     result.push_str(newline);
     Ok(result)
+}
+
+fn delimit_empty_lines(tokens: &mut Vec<Token>, delimiters: &[String]) {
+    let Some(delimiter) = delimiters.first() else {
+        return;
+    };
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        if token.kind == Kind::Space
+            && token.text.matches('\n').count() > 1
+            && !(index > 0 && delimiters.contains(&tokens[index - 1].text))
+        {
+            tokens.insert(index, Token::new(Kind::Symbol, delimiter.clone()));
+            index += 1;
+        }
+        index += 1;
+    }
 }
 
 fn spaces_around_comments(list: &mut GapList<Token>) {

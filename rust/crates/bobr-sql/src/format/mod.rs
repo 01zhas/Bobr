@@ -5,6 +5,7 @@
 //! the case of words change. When they differ, or when a second run would change the result again,
 //! the text is left alone and a [`Diagnostic`] says why.
 
+mod external;
 mod gap;
 mod indent;
 mod layout;
@@ -19,6 +20,7 @@ use crate::Dialect;
 use crate::analysis::{Grammar, tokenize_all};
 
 pub use crate::analysis::Diagnostic;
+pub use external::External;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeywordCase {
@@ -34,6 +36,10 @@ pub struct Options {
     /// Break before a list comma instead of after it.
     pub comma_first: bool,
     pub break_before_close_bracket: bool,
+    /// The compact formatter: breaks only before clauses, conditions and blocks.
+    pub compact: bool,
+    /// An empty line ends a statement: a delimiter is put before it.
+    pub delimiter_on_blank_lines: bool,
 }
 
 impl Options {
@@ -49,6 +55,8 @@ impl Options {
             indent: "    ".to_owned(),
             comma_first: false,
             break_before_close_bracket: false,
+            compact: false,
+            delimiter_on_blank_lines: false,
         }
     }
 }
@@ -156,7 +164,60 @@ pub fn format(
         (formatted, pieces) = (next, next_pieces);
     }
 
+    // The added delimiters are part of the blanks between the words of the source.
+    if pieces.len() != original.len() {
+        let added = align(
+            (core, &original),
+            (&formatted, &pieces),
+            options.delimiter_on_blank_lines,
+        )
+        .ok_or_else(|| fail("Formatting would change the meaning of this text"))?;
+        pieces = pieces
+            .into_iter()
+            .zip(added)
+            .filter_map(|(piece, old)| old.map(|_| piece))
+            .collect();
+    }
     let edits = differences((core, &original), (&formatted, &pieces), start);
+    let cursor = moved(cursor, &edits);
+    Ok(Formatted { edits, cursor })
+}
+
+/// Hands `selection`, or the whole text, to the command of the user and takes what it prints in
+/// its place. Offsets are UTF-16 code units.
+pub fn format_external(
+    external: &External,
+    text: &str,
+    selection: Option<Range<usize>>,
+    cursor: usize,
+) -> Result<Formatted, Diagnostic> {
+    let slices = Slices::new(text);
+    let length = slices.bytes.len() - 1;
+    let selection = selection.unwrap_or(0..length);
+    let selected = slices
+        .bytes
+        .get(selection.start)
+        .zip(slices.bytes.get(selection.end))
+        .and_then(|(&start, &end)| text.get(start..end))
+        .ok_or_else(|| refuse(0, 0, "The selection is not a range of the text"))?;
+    let unchanged = Formatted {
+        edits: Vec::new(),
+        cursor,
+    };
+    if selected.trim().is_empty() {
+        return Ok(unchanged);
+    }
+    let result = external
+        .run(selected)
+        .map_err(|message| refuse(selection.start, selection.len(), &message))?;
+    if result == selected {
+        return Ok(unchanged);
+    }
+    let edits = vec![Edit {
+        start: selection.start,
+        end: selection.end,
+        text: result,
+    }];
     let cursor = moved(cursor, &edits);
     Ok(Formatted { edits, cursor })
 }
@@ -315,30 +376,31 @@ fn pass(
 
     let formatted = significant(grammar, result).ok_or(CHANGED)?;
     let formatted_slice = Slices::new(result);
-    if formatted.len() != source.len()
-        || !source
-            .iter()
-            .zip(&formatted)
-            .all(|(&a, &b)| same(a, &slice, b, &formatted_slice))
-    {
-        return Err(CHANGED);
-    }
+    let matched = align(
+        (sql, source),
+        (result, &formatted),
+        options.delimiter_on_blank_lines,
+    )
+    .ok_or(CHANGED)?;
     // Put the source back where only blanks and case may differ, with its own line ends.
     let crlf = sql.contains("\r\n");
     let mut output = String::with_capacity(result.len());
     let mut pieces = Vec::with_capacity(source.len());
     let mut written = 0;
     let (mut source_end, mut result_end) = (0, 0);
-    for (i, (a, b)) in source.iter().zip(&formatted).enumerate() {
+    for (i, (b, old)) in formatted.iter().zip(matched).enumerate() {
+        let a = old.map(|old| &source[old]);
         if i > 0 {
-            let before = slice.get(source_end, a.start());
+            let before = a.map_or("", |a| slice.get(source_end, a.start()));
             let mut blanks = formatted_slice.get(result_end, b.start()).to_owned();
             if crlf {
                 blanks = blanks.replace("\r\n", "\n").replace('\n', "\r\n");
             }
             // Adjacent literals are one literal only across a line break.
-            if source[i - 1].kind == Kind::Literal
-                && a.kind == Kind::Literal
+            if let Some(old) = old
+                && old > 0
+                && source[old - 1].kind == Kind::Literal
+                && source[old].kind == Kind::Literal
                 && before.contains('\n') != blanks.contains('\n')
             {
                 return Err(CHANGED);
@@ -355,9 +417,47 @@ fn pass(
             kind: b.kind,
         });
         output.push_str(token);
-        (source_end, result_end) = (a.end(), b.end());
+        source_end = a.map_or(source_end, |a| a.end());
+        result_end = b.end();
     }
     Ok((output, pieces))
+}
+
+/// For every token of `result` the token of `source` it came from, `None` for a delimiter which
+/// an empty line of the source was turned into. `None` as a whole if anything else differs.
+fn align(
+    source: (&str, &[Piece]),
+    result: (&str, &[Piece]),
+    delimiters: bool,
+) -> Option<Vec<Option<usize>>> {
+    let ((source, old), (result, new)) = (source, result);
+    let (old_text, new_text) = (Slices::new(source), Slices::new(result));
+    let mut next = 0;
+    let mut matched = Vec::with_capacity(new.len());
+    for &b in new {
+        let kept = old
+            .get(next)
+            .is_some_and(|&a| same(a, &old_text, b, &new_text));
+        if kept {
+            matched.push(Some(next));
+            next += 1;
+        } else {
+            let added = delimiters
+                && new_text.get(b.start(), b.end()) == ";"
+                && next > 0
+                && next < old.len()
+                && old_text
+                    .get(old[next - 1].end(), old[next].start())
+                    .matches('\n')
+                    .count()
+                    > 1;
+            if !added {
+                return None;
+            }
+            matched.push(None);
+        }
+    }
+    (next == old.len()).then_some(matched)
 }
 
 /// Slicing by UTF-16 offsets that lie between characters.
@@ -446,6 +546,8 @@ mod tests {
             },
             comma_first: fields[1].contains("comma"),
             break_before_close_bracket: fields[1].contains("bracket"),
+            compact: fields[1] == "compact",
+            delimiter_on_blank_lines: fields[1] == "blank",
             ..Options::new(dialect)
         };
         let expected = (fields[3] != "\\!").then(|| unescape(fields[3]));
@@ -492,7 +594,17 @@ mod tests {
                     .map(|p| slices.get(p.start(), p.end()).to_lowercase())
                     .collect::<Vec<_>>()
             };
-            assert_eq!(tokens(&sql), tokens(&result), "{sql:?}");
+            // Only the option for empty lines adds a token, the delimiter.
+            let (mut old, new) = (tokens(&sql), tokens(&result));
+            if options.delimiter_on_blank_lines {
+                for (next, token) in new.iter().enumerate() {
+                    if old.get(next) != Some(token) {
+                        assert_eq!(token, ";", "{sql:?} -> {result:?}");
+                        old.insert(next, token.clone());
+                    }
+                }
+            }
+            assert_eq!(old, new, "{sql:?}");
             let second = format(dialect, &result, None, 0, &options);
             assert_eq!(
                 second.map(|f| f.edits),

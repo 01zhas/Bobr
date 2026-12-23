@@ -62,7 +62,7 @@ impl SettingsView {
         let mut subscriptions = vec![cx.observe(&search, |_, _, cx| cx.notify())];
         let mut numbers = HashMap::new();
         for param in PARAMS {
-            if matches!(param.kind, Kind::Number { .. }) {
+            if matches!(param.kind, Kind::Number { .. } | Kind::Text) {
                 let input = cx.new(|cx| InputState::new(window, cx));
                 subscriptions.push(cx.subscribe(
                     &input,
@@ -104,14 +104,20 @@ impl SettingsView {
     fn show_numbers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let scope = self.current();
         for (key, input) in &self.numbers {
-            let value = self.draft.effective(&scope, key).to_string();
+            let value = match self.draft.effective(&scope, key) {
+                Value::String(text) => text,
+                value => value.to_string(),
+            };
             input.update(cx, |input, cx| input.set_value(value, window, cx));
         }
     }
 
     fn typed(&mut self, param: &'static Param, text: &str, cx: &mut Context<Self>) {
         let scope = self.current();
-        let value = text.trim().parse::<u64>().ok().map(Value::from);
+        let value = match param.kind {
+            Kind::Text => Some(Value::from(text)),
+            _ => text.trim().parse::<u64>().ok().map(Value::from),
+        };
         match value.filter(|value| param.accepts(value)) {
             // Showing the inherited value in the field does not set it
             Some(value) if value != self.draft.effective(&scope, param.key) => {
@@ -205,8 +211,8 @@ impl SettingsView {
                         .map(|(v, label)| choice(tr(label), value == *v, Value::from(*v), cx)),
                 )
                 .into_any_element(),
-            Kind::Number { .. } => div()
-                .w(px(120.))
+            Kind::Number { .. } | Kind::Text => div()
+                .w(px(if param.kind == Kind::Text { 360. } else { 120. }))
                 .children(self.numbers.get(param.key).map(Input::new))
                 .into_any_element(),
         }

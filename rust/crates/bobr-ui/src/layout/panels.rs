@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bobr_sql::format::External;
 use bobr_workspace::{Buffer, Stamp, write_atomic};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
@@ -29,10 +30,13 @@ use super::data::Data;
 use super::terminal::{TERMINAL, TerminalPanel};
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent, metadata};
-use crate::editor::view::{SqlEditor, SqlEditorEvent};
+use crate::editor::view::{Formatting, SqlEditor, SqlEditorEvent};
 use crate::i18n::tr;
 use crate::objects::ObjectRef;
 use crate::results::ResultsView;
+use crate::settings::model::{
+    FORMAT_BLANK_LINES, FORMAT_COMMAND, FORMAT_FILE, FORMAT_TIMEOUT, FORMATTER, Scope, Values,
+};
 
 pub const NAVIGATOR: &str = "navigator";
 pub const PROJECTS: &str = "projects";
@@ -41,6 +45,21 @@ pub const LOG: &str = "log";
 /// How high the results of a script open.
 const RESULTS_HEIGHT: Pixels = px(280.);
 pub const EDITOR: &str = "editor";
+
+/// The settings of the formatter.
+fn formatting(values: &Values) -> Formatting {
+    let get = |key| values.effective(&Scope::Global, key);
+    let formatter = get(FORMATTER);
+    Formatting {
+        compact: formatter == "compact",
+        delimiter_on_blank_lines: get(FORMAT_BLANK_LINES) == true,
+        external: (formatter == "external").then(|| External {
+            command: get(FORMAT_COMMAND).as_str().unwrap_or_default().to_owned(),
+            use_file: get(FORMAT_FILE) == true,
+            timeout: Duration::from_millis(get(FORMAT_TIMEOUT).as_u64().unwrap_or_default()),
+        }),
+    }
+}
 
 /// What the panels share.
 pub(crate) struct Shared {
@@ -374,6 +393,7 @@ impl EditorPanel {
             let mut editor = SqlEditor::new(window, cx);
             editor.set_text(text, window, cx);
             editor.set_language(metadata::offline(), cx);
+            editor.set_formatting(|cx| formatting(&cx.global::<Shared>().data.values()));
             editor
         });
         let state = editor.read(cx).state().clone();

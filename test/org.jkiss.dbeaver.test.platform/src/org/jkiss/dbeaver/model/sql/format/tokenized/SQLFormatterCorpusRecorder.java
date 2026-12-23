@@ -143,13 +143,16 @@ public class SQLFormatterCorpusRecorder extends DBeaverUnitTest {
                         case 3 -> "comma,bracket";
                         case 4 -> "lower";
                         case 5 -> "keep";
-                        default -> "";
+                        case 6 -> "compact";
+                        default -> "blank";
                     };
                     DBPPreferenceStore preferences = Mockito.mock(DBPPreferenceStore.class, AdditionalAnswers.delegatesTo(basePreferences));
                     Mockito.doReturn(options.contains("comma")).when(preferences)
                         .getBoolean(ModelPreferences.SQL_FORMAT_LF_BEFORE_COMMA);
                     Mockito.doReturn(options.contains("bracket")).when(preferences)
                         .getBoolean(ModelPreferences.SQL_FORMAT_BREAK_BEFORE_CLOSE_BRACKET);
+                    Mockito.doReturn(options.contains("blank")).when(preferences)
+                        .getBoolean(ModelPreferences.SQL_FORMAT_INSERT_DELIMITERS_IN_EMPTY_LINES);
                     SQLSyntaxManager syntaxManager = new SQLSyntaxManager();
                     syntaxManager.init(dialect, preferences);
                     SQLFormatterConfiguration formatterConfiguration =
@@ -161,7 +164,9 @@ public class SQLFormatterCorpusRecorder extends DBeaverUnitTest {
                     });
                     String result;
                     try {
-                        result = escape(new SQLFormatterTokenized().format(sql, formatterConfiguration));
+                        SQLFormatterTokenized formatter = new SQLFormatterTokenized();
+                        formatter.setCompact(options.equals("compact"));
+                        result = escape(formatter.format(sql, formatterConfiguration));
                     } catch (RuntimeException e) {
                         // An escaped value never holds a lone backslash.
                         result = "\\!";

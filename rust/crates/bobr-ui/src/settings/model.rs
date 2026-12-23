@@ -26,6 +26,11 @@ use serde_json::{Map, Value, json};
 pub const FETCH_SIZE: &str = "results.fetch_size";
 pub const CONFIRM_DANGEROUS: &str = "sql.confirm_dangerous";
 pub const DEVELOPER: &str = "general.developer_tools";
+pub const FORMATTER: &str = "sql.format.formatter";
+pub const FORMAT_BLANK_LINES: &str = "sql.format.blank_lines";
+pub const FORMAT_COMMAND: &str = "sql.format.external_command";
+pub const FORMAT_FILE: &str = "sql.format.external_file";
+pub const FORMAT_TIMEOUT: &str = "sql.format.external_timeout";
 
 /// The value of a parameter and what it may be.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,6 +43,8 @@ pub enum Kind {
     },
     /// Values with the catalog keys of their names; the first one is the default.
     Choice(&'static [(&'static str, &'static str)]),
+    /// Any text; empty by default.
+    Text,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -105,6 +112,50 @@ pub const PARAMS: &[Param] = &[
         kind: Kind::Switch(true),
         scoped: true,
     },
+    // A command which is run may not come with a project that someone else has made
+    Param {
+        key: FORMATTER,
+        group: "settings.group_sql",
+        title: "settings.formatter",
+        kind: Kind::Choice(&[
+            ("default", "settings.formatter_default"),
+            ("compact", "settings.formatter_compact"),
+            ("external", "settings.formatter_external"),
+        ]),
+        scoped: false,
+    },
+    Param {
+        key: FORMAT_BLANK_LINES,
+        group: "settings.group_sql",
+        title: "settings.format_blank_lines",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: FORMAT_COMMAND,
+        group: "settings.group_sql",
+        title: "settings.format_command",
+        kind: Kind::Text,
+        scoped: false,
+    },
+    Param {
+        key: FORMAT_FILE,
+        group: "settings.group_sql",
+        title: "settings.format_file",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: FORMAT_TIMEOUT,
+        group: "settings.group_sql",
+        title: "settings.format_timeout",
+        kind: Kind::Number {
+            default: 2000,
+            min: 100,
+            max: 600_000,
+        },
+        scoped: false,
+    },
     Param {
         key: DEVELOPER,
         group: "settings.group_general",
@@ -124,6 +175,7 @@ impl Param {
             Kind::Switch(on) => on.into(),
             Kind::Number { default, .. } => default.into(),
             Kind::Choice(values) => values[0].0.into(),
+            Kind::Text => "".into(),
         }
     }
 
@@ -134,6 +186,7 @@ impl Param {
                 value.as_u64().is_some_and(|n| (min..=max).contains(&n))
             }
             Kind::Choice(values) => values.iter().any(|(v, _)| value == v),
+            Kind::Text => value.is_string(),
         }
     }
 }
