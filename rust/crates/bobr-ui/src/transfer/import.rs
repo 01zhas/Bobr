@@ -23,6 +23,8 @@ use crate::i18n::tr;
 
 /// Records of the preview.
 const PREVIEW: usize = 5;
+/// Records from which the types of a new table are taken, as in CE.
+const SAMPLE: usize = 100;
 /// Skipped rows which the report names.
 const NAMED: usize = 5;
 const DELIMITERS: [(&str, &str); 4] = [(",", ","), (";", ";"), ("Tab", "\t"), ("|", "|")];
@@ -49,7 +51,7 @@ fn head(path: &Path, options: ImportOptions) -> Result<Head, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mut reader = CsvReader::new(file, options).map_err(|e| e.to_string())?;
     let mut records = Vec::new();
-    while records.len() < PREVIEW {
+    while records.len() < SAMPLE {
         let Some(record) = reader.record().map_err(|e| e.to_string())? else {
             break;
         };
@@ -65,6 +67,41 @@ fn head(path: &Path, options: ImportOptions) -> Result<Head, String> {
         names,
         records,
     })
+}
+
+/// Whether PostgreSQL reads `text` as the type without changing it.
+fn reads_as(type_name: &str, text: &str) -> bool {
+    match type_name {
+        // a leading zero is a part of a code, not of a number
+        "int8" => text.parse::<i64>().is_ok_and(|v| v.to_string() == text),
+        "numeric" => {
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            let unsigned = text.strip_prefix('-').unwrap_or(text);
+            let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, "0"));
+            digits(whole) && digits(fraction) && (whole == "0" || !whole.starts_with('0'))
+        }
+        "bool" => matches!(text, "true" | "false"),
+        "date" => text.len() == 10 && text.parse::<jiff::civil::Date>().is_ok(),
+        "timestamp" => {
+            text.len() >= 19
+                && !text.contains(['Z', '+', '['])
+                && text[10..].matches('-').count() == 0
+                && text.parse::<jiff::civil::DateTime>().is_ok()
+        }
+        _ => true,
+    }
+}
+
+/// The narrowest type which reads every value of the sample; text without one.
+fn type_of<'a>(values: impl Iterator<Item = &'a str> + Clone) -> &'static str {
+    let mut values = values.filter(|v| !v.is_empty()).peekable();
+    if values.peek().is_none() {
+        return "text";
+    }
+    ["int8", "numeric", "bool", "date", "timestamp"]
+        .into_iter()
+        .find(|t| values.clone().all(|v| reads_as(t, v)))
+        .unwrap_or("text")
 }
 
 /// What the dialog asks for.
@@ -152,6 +189,9 @@ pub struct ImportForm {
     header: bool,
     skip: bool,
     load: Load,
+    /// The rows go into a table which is created, of this name in the schema of the target.
+    new_table: bool,
+    new_name: Entity<InputState>,
     head: Option<Head>,
     /// For each column of the table the column of the file which fills it.
     sources: Vec<Option<usize>>,
@@ -176,6 +216,7 @@ impl ImportForm {
             cx.new(|cx| InputState::new(window, cx).default_value(value))
         };
         let path = input("");
+        let new_name = input("");
         let null = input(kept["null"].as_str().unwrap_or_default());
         let every = input(kept["commit_every"].as_str().unwrap_or_default());
         let quote = input(kept["quote"].as_str().unwrap_or("\""));
@@ -202,6 +243,8 @@ impl ImportForm {
             header: kept["header"].as_bool().unwrap_or(true),
             skip: kept["skip"].as_bool().unwrap_or(false),
             load: Load::default(),
+            new_table: false,
+            new_name,
             head: None,
             message: None,
             step: 0,
@@ -212,6 +255,48 @@ impl ImportForm {
     pub fn set_load(&mut self, load: Load, cx: &mut Context<Self>) {
         self.load = load;
         cx.notify();
+    }
+
+    /// Loads into a new table of this name instead of the table of the dialog.
+    pub fn set_new_table(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_table = true;
+        let name = name.to_owned();
+        self.new_name
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        cx.notify();
+    }
+
+    /// The columns of a new table and the statement which creates it, from the file.
+    fn creation(&self, cx: &App) -> Result<(String, Vec<database::Column>), String> {
+        let head = self
+            .head
+            .as_ref()
+            .ok_or_else(|| tr("transfer.read_first"))?;
+        let name = self.new_name.read(cx).value().trim().to_owned();
+        if name.is_empty() {
+            return Err(tr("transfer.no_table_name"));
+        }
+        let columns: Vec<database::Column> = head
+            .names
+            .iter()
+            .enumerate()
+            .map(|(source, name)| {
+                let records = head.records.iter();
+                let values = records.filter_map(|r| r.get(source)?.as_deref());
+                database::Column {
+                    name: name.clone(),
+                    type_name: type_of(values).to_owned(),
+                    source,
+                }
+            })
+            .collect();
+        let types: Vec<_> = columns
+            .iter()
+            .map(|c| (c.name.clone(), c.type_name.clone()))
+            .collect();
+        let statement = database::create_table(Some(&self.table.schema), &name, &types)
+            .map_err(|e| e.to_string())?;
+        Ok((statement, columns))
     }
 
     /// Moves to another page; the pages after the first need the file.
@@ -327,8 +412,15 @@ impl ImportForm {
                 })
             })
             .collect();
-        let plan = Plan::new(Some(&self.table.schema), &self.table.name, &columns)
-            .map_err(|e| e.to_string())?;
+        let schema = Some(self.table.schema.as_str());
+        let plan = if self.new_table {
+            let (statement, columns) = self.creation(cx)?;
+            let name = self.new_name.read(cx).value().trim().to_owned();
+            Plan::new(schema, &name, &columns).map(|plan| plan.creating(statement))
+        } else {
+            Plan::new(schema, &self.table.name, &columns)
+        };
+        let plan = plan.map_err(|e| e.to_string())?;
         let job = ImportJob {
             path: head.path.clone(),
             csv: self.options(cx),
@@ -391,7 +483,8 @@ impl ImportForm {
             let current = self.sources[at].map_or(0, |source| source + 1);
             // the values of the first records, as the preview of the column
             let example = self.sources[at].map_or_else(String::new, |source| {
-                let values = head.records.iter().filter_map(|record| record.get(source));
+                let records = head.records.iter().take(PREVIEW);
+                let values = records.filter_map(|record| record.get(source));
                 let shown: Vec<_> = values.map(|v| v.as_deref().unwrap_or("NULL")).collect();
                 shown.join(" · ")
             });
@@ -546,7 +639,33 @@ impl Render for ImportForm {
                 .child(header)
                 .child(empty_null)
                 .child(trim),
-            1 => form.children(self.mapping(cx)),
+            1 => {
+                let new_table = Checkbox::new("new-table")
+                    .label(tr("transfer.new_table"))
+                    .checked(self.new_table)
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.new_table = *checked;
+                        cx.notify();
+                    }));
+                let form = form.child(new_table);
+                if self.new_table {
+                    let statement = match self.creation(cx) {
+                        Ok((statement, _)) => statement,
+                        Err(message) => message,
+                    };
+                    form.child(row(tr("transfer.table"), Input::new(&self.new_name)))
+                        .child(
+                            div()
+                                .id("ddl")
+                                .text_xs()
+                                .max_h(px(160.))
+                                .overflow_y_scroll()
+                                .child(statement),
+                        )
+                } else {
+                    form.children(self.mapping(cx))
+                }
+            }
             _ => form
                 .child(row(tr("transfer.on_error"), on_error))
                 .child(row(tr("transfer.commit_every"), Input::new(&self.every)))
@@ -569,5 +688,30 @@ impl Render for ImportForm {
         }
         form.children(self.message.clone())
             .child(buttons.children(bar).child(close))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::type_of;
+
+    #[test]
+    fn a_type_reads_every_value_of_the_sample() {
+        for (values, expected) in [
+            (&["1", "", "-20"][..], "int8"),
+            (&["1", "1.50"], "numeric"),
+            (&["007", "1"], "text"),
+            (&["true", "false"], "bool"),
+            (&["2026-01-31"], "date"),
+            (&["2026-02-30"], "text"),
+            (
+                &["2026-01-31 10:00:00.5", "2026-01-31T10:00:00"],
+                "timestamp",
+            ),
+            (&["2026-01-31 10:00:00+05"], "text"),
+            (&["", ""], "text"),
+        ] {
+            assert_eq!(type_of(values.iter().copied()), expected, "{values:?}");
+        }
     }
 }

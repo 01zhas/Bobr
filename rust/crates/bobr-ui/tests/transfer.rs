@@ -261,6 +261,42 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
         gpui_kit::component::WindowExt::close_dialog(window, cx)
     })
     .unwrap();
+    // The same file into a new table, whose types are taken from the values
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| {
+            let table = ObjectRef::new(ObjectKind::Table, "pg_temp", "dst");
+            main.transfer_table(table, true, window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let form = cx.update(|cx| main.read(cx).import_form().expect("the dialog"));
+    cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+            form.set_path(&csv.to_string_lossy(), window, cx);
+            form.read(cx);
+            form.set_new_table("made_from_file", window, cx);
+            form.start(cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let report = cx.update(|cx| form.read(cx).report().map(str::to_owned));
+    assert!(
+        report.as_deref().is_some_and(|r| r.contains("2501")),
+        "{report:?}"
+    );
+    cx.update_window(window, |_, window, cx| {
+        gpui_kit::component::WindowExt::close_dialog(window, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    script(
+        cx,
+        "select count(*) from pg_temp.made_from_file where pg_typeof(id) = 'int8'::regtype \
+         and pg_typeof(n) = 'numeric'::regtype;",
+    );
+    assert_eq!(rows(cx), ["[Int(2501)]"]);
     script(
         cx,
         "select count(*) from (select * from src except select * from dst) d;",
