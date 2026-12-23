@@ -27,6 +27,8 @@ pub struct Project {
     pub profiles: Map<String, Value>,
     /// Connection types of the user, by id, see [`crate::behavior`].
     pub types: Map<String, Value>,
+    /// The network profiles of the project by name, each with its `handlers`.
+    pub network_profiles: Map<String, Value>,
     /// Script path to the connection it uses, as in `project-metadata.json`.
     pub links: Map<String, Value>,
     /// Paths under the project of the files in `Scripts`.
@@ -53,6 +55,12 @@ const KNOWN_FIELDS: &[&str] = &[
     "configuration",
     "description",
     "navigator-settings",
+    "filters",
+    "read-only",
+    "show-system-objects",
+    "navigator-show-only-entities",
+    "navigator-hide-folders",
+    "navigator-hide-virtual",
 ];
 
 pub fn read(root: &Path) -> Result<Workspace> {
@@ -148,6 +156,7 @@ fn read_project(root: &Path, name: &str, problems: &mut Vec<String>) -> Project 
         folders: object(&mut sources, "folders"),
         profiles: object(&mut sources, "connections"),
         types: object(&mut sources, "connection-types"),
+        network_profiles: object(&mut sources, "network-profiles"),
         links: object(&mut metadata, "resources"),
         scripts: Vec::new(),
     };
@@ -171,6 +180,14 @@ fn read_project(root: &Path, name: &str, problems: &mut Vec<String>) -> Project 
             && strip_configuration(configuration)
         {
             problems.push(format!("{name}: profile {id}: a secret was left out"));
+        }
+    }
+    for (name, profile) in &mut project.network_profiles {
+        let handlers = profile.get_mut("handlers").and_then(Value::as_object_mut);
+        for handler in handlers.into_iter().flat_map(|all| all.values_mut()) {
+            if strip_configuration(handler) {
+                problems.push(format!("{name}: network profile: a secret was left out"));
+            }
         }
     }
     list_scripts(root, "Scripts", &mut project.scripts, problems);

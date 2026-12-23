@@ -116,3 +116,23 @@ fn passwords_go_to_the_keychain_only_with_consent() {
     assert_eq!(saved.password("postgres-jdbc-1").expect("kept").0, "new");
     fs::remove_dir_all(root).expect("clean");
 }
+
+#[test]
+fn a_connection_with_a_network_profile_takes_its_tunnel() {
+    let root = std::env::temp_dir().join(format!("bobr-shared-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let project = root.join("dbeaver/General");
+    fs::create_dir_all(project.join(".dbeaver")).expect("project");
+    fs::write(project.join(".project"), "<projectDescription/>").expect("project file");
+    let sources = r#"{
+        "network-profiles":{"office":{"handlers":{"ssh_tunnel":
+            {"enabled":true,"properties":{"host":"jump","port":22}}}}},
+        "connections":{"pg-1":{"provider":"postgresql","driver":"postgres-jdbc","name":"shared",
+            "configuration":{"host":"db","config-profile":"office"}}}}"#;
+    fs::write(project.join(".dbeaver/data-sources.json"), sources).expect("sources");
+    let store = Store::open(root.join("data/workspace")).expect("store");
+    run(&store, &root.join("dbeaver"), None).expect("import");
+    let profile = bobr_ui::connection::profiles(&store.state().expect("state")).remove(0);
+    assert_eq!(profile.network.ssh.expect("ssh").properties["host"], "jump");
+    fs::remove_dir_all(root).expect("clean");
+}

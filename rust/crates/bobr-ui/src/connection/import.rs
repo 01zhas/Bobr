@@ -49,7 +49,10 @@ pub fn default_workspace() -> Option<PathBuf> {
 
 /// The user of one credential and where it belongs: the connection or one of its handlers.
 fn user_of(credential: &Credential) -> Option<(Option<&'static str>, &'static str)> {
-    match credential.node.as_str() {
+    // a network profile names itself after the handler: `network/ssh_tunnel/profile/name`
+    let node = credential.node.as_str();
+    let node = node.split_once("/profile/").map_or(node, |(node, _)| node);
+    match node {
         "#connection" => Some((None, "password")),
         "network/ssh_tunnel" => Some((Some(SSH), "ssh.password")),
         "network/socks_proxy" => Some((Some(SOCKS), "proxy.password")),
@@ -80,8 +83,23 @@ pub fn run(store: &Store, workspace: &Path, vault: Option<&mut Vault>) -> Result
             }
         };
         for credential in credentials {
-            let known = content["profiles"].get(&credential.owner).is_some();
-            let Some((handler, name)) = user_of(&credential).filter(|_| known) else {
+            // the secrets of a network profile belong to every connection which uses it
+            let shared = credential.owner.strip_prefix("profile:");
+            let owners: Vec<&str> = match shared {
+                Some(shared) => content["profiles"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter(|(_, p)| p["configuration"]["config-profile"] == shared)
+                    .map(|(id, _)| id.as_str())
+                    .collect(),
+                None => content["profiles"]
+                    .get(&credential.owner)
+                    .map(|_| credential.owner.as_str())
+                    .into_iter()
+                    .collect(),
+            };
+            let Some((handler, name)) = user_of(&credential).filter(|_| !owners.is_empty()) else {
                 continue;
             };
             if let Some(user) = credential.values.get("user") {
@@ -92,18 +110,24 @@ pub fn run(store: &Store, workspace: &Path, vault: Option<&mut Vault>) -> Result
             let Some(password) = password.filter(|p| !p.expose().is_empty()) else {
                 continue;
             };
-            if vault.kept(&credential.owner, name).is_some() {
-                continue;
-            }
-            match vault.keep(&credential.owner, name, password.clone()) {
-                Kept::Saved => report.passwords += 1,
-                Kept::Session => report.session_only += 1,
+            for owner in owners {
+                if vault.kept(owner, name).is_some() {
+                    continue;
+                }
+                match vault.keep(owner, name, password.clone()) {
+                    Kept::Saved => report.passwords += 1,
+                    Kept::Session => report.session_only += 1,
+                }
             }
         }
     }
     let edit = |projects: &mut Value| {
         for (project, connection, handler, user) in users {
-            let configuration = &mut projects[&project]["profiles"][&connection]["configuration"];
+            let project = &mut projects[&project];
+            let configuration = match connection.strip_prefix("profile:") {
+                Some(shared) => &mut project["network-profiles"][shared],
+                None => &mut project["profiles"][&connection]["configuration"],
+            };
             let place = match handler {
                 None => Some(configuration),
                 // only a handler which the connection has

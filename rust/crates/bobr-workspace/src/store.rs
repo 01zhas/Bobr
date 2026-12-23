@@ -104,6 +104,7 @@ impl Store {
                 ("folders", &project.folders),
                 ("links", &project.links),
                 ("connection-types", &project.types),
+                ("network-profiles", &project.network_profiles),
             ] {
                 let into = member(entry, key);
                 for (id, value) in from {

@@ -118,13 +118,18 @@ pub fn profiles(state: &Value) -> Vec<Profile> {
                     .as_object()
                     .into_iter()
                     .flatten();
+                // a connection with a network profile takes its handlers from the profile
+                let shared = configuration["config-profile"]
+                    .as_str()
+                    .map(|name| &content["network-profiles"][name])
+                    .filter(|shared| shared["handlers"].is_object());
                 Profile {
                     behavior: behavior(profile, &types),
                     project: project.clone(),
                     id: id.clone(),
                     name: profile["name"].as_str().unwrap_or(id).to_owned(),
                     driver: profile["driver"].as_str().unwrap_or_default().to_owned(),
-                    network: Network::read(configuration),
+                    network: Network::read(shared.unwrap_or(configuration)),
                     settings: Settings {
                         host: text("host"),
                         port: text("port"),
