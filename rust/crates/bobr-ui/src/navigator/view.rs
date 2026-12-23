@@ -33,7 +33,7 @@ use super::model::{
 use super::{
     CONTEXT, CollapseRow, CopyName, DeleteRows, DisconnectRow, EditConnection, ExpandRow,
     ExportRows, ImportRows, MoveRow, NewObject, OpenProperties, OpenRow, RefreshRow, RenameRow,
-    SearchObjects, SelectDown, SelectUp, ToggleFavorite,
+    SearchObjects, SelectDown, SelectUp, ShowSessions, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -955,6 +955,7 @@ fn commands(menu: PopupMenu) -> PopupMenu {
     menu.menu(tr("navigator.open"), Box::new(OpenRow))
         .menu(tr("navigator.properties"), Box::new(OpenProperties))
         .menu(tr("navigator.new_object"), Box::new(NewObject))
+        .menu(tr("navigator.show_sessions"), Box::new(ShowSessions))
         .menu(tr("menu.refresh"), Box::new(RefreshRow))
         .menu(tr("menu.copy"), Box::new(CopyName))
         .menu(tr("navigator.favorite"), Box::new(ToggleFavorite))
@@ -1034,6 +1035,13 @@ impl Render for TreePanel {
             }))
             .on_action(cx.listener(|this, _: &RefreshRow, _, cx| this.refresh(cx)))
             .on_action(cx.listener(|this, _: &NewObject, window, cx| this.new_object(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowSessions, window, cx| {
+                let node = this.tree.cursor.as_ref().and_then(Node::connection);
+                if let Some((project, id)) = node {
+                    let (project, id) = (project.to_owned(), id.to_owned());
+                    panels::request(Request::Sessions { project, id }, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenProperties, window, cx| {
                 if let Some(Node::Object { path, .. }) = this.tree.cursor.as_ref()
                     && let Some(object) = object_of(path)

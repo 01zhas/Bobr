@@ -1,0 +1,153 @@
+//! The tab of sessions and locks, with a source which answers from memory.
+
+// No glob import of `gpui_kit`: `gpui_kit::test` would replace the `#[test]` of its own macro
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bobr_core::{Error, ErrorCode};
+use bobr_providers::pg::{Lock, ServerSession, Stop};
+use bobr_ui::admin::{AdminView, Source};
+use bobr_ui::connection;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px, size};
+
+#[derive(Default)]
+struct Fake {
+    sessions: Mutex<Vec<ServerSession>>,
+    loads: Mutex<usize>,
+    stopped: Mutex<Vec<(Stop, ServerSession)>>,
+}
+
+impl Source for Fake {
+    fn load(&self) -> Result<(Vec<ServerSession>, Vec<Lock>), Error> {
+        *self.loads.lock().unwrap() += 1;
+        Ok((self.sessions.lock().unwrap().clone(), Vec::new()))
+    }
+
+    fn stop(&self, how: Stop, target: &ServerSession) -> Result<(), Error> {
+        self.stopped.lock().unwrap().push((how, target.clone()));
+        if target.user == "boss" {
+            return Err(Error::new(ErrorCode::Database, "permission denied"));
+        }
+        Ok(())
+    }
+}
+
+fn session(pid: &str, started: &str, user: &str) -> ServerSession {
+    ServerSession {
+        pid: pid.into(),
+        started: started.into(),
+        user: user.into(),
+        ..ServerSession::default()
+    }
+}
+
+fn open(
+    cx: &mut TestAppContext,
+    source: &Arc<Fake>,
+    generation: Option<u64>,
+) -> (AnyWindowHandle, Entity<AdminView>) {
+    cx.update(bobr_ui::init);
+    let mut view = None;
+    let window = cx.open_window(size(px(1200.), px(600.)), |window, cx| {
+        let admin = cx.new(|cx| AdminView::new(source.clone(), generation, window, cx));
+        view = Some(admin.clone());
+        gpui_kit::base::Root::new(admin, window, cx)
+    });
+    cx.run_until_parked();
+    (window.into(), view.unwrap())
+}
+
+fn later(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_secs(6));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_session_is_stopped_only_as_it_was_shown_and_confirmed(cx: &mut TestAppContext) {
+    let source = Arc::new(Fake::default());
+    *source.sessions.lock().unwrap() = vec![session("1", "a", "ann"), session("2", "b", "boss")];
+    let (window, view) = open(cx, &source, None);
+    assert_eq!(view.read_with(cx, |view, _| view.sessions().len()), 2);
+    view.update(cx, |view, cx| view.select(0, cx));
+    // the question keeps the session it was asked about
+    view.update(cx, |view, cx| view.ask(Stop::Terminate, cx));
+    view.update(cx, |view, cx| view.abort(cx));
+    assert!(source.stopped.lock().unwrap().is_empty());
+    view.update(cx, |view, cx| view.ask(Stop::Cancel, cx));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.confirm(window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        *source.stopped.lock().unwrap(),
+        [(Stop::Cancel, session("1", "a", "ann"))]
+    );
+
+    // the refusal of the server is shown
+    view.update(cx, |view, cx| {
+        view.select(1, cx);
+        view.ask(Stop::Terminate, cx);
+    });
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.confirm(window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let message = view.read_with(cx, |view, _| view.message().map(str::to_owned));
+    assert!(message.is_some_and(|text| text.contains("permission denied")));
+}
+
+#[gpui_kit::test]
+fn the_selection_stays_with_its_session_and_is_not_passed_on(cx: &mut TestAppContext) {
+    let source = Arc::new(Fake::default());
+    *source.sessions.lock().unwrap() = vec![session("1", "a", "ann"), session("2", "b", "bob")];
+    let (_, view) = open(cx, &source, None);
+    view.update(cx, |view, cx| view.select(1, cx));
+    let loads = *source.loads.lock().unwrap();
+    source.sessions.lock().unwrap().remove(0);
+    later(cx);
+    assert!(*source.loads.lock().unwrap() > loads, "read again");
+    let selected = view.read_with(cx, |view, _| view.selected().cloned());
+    assert_eq!(selected, Some(session("2", "b", "bob")));
+
+    // the same process number started anew is another session
+    *source.sessions.lock().unwrap() = vec![session("2", "c", "bob")];
+    later(cx);
+    assert_eq!(view.read_with(cx, |view, _| view.selected().cloned()), None);
+    view.update(cx, |view, cx| view.ask(Stop::Terminate, cx));
+    assert!(view.read_with(cx, |view, _| view.asked().is_none()));
+}
+
+#[gpui_kit::test]
+fn a_closed_tab_and_a_closed_connection_read_nothing(cx: &mut TestAppContext) {
+    let source = Arc::new(Fake::default());
+    *source.sessions.lock().unwrap() = vec![session("1", "a", "ann")];
+    let (window, view) = open(cx, &source, Some(7));
+    // the connection of the tab is not open any more
+    cx.update(|cx| connection::global(cx).update(cx, |all, cx| all.set(None, cx)));
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.sessions().is_empty() && !view.polls()));
+    let loads = *source.loads.lock().unwrap();
+    later(cx);
+    assert_eq!(*source.loads.lock().unwrap(), loads);
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_tab_which_is_no_longer_drawn_stops_reading(cx: &mut TestAppContext) {
+    let source = Arc::new(Fake::default());
+    let (window, view) = open(cx, &source, None);
+    later(cx);
+    assert!(view.read_with(cx, |view, _| view.polls()));
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    later(cx);
+    later(cx);
+    let loads = *source.loads.lock().unwrap();
+    later(cx);
+    assert_eq!(*source.loads.lock().unwrap(), loads);
+    assert!(view.read_with(cx, |view, _| !view.polls()));
+}

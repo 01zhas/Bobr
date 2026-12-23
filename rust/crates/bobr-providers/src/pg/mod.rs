@@ -1,6 +1,7 @@
 //! PostgreSQL: what the navigator lists from the system catalogs, the search path, query plans
 //! and the connection form. Needs PostgreSQL 12 or later.
 
+mod admin;
 mod ddl;
 mod form;
 mod navigator;
@@ -9,6 +10,7 @@ mod rows;
 mod server_ddl;
 mod sql;
 
+pub use admin::{Lock, ServerSession, Stop, locks, sessions, stop};
 pub use ddl::ddl;
 pub use form::{Field, FieldKind, form, settings};
 pub use navigator::{KINDS, children, load, within};

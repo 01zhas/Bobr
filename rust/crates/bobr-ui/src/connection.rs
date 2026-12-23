@@ -154,18 +154,31 @@ impl Active {
         let Some(database) = database else {
             return Ok(self.session);
         };
+        self.kept(database, |settings| {
+            settings.database = Some(database.to_owned());
+        })
+    }
+
+    /// A session which only watches the server, so that no statement of an editor is in its way.
+    pub fn monitor_session(&self) -> Result<Session, String> {
+        // no database has an empty name
+        self.kept("", |_| {})
+    }
+
+    fn kept(&self, key: &str, change: impl FnOnce(&mut Settings)) -> Result<Session, String> {
         // held while connecting, so that two lists do not open two sessions
         let mut sessions = self
             .databases
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(session) = sessions.get(database) {
+        if let Some(session) = sessions.get(key) {
             return Ok(*session);
         }
         let mut settings = self.login.settings.clone();
         let parts = [&settings.host, &settings.port, &settings.server];
         let typed = settings.url.as_deref().is_some_and(|url| !url.is_empty());
-        if typed
+        if !key.is_empty()
+            && typed
             && parts
                 .iter()
                 .all(|part| part.as_deref().unwrap_or_default().is_empty())
@@ -175,7 +188,7 @@ impl Active {
                     .to_owned(),
             );
         }
-        settings.database = Some(database.to_owned());
+        change(&mut settings);
         let session = start(
             &self.worker,
             &self.driver,
@@ -183,7 +196,7 @@ impl Active {
             self.login.password.as_ref(),
             self.login.jars.clone(),
         )?;
-        sessions.insert(database.to_owned(), session);
+        sessions.insert(key.to_owned(), session);
         Ok(session)
     }
 }

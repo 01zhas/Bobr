@@ -22,6 +22,7 @@ actions!(
         NewObject,
         ImportRows,
         ExportRows,
+        ShowSessions,
         RenameRow,
         MoveRow,
         DeleteRows,

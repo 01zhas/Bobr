@@ -28,6 +28,7 @@ use super::panels::*;
 use super::status::status_line;
 use super::toolbar::{Session, toolbar};
 use super::value::ValuePanel;
+use crate::admin::{AdminPanel, PgAdmin};
 use crate::i18n::{self, tr};
 use crate::navigator;
 use crate::objects::{self, ObjectPanel, ObjectRef};
@@ -52,6 +53,7 @@ pub struct MainWindow {
     objects: Vec<WeakEntity<ObjectPanel>>,
     exporting: Option<WeakEntity<ExportForm>>,
     importing: Option<WeakEntity<ImportForm>>,
+    admin: Vec<WeakEntity<AdminPanel>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -83,6 +85,9 @@ impl MainWindow {
                     Request::Object(object) => this.show_object(object, window, cx),
                     Request::Transfer { object, into } => {
                         this.transfer_table(object, into, window, cx)
+                    }
+                    Request::Sessions { project, id } => {
+                        this.show_sessions(&project, &id, window, cx)
                     }
                 });
             });
@@ -120,6 +125,7 @@ impl MainWindow {
             objects: Vec::new(),
             exporting: None,
             importing: None,
+            admin: Vec::new(),
             _subscriptions: subscriptions,
         };
         this.restore_layout(window, cx);
@@ -378,6 +384,71 @@ impl MainWindow {
         }
         let editor = cx.new(|cx| EditorPanel::new(source, window, cx));
         self.add(editor, window, cx);
+    }
+
+    /// One tab of sessions and locks for each open connection.
+    fn show_sessions(
+        &mut self,
+        project: &str,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let connections = crate::connection::global(cx);
+        let active = connections
+            .read(cx)
+            .all()
+            .iter()
+            .find(|open| open.project == project && open.id == id)
+            .filter(|open| open.driver.provider == bobr_providers::pg::ID)
+            .cloned();
+        let Some(active) = active else {
+            return;
+        };
+        let generation = active.generation;
+        self.admin.retain(|panel| panel.upgrade().is_some());
+        let open = self
+            .admin
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .find(|panel| {
+                let view = panel.read(cx).view();
+                view.is_some_and(|view| view.read(cx).generation() == Some(generation))
+            });
+        if let Some(panel) = open {
+            self.select_panel(panel_handle(panel), window, cx);
+            return;
+        }
+        let from = active.clone();
+        let session = cx.background_spawn(async move { from.monitor_session() });
+        cx.spawn_in(window, async move |this, cx| {
+            let session = session.await;
+            _ = this.update_in(cx, |this, window, cx| match session {
+                Ok(session) => {
+                    let source = Arc::new(PgAdmin::new(active.worker.clone(), session));
+                    let panel = cx.new(|cx| AdminPanel::new(source, Some(generation), window, cx));
+                    this.admin.push(panel.downgrade());
+                    let view = panel_handle(panel);
+                    this.area.update(cx, |area, cx| {
+                        area.add_panel_view(view.clone(), DockPlacement::Center, None, window, cx);
+                    });
+                    this.select_panel(view, window, cx);
+                }
+                Err(message) => this.report(message, window, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn select_panel(
+        &mut self,
+        view: Arc<dyn gpui_kit::component::dock::BasePanelView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = view.panel_id(cx);
+        self.area
+            .update(cx, |area, cx| area.select_panel(id, window, cx));
     }
 
     /// The properties of an object of the active connection. It reads DDL on the same session,

@@ -77,6 +77,11 @@ pub(crate) enum Request {
         object: ObjectRef,
         into: bool,
     },
+    /// The sessions and locks of the server of an open connection.
+    Sessions {
+        project: String,
+        id: String,
+    },
 }
 
 type Handler = Rc<dyn Fn(Request, &mut Window, &mut App)>;

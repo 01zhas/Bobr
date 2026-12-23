@@ -21,6 +21,7 @@ pub fn init(cx: &mut App) {
     panels::register(cx);
     value::register(cx);
     crate::objects::register(cx);
+    crate::admin::register(cx);
     commands::bind_keys(cx);
     crate::navigator::init(cx);
 }

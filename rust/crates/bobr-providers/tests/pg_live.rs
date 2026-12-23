@@ -761,3 +761,90 @@ fn lists_the_other_objects_of_postgresql() {
         run(&worker, session, &statement);
     }
 }
+
+#[test]
+#[ignore = "needs the worker and a PostgreSQL server"]
+fn shows_who_waits_and_stops_only_the_named_session() {
+    let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+        return;
+    };
+    let (host, rest) = url
+        .strip_prefix("jdbc:postgresql://")
+        .and_then(|rest| rest.split_once(':'))
+        .expect("an address with a port");
+    let (port, database) = rest.split_once('/').expect("a database");
+    let user = env("BOBR_JDBC_PG_USER");
+    let worker = Supervisor::new(Launch {
+        java: "java".into(),
+        classpath: env("BOBR_JDBC_WORKER_CLASSES").into(),
+        options: vec!["-Xmx256m".to_owned()],
+        start_timeout: TIMEOUT,
+    });
+    let open = || {
+        connect(
+            &worker,
+            &[
+                ("host", host),
+                ("port", port),
+                ("database", database),
+                ("user", &user),
+            ],
+        )
+        .expect("connected")
+    };
+    let (watcher, holder, waiter) = (open(), open(), open());
+    run(&worker, holder, "set application_name = 'bobr_holder'");
+    run(&worker, waiter, "set application_name = 'bobr_waiter'");
+    run(&worker, holder, "drop table if exists bobr_locked");
+    run(&worker, holder, "create table bobr_locked (id int)");
+    run(&worker, holder, "begin");
+    run(
+        &worker,
+        holder,
+        "lock table bobr_locked in access exclusive mode",
+    );
+
+    let named = |name: &str| {
+        pg::sessions(&worker, watcher, TIMEOUT)
+            .expect("sessions")
+            .into_iter()
+            .find(|found| found.application == name)
+    };
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| query(&worker, waiter, "select * from bobr_locked"));
+        let blocked = (0..200)
+            .find_map(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                named("bobr_waiter").filter(|found| !found.blocked_by.is_empty())
+            })
+            .expect("the waiter waits");
+        let blocker = named("bobr_holder").expect("the holder");
+        assert_eq!(blocked.blocked_by, blocker.pid);
+        assert!(blocked.wait.starts_with("Lock"), "{blocked:?}");
+        let locks = pg::locks(&worker, watcher, TIMEOUT).expect("locks");
+        let wanted = locks
+            .iter()
+            .find(|lock| lock.pid == blocked.pid && !lock.granted)
+            .expect("a waiting lock");
+        assert_eq!(wanted.relation, "bobr_locked");
+
+        // the same process number with another start is another session
+        let other = pg::ServerSession {
+            started: "2000-01-01 00:00:00+00".into(),
+            ..blocked.clone()
+        };
+        assert!(pg::stop(&worker, watcher, pg::Stop::Cancel, &other, TIMEOUT).is_err());
+        assert!(!waiting.is_finished());
+        pg::stop(&worker, watcher, pg::Stop::Cancel, &blocked, TIMEOUT).expect("canceled");
+        assert!(waiting.join().expect("joined").is_err());
+        pg::stop(&worker, watcher, pg::Stop::Terminate, &blocker, TIMEOUT).expect("terminated");
+    });
+    assert!(
+        (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            named("bobr_holder").is_none()
+        }),
+        "the holder is gone"
+    );
+    run(&worker, watcher, "drop table bobr_locked");
+}
