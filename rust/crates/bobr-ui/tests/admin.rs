@@ -227,4 +227,19 @@ fn a_job_is_made_of_its_form_and_deleted_only_when_confirmed(cx: &mut TestAppCon
             }),
         ]
     );
+    // the form stays for a change which was refused, and closes after one which was made
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.select_job(0, cx);
+            view.toggle_form(window, cx);
+            view.fill_form(0, "more", window, cx);
+            view.remove_from_job(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        source.0.lock().unwrap().last(),
+        Some(&JobChange::Remove(7, "more".into()))
+    );
 }

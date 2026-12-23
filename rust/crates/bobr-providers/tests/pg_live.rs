@@ -1029,6 +1029,25 @@ fn makes_lists_and_deletes_a_job_of_pgagent() {
     assert!(job.steps.ends_with("select 'a;b'"), "{}", job.steps);
     assert!(!job.next_run.is_empty());
     assert!(jobs[1].schedules.is_empty());
+    // a second step with its own time, and then without them again
+    change(JobChange::Add(
+        job.id,
+        NewJob {
+            name: "more".into(),
+            database: database.into(),
+            sql: "select 2".into(),
+            daily: Some((4, 0)),
+        },
+    ));
+    let grown = list().remove(0);
+    assert!(grown.steps.contains("select 2"), "{}", grown.steps);
+    assert!(grown.schedules.contains("h=4 m=0"), "{}", grown.schedules);
+    change(JobChange::Remove(job.id, "more".into()));
+    let back = list().remove(0);
+    assert_eq!(
+        (back.steps, back.schedules),
+        (job.steps.clone(), job.schedules.clone())
+    );
     change(JobChange::Enable(job.id, false));
     assert!(!list()[0].enabled);
     change(JobChange::Enable(job.id, true));

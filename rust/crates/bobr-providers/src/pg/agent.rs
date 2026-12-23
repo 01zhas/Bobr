@@ -38,6 +38,10 @@ pub enum JobChange {
     RunNow(i32),
     Delete(i32),
     Create(NewJob),
+    /// Adds to a job a step, a daily schedule, or both, under one name.
+    Add(i32, NewJob),
+    /// Takes the steps and schedules of this name out of a job.
+    Remove(i32, String),
 }
 
 const INSTALLED: &str = "select (pg_catalog.to_regclass('pgagent.pga_job') is not null)::text";
@@ -138,27 +142,81 @@ impl JobChange {
             ),
             JobChange::Delete(id) => format!("delete from pgagent.pga_job where jobid = {id}"),
             JobChange::Create(job) => create(job)?,
+            JobChange::Add(id, parts) => add(*id, parts)?,
+            JobChange::Remove(id, name) => {
+                let name = literal(name.trim());
+                format!(
+                    "with step as (delete from pgagent.pga_jobstep where jstjobid = {id} \
+                     and jstname = {name} returning 1) delete from pgagent.pga_schedule \
+                     where jscjobid = {id} and jscname = {name}"
+                )
+            }
         })
     }
 }
 
+fn invalid(message: &str) -> Error {
+    Error::new(ErrorCode::InvalidArgument, message)
+}
+
+/// The hours and minutes of a daily schedule, as the arrays of flags of the extension.
+fn daily(time: (u8, u8)) -> Result<String, Error> {
+    let (hour, minute) = time;
+    if hour >= 24 || minute >= 60 {
+        return Err(invalid("There is no such time of the day"));
+    }
+    Ok(format!(
+        "array(select i = {hour} from pg_catalog.generate_series(0, 23) i order by i), \
+         array(select i = {minute} from pg_catalog.generate_series(0, 59) i order by i)"
+    ))
+}
+
+fn add(id: i32, parts: &NewJob) -> Result<String, Error> {
+    let (name, database, sql) = (parts.name.trim(), parts.database.trim(), parts.sql.trim());
+    if name.is_empty() || (sql.is_empty() && parts.daily.is_none()) {
+        return Err(invalid(
+            "A step or a schedule needs a name and a statement or a time",
+        ));
+    }
+    if !sql.is_empty() && database.is_empty() {
+        return Err(invalid("A step needs a database"));
+    }
+    let name = literal(name);
+    let step = (!sql.is_empty()).then(|| {
+        format!(
+            "insert into pgagent.pga_jobstep(jstjobid, jstname, jstkind, jstcode, jstdbname) \
+             values ({id}, {name}, 's', {}, {})",
+            literal(sql),
+            literal(database)
+        )
+    });
+    let schedule = match parts.daily {
+        Some(time) => Some(format!(
+            "insert into pgagent.pga_schedule(jscjobid, jscname, jschours, jscminutes) \
+             select {id}, {name}, {}",
+            daily(time)?
+        )),
+        None => None,
+    };
+    Ok(match (step, schedule) {
+        (Some(step), Some(schedule)) => format!("with step as ({step} returning 1) {schedule}"),
+        (step, schedule) => step.or(schedule).unwrap_or_default(),
+    })
+}
+
 fn create(job: &NewJob) -> Result<String, Error> {
-    let invalid = |message: &str| Error::new(ErrorCode::InvalidArgument, message);
     let (name, database, sql) = (job.name.trim(), job.database.trim(), job.sql.trim());
     if name.is_empty() || database.is_empty() || sql.is_empty() {
         return Err(invalid("A job needs a name, a database and a statement"));
     }
     let schedule = match job.daily {
         None => "select pg_catalog.count(*) from step".to_owned(),
-        Some((hour, minute)) if hour < 24 && minute < 60 => format!(
+        Some(time) => format!(
             ", plan as (insert into pgagent.pga_schedule(jscjobid, jscname, jschours, \
-             jscminutes) select jobid, {}, \
-             array(select i = {hour} from pg_catalog.generate_series(0, 23) i order by i), \
-             array(select i = {minute} from pg_catalog.generate_series(0, 59) i order by i) \
-             from job) select pg_catalog.count(*) from step",
-            literal(name)
+             jscminutes) select jobid, {}, {} from job) select pg_catalog.count(*) from step",
+            literal(name),
+            daily(time)?
         ),
-        Some(_) => return Err(invalid("There is no such time of the day")),
     };
     let separator = if job.daily.is_some() { "" } else { " " };
     Ok(format!(

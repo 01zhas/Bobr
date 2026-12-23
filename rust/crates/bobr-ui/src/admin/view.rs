@@ -419,18 +419,41 @@ impl AdminView {
 
     /// Makes the job of the form.
     pub fn create_job(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(form) = &self.job_form else { return };
+        if let Some(job) = self.filled_job(cx) {
+            self.change(JobChange::Create(job), window, cx);
+        }
+    }
+
+    /// Adds the step and the schedule of the form to the selected job.
+    pub fn add_to_job(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.selected_job().map(|job| job.id);
+        if let (Some(id), Some(parts)) = (id, self.filled_job(cx)) {
+            self.change(JobChange::Add(id, parts), window, cx);
+        }
+    }
+
+    /// Takes the step and the schedule with the name of the form out of the selected job.
+    pub fn remove_from_job(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.selected_job().map(|job| job.id);
+        if let (Some(id), Some(parts)) = (id, self.filled_job(cx))
+            && !parts.name.is_empty()
+        {
+            self.change(JobChange::Remove(id, parts.name), window, cx);
+        }
+    }
+
+    fn filled_job(&mut self, cx: &mut Context<Self>) -> Option<NewJob> {
+        let form = self.job_form.as_ref()?;
         let values: Vec<String> = form
             .iter()
             .map(|field| field.read(cx).value().to_string())
             .collect();
-        match new_job(&values) {
-            Some(job) => self.change(JobChange::Create(job), window, cx),
-            None => {
-                self.message = Some(tr("admin.bad_time"));
-                cx.notify();
-            }
+        let job = new_job(&values);
+        if job.is_none() {
+            self.message = Some(tr("admin.bad_time"));
+            cx.notify();
         }
+        job
     }
 
     fn change(&mut self, change: JobChange, window: &mut Window, cx: &mut Context<Self>) {
@@ -440,7 +463,7 @@ impl AdminView {
         self.stopping = true;
         self.message = None;
         cx.notify();
-        let made = matches!(change, JobChange::Create(_));
+        let made = matches!(change, JobChange::Create(_) | JobChange::Add(..));
         let run = cx.background_spawn(async move { source.change(&change) });
         cx.spawn_in(window, async move |this, cx| {
             let result = run.await;
@@ -738,6 +761,26 @@ impl Render for AdminView {
                         .label(tr("objects.execute"))
                         .on_click(cx.listener(|this, _, window, cx| this.create_job(window, cx))),
                 )
+                .when(self.selected_job().is_some(), |form| {
+                    form.child(
+                        Button::new("add-to-job")
+                            .small()
+                            .disabled(self.stopping)
+                            .label(tr("admin.add_to_job"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.add_to_job(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("remove-from-job")
+                            .small()
+                            .disabled(self.stopping)
+                            .label(tr("admin.remove_from_job"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.remove_from_job(window, cx)),
+                            ),
+                    )
+                })
         });
         let deleting = self.deleting.as_ref().filter(|_| jobs).map(|job| {
             h_flex()
