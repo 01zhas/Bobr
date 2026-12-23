@@ -247,8 +247,14 @@ impl TableDelegate for GridDelegate {
         let removed = id.is_some_and(|id| self.grid.table.is_removed(id));
         let added = id.is_some_and(|id| self.grid.table.is_added(id));
         let edited = id.is_some_and(|id| self.grid.table.is_edited(id, column));
+        // the description of a foreign key, once the dictionary has read it
+        let label = self.grid.labels.get(&column).and_then(|labels| {
+            let key = value.as_ref()?.text()?;
+            labels.get(&key).cloned()
+        });
         cell.px_2()
             .flex()
+            .gap_2()
             .items_center()
             .overflow_hidden()
             .whitespace_nowrap()
@@ -277,6 +283,11 @@ impl TableDelegate for GridDelegate {
                 || "…".to_owned(),
                 |value| one_line_of(self.grid.formats.text(&value)),
             ))
+            .children(label.map(|label| {
+                div()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(one_line_of(Some(label)))
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |table, event: &MouseDownEvent, window, cx| {

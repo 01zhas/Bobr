@@ -488,6 +488,17 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
         found.rows,
         [[text("2"), text("two")], [text("1"), text("one")]]
     );
+    // and the table of the result names the keys
+    for _ in 0..3 {
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update(|cx| {
+        let grid = view.read(cx).grid().unwrap().clone();
+        let labels = &grid.read(cx).state.read(cx).delegate().grid.labels;
+        assert_eq!(labels[&1]["2"], "two");
+    });
     cx.update(|cx| Area::toggle("dictionary", cx));
     dispatch(cx, window, commands::Rollback);
 

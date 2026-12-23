@@ -2,6 +2,8 @@
 //! description, `ReferenceValueEditor` of DBeaver. PostgreSQL only, for a result of one table and
 //! a key of one column.
 
+use std::collections::HashMap;
+
 use bobr_data::Value;
 use bobr_data::changes::{self, Dialect};
 use gpui_kit::component::{
@@ -14,12 +16,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Subscription, Window, div};
 
 use super::{Rows, message};
+use crate::grid::Grid;
 use crate::i18n::tr;
 use crate::layout::window::save::source_table;
 use crate::results::ResultsView;
 
 const KEYS: &str = "dictionary.keys";
 const VALUES: &str = "dictionary.values";
+const LABELS: &str = "dictionary.labels";
 /// `dictionary.max.rows`
 const SHOWN: usize = 200;
 /// `DBVEntity.DEFAULT_DESCRIPTION_COLUMN_PATTERNS`
@@ -103,6 +107,36 @@ fn values_query(key: &Key, search: &str, current: Option<&str>) -> Option<String
     Some(sql + &format!("{referred} LIMIT {SHOWN}"))
 }
 
+/// The descriptions of the keys which the loaded rows of the column hold.
+fn labels_query(key: &Key, grid: &Grid, column: usize) -> Option<String> {
+    if key.description == key.referred {
+        return None;
+    }
+    let mut keys: Vec<String> = Vec::new();
+    for &id in grid.table.order() {
+        let value = grid.table.row(id).and_then(|row| row.get(column)?.text());
+        let Some(value) = value else {
+            continue;
+        };
+        let value = changes::literal(&Value::Text(value), Dialect::Postgres)?;
+        if !keys.contains(&value) {
+            keys.push(value);
+            if keys.len() == SHOWN {
+                break;
+            }
+        }
+    }
+    let referred = quote(&key.referred);
+    (!keys.is_empty()).then(|| {
+        format!(
+            "SELECT {referred}::text, {}::text FROM {} WHERE {referred} IN ({})",
+            quote(&key.description),
+            key.table,
+            keys.join(", ")
+        )
+    })
+}
+
 pub struct DictionaryPanel {
     view: Entity<ResultsView>,
     input: Entity<InputState>,
@@ -151,6 +185,45 @@ impl DictionaryPanel {
     }
 }
 
+impl DictionaryPanel {
+    /// Writes the descriptions beside the keys in the table of the result.
+    fn label(&mut self, key: &Key, column: usize, cx: &mut Context<Self>) {
+        let Some(grid) = self.view.read(cx).grid().cloned() else {
+            return;
+        };
+        let query = labels_query(key, &grid.read(cx).state.read(cx).delegate().grid, column);
+        let Some(query) = query else {
+            return;
+        };
+        let answer = self
+            .view
+            .update(cx, |view, cx| view.side(LABELS, query, cx));
+        let Some(Ok(rows)) = answer else {
+            return;
+        };
+        let labels: HashMap<String, String> = rows
+            .rows
+            .iter()
+            .filter_map(|row| Some((row.first()?.text()?, row.get(1)?.text()?)))
+            .collect();
+        let shown = grid
+            .read(cx)
+            .state
+            .read(cx)
+            .delegate()
+            .grid
+            .labels
+            .get(&column);
+        if shown != Some(&labels) {
+            grid.update(cx, |view, cx| {
+                view.change(cx, |grid| {
+                    grid.labels.insert(column, labels);
+                })
+            });
+        }
+    }
+}
+
 impl Render for DictionaryPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.view.read(cx);
@@ -162,7 +235,7 @@ impl Render for DictionaryPanel {
         let cell = grid.selection.as_ref().and_then(|selection| {
             let (row, column) = grid.cell(selection.cursor)?;
             let value = grid.table.row(row)?.swap_remove(column);
-            Some((grid.columns.names[column].clone(), value.text()))
+            Some((column, grid.columns.names[column].clone(), value.text()))
         });
         let Some(query) = view
             .source()
@@ -177,11 +250,11 @@ impl Render for DictionaryPanel {
             Some(Err(error)) => return message(error, cx),
             Some(Ok(rows)) => keys(&rows),
         };
-        let found = cell.and_then(|(column, value)| {
-            let key = keys.into_iter().find(|key| key.column == column)?;
-            Some((key, value))
+        let found = cell.and_then(|(column, name, value)| {
+            let key = keys.into_iter().find(|key| key.column == name)?;
+            Some((key, column, value))
         });
-        let Some((key, current)) = found else {
+        let Some((key, column, current)) = found else {
             return message(tr("results.dictionary.no_key"), cx);
         };
         let Some(sql) = values_query(&key, &self.search, current.as_deref()) else {
@@ -191,6 +264,8 @@ impl Render for DictionaryPanel {
             None => message(tr("results.panel.reading"), cx),
             Some(Err(error)) => message(error, cx),
             Some(Ok(rows)) => {
+                // one query at a time: this one waits for the values
+                self.label(&key, column, cx);
                 let values = rows.rows.iter().enumerate().map(|(at, row)| {
                     let text = |column: usize| row.get(column).and_then(Value::text);
                     let value = text(0).unwrap_or_default();

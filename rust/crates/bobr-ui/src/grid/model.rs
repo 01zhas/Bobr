@@ -3,7 +3,7 @@
 //! The rows and their order are those of [`bobr_data::Table`], which sorts and filters the loaded
 //! rows only. Nothing here reaches a database.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 
 use bobr_data::{Filter, RowId, SortKey, SortRule, Table, Value};
@@ -176,6 +176,8 @@ pub struct Grid {
     pub geometry: Vec<usize>,
     /// How numbers, dates and times are shown and copied.
     pub formats: Formats,
+    /// By column, what the key of a row is called in the table it refers to.
+    pub labels: HashMap<usize, HashMap<String, String>>,
     pub(super) undo: Vec<Step>,
 }
 
@@ -184,6 +186,7 @@ impl Grid {
         Self {
             table,
             formats: Formats::default(),
+            labels: HashMap::new(),
             columns: Columns::new(names),
             selection: None,
             geometry: Vec::new(),
