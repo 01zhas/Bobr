@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 bobr-core = { path = "../bobr-core" }
+serde_json = "1"
 
 # The contract test lives where BOBR-76 names it, the demo extension is shared with the example.
 [[test]]

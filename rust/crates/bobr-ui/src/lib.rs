@@ -12,6 +12,7 @@ pub mod diagnostics;
 pub mod drivers;
 pub mod editor;
 pub mod erd;
+pub mod extensions;
 pub mod generate;
 pub mod gis;
 pub mod git;

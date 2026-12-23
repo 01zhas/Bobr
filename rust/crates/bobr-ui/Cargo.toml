@@ -17,6 +17,7 @@ rust-i18n = "4.2"
 # The value model of the client and the large objects which stay with the driver
 bobr-core = { path = "../bobr-core" }
 bobr-data = { path = "../bobr-data" }
+bobr-extensions = { path = "../bobr-extensions" }
 # CSV and TSV export and import
 bobr-transfer = { path = "../bobr-transfer" }
 # All of these are in the tree of GPUI Kit already

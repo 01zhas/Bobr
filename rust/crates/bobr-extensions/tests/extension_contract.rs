@@ -203,7 +203,7 @@ fn a_broken_extension_does_not_stop_the_start() {
     let expected = [
         "Extension first is already installed",
         "first.run already belongs to extension first",
-        "Extension future 1 needs API 2.0, Bobr provides 1.0",
+        "Extension future 1 needs API 2.0, Bobr provides 1.1",
         "installation panicked",
         "Extension fails: activation failed",
         "Extension crashes: activation panicked",
@@ -270,7 +270,7 @@ fn a_version_change_keeps_a_working_version() {
     registry.grant("probe", Permission::Secrets).unwrap();
 
     let mut future = Probe::new("probe", "probe.run");
-    future.api = Some(ApiVersion { major: 1, minor: 1 });
+    future.api = Some(ApiVersion { major: 1, minor: 2 });
     let rejected = [
         Box::new(future),
         Box::new(Probe::new("probe", "other.run")),

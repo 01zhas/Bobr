@@ -364,6 +364,7 @@ name = "bobr-extensions"
 version = "0.1.0"
 dependencies = [
  "bobr-core",
+ "serde_json",
 ]
 
 [[package]]

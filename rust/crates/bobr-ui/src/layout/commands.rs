@@ -53,6 +53,7 @@ actions!(
         SwitchPanel,
         TurnResults,
         Git,
+        Extensions,
     ]
 );
 
@@ -133,6 +134,7 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
                 entry("command.reset_layout", ResetLayout),
                 None,
                 entry("command.git", Git),
+                entry("command.extensions", Extensions),
             ],
         ),
         ("menu.edit", vec![entry("command.preferences", Preferences)]),

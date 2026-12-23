@@ -8,7 +8,7 @@ use std::sync::Arc;
 use bobr_core::{Error, ErrorCode};
 
 /// The contract this build of Bobr provides.
-pub const API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 0 };
+pub const API_VERSION: ApiVersion = ApiVersion { major: 1, minor: 1 };
 
 /// Version of the contract between Bobr and an extension, not the version of either of them.
 ///
@@ -42,6 +42,8 @@ pub enum Permission {
     Connection,
     /// Secrets that are stored for this extension, not those of connections or other extensions.
     Secrets,
+    /// Text of the SQL script the user is in. Since 1.1.
+    Script,
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +141,10 @@ pub trait Host {
     fn connection(&self) -> Option<ConnectionInfo>;
 
     fn secret(&self, extension_id: &str, key: &str) -> Option<Secret>;
+
+    fn script(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The view of the host that one extension has during one call.
@@ -157,6 +163,15 @@ impl Context<'_> {
     pub fn secret(&self, key: &str) -> Result<Option<Secret>, Error> {
         self.require(Permission::Secrets)?;
         Ok(self.host.secret(self.extension, key))
+    }
+
+    pub fn script(&self) -> Result<Option<String>, Error> {
+        self.require(Permission::Script)?;
+        Ok(self.host.script())
+    }
+
+    pub(crate) fn allows(&self, permission: Permission) -> bool {
+        self.granted.contains(&permission)
     }
 
     fn require(&self, permission: Permission) -> Result<(), Error> {

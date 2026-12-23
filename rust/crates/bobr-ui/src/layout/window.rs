@@ -40,6 +40,7 @@ use crate::dashboard::{
 };
 use crate::debug::{DebugPanel, PgDebug};
 use crate::erd;
+use crate::extensions::{self, ExtensionsView};
 use crate::git::GitView;
 use crate::i18n::{self, tr};
 use crate::navigator;
@@ -1259,11 +1260,16 @@ impl MainWindow {
         // The commands run on what had the focus, not on the palette
         let context = window.focused(cx).unwrap_or_else(|| self.focus.clone());
         let palette = state.clone();
+        let added = extensions::commands(Self::data(cx).root());
+        let this = cx.weak_entity();
         window.open_dialog(cx, move |dialog, _, _| {
             let context = context.clone();
+            let (added, this) = (added.clone(), this.clone());
             let items = super::commands::all()
                 .into_iter()
-                .map(|(title, _)| CommandItem::new().label(title));
+                .map(|(title, _)| title)
+                .chain(added.iter().map(|(_, _, title)| title.clone()))
+                .map(|title| CommandItem::new().label(title));
             dialog.close_button(false).child(
                 Command::new(&state)
                     .placeholder(tr("command.palette"))
@@ -1271,9 +1277,15 @@ impl MainWindow {
                     .on_confirm(move |index, window, cx| {
                         window.close_dialog(cx);
                         context.focus(window, cx);
-                        if let Some((_, action)) = super::commands::all().into_iter().nth(index.row)
+                        let mut built_in = super::commands::all();
+                        if index.row < built_in.len() {
+                            window.dispatch_action(built_in.swap_remove(index.row).1, cx);
+                        } else if let Some((id, command, _)) = added.get(index.row - built_in.len())
                         {
-                            window.dispatch_action(action, cx);
+                            _ = this.update(cx, |this, cx| {
+                                let view = this.show_extensions(window, cx);
+                                view.update(cx, |view, cx| view.run(id, command, cx));
+                            });
                         }
                     }),
             )
@@ -1333,6 +1345,38 @@ impl MainWindow {
                 .w(gpui_kit::px(760.))
                 .child(view.clone())
         });
+    }
+
+    fn extensions(&mut self, _: &Extensions, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_extensions(window, cx);
+    }
+
+    fn show_extensions(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ExtensionsView> {
+        let root = Self::data(cx).root().to_owned();
+        // What a command is told is read when it starts
+        let view = cx.new(|_| {
+            ExtensionsView::new(root, |cx| extensions::Snapshot {
+                connection: crate::connection::active(cx).map(|active| {
+                    bobr_extensions::ConnectionInfo {
+                        name: active.name.clone(),
+                        driver: active.driver.provider.clone(),
+                    }
+                }),
+                script: Self::active_editor(cx).map(|editor| editor.read(cx).text(cx)),
+            })
+        });
+        let shown = view.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title(tr("command.extensions"))
+                .w(gpui_kit::px(640.))
+                .child(shown.clone())
+        });
+        view
     }
 
     fn import_workspace(
@@ -1476,6 +1520,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::new_connection))
             .on_action(cx.listener(Self::import_workspace))
             .on_action(cx.listener(Self::git))
+            .on_action(cx.listener(Self::extensions))
             .children(super::titlebar::client(window, close))
             .when(!cfg!(target_os = "macos"), |this| {
                 this.child(div().h_7().w_full().child(self.menu_bar.clone()))

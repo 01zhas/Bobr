@@ -1,0 +1,43 @@
+_version: 2
+command.extensions:
+  en: "Extensions"
+  ru: "Расширения"
+extensions.none:
+  en: "No extensions are installed"
+  ru: "Расширения не установлены"
+extensions.install:
+  en: "Install or update from a folder…"
+  ru: "Установить или обновить из папки…"
+extensions.installed:
+  en: "Installed. It is off until you enable it."
+  ru: "Установлено. Расширение выключено, пока вы его не включите."
+extensions.enable:
+  en: "Enable…"
+  ru: "Включить…"
+extensions.confirm:
+  en: "Allow and enable"
+  ru: "Разрешить и включить"
+extensions.disable:
+  en: "Disable"
+  ru: "Выключить"
+extensions.remove:
+  en: "Remove"
+  ru: "Удалить"
+extensions.starts:
+  en: "Starts"
+  ru: "Запускает"
+extensions.reads_connection:
+  en: "Reads the name and driver of the connection"
+  ru: "Читает имя и драйвер подключения"
+extensions.reads_script:
+  en: "Reads the text of the current script"
+  ru: "Читает текст текущего скрипта"
+extensions.reads_secrets:
+  en: "Reads its own secrets"
+  ru: "Читает свои секреты"
+extensions.trust:
+  en: "Its program runs with your rights and can read your files and use the network. Enable only what you trust."
+  ru: "Программа расширения запускается с вашими правами и может читать ваши файлы и ходить в сеть. Включайте только то, чему доверяете."
+extensions.running:
+  en: "Running…"
+  ru: "Выполняется…"
