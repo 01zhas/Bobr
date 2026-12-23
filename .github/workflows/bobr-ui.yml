@@ -1,4 +1,4 @@
-# Checks the interface crate of the new client. Linux only: Windows and macOS wait for the last stage (BOBR-187).
+# Checks the interface crate of the new client on Linux and Windows. macOS waits for the last stage (BOBR-187).
 # It has its own workspace, so bobr-rust.yml does not cover it. Details: rust/crates/bobr-ui/README.md
 name: Bobr UI Check
 
@@ -14,11 +14,14 @@ on:
       - rust/crates/bobr-jdbc/**
       - rust/crates/bobr-providers/**
       - rust/crates/bobr-sql/**
+      - rust/crates/bobr-credentials/**
+      - rust/crates/bobr-network/**
+      - jdbc-worker/**
       - rust-toolchain.toml
       - plugins/org.jkiss.dbeaver.model/icons/**
       - plugins/org.jkiss.dbeaver.ui/icons/**
   push:
-    branches: [devel]
+    branches: [devel, claude/project-thread-egz6i3]
     paths: *paths
 
 permissions:
@@ -50,3 +53,89 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The fixtures are compared byte by byte, so Git must not turn LF into CRLF
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: dbeaver
+          persist-credentials: false
+      # @NotNull and @Nullable of the JDBC worker
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: dbeaver/dbeaver-common
+          path: dbeaver-common
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Check, test and build the client and the gallery
+        working-directory: dbeaver/rust/crates/bobr-ui
+        run: |
+          rustup toolchain install
+          rustc --version --verbose
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+      - name: Check the crates below the client
+        working-directory: dbeaver/rust
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Start PostgreSQL
+        run: |
+          "$PGBIN/initdb" -D "$RUNNER_TEMP/pg" -U postgres --auth=trust --encoding=UTF8
+          "$PGBIN/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -h 127.0.0.1" -l "$RUNNER_TEMP/pg.log" start
+      - name: Check the channel to the JDBC worker and the worker with real drivers
+        env:
+          BOBR_JDBC_PG_URL: jdbc:postgresql://127.0.0.1:55432/postgres
+          BOBR_JDBC_PG_USER: postgres
+        run: |
+          dbeaver/jdbc-worker/protocol/test.sh
+          dbeaver/jdbc-worker/test.sh
+      - name: Connect to PostgreSQL through the client
+        working-directory: dbeaver
+        env:
+          BOBR_PG_PORT: 55432
+          BOBR_PG_USER: postgres
+        run: |
+          code=../dbeaver-common/modules/org.jkiss.utils/src/main/java/org/jkiss/code
+          javac -d "$RUNNER_TEMP/worker" "$code/NotNull.java" "$code/Nullable.java" \
+              jdbc-worker/protocol/src/org/jkiss/bobr/jdbc/protocol/*.java jdbc-worker/src/org/jkiss/bobr/jdbc/worker/*.java
+          mkdir "$RUNNER_TEMP/drivers"
+          cp "$HOME/.cache/bobr-drivers"/postgresql-*.jar "$RUNNER_TEMP/drivers/"
+          export BOBR_JDBC_WORKER="$(cygpath -m "$RUNNER_TEMP/worker")" BOBR_JDBC_DRIVERS="$(cygpath -m "$RUNNER_TEMP/drivers")"
+          cd rust/crates/bobr-ui
+          cargo test --locked --test console --test connection -- --include-ignored
+      - name: Start the client and take a picture of its window
+        shell: pwsh
+        working-directory: dbeaver/rust/crates/bobr-ui
+        run: |
+          $bobr = Start-Process -FilePath target\release\bobr.exe -ArgumentList '--data', "$env:RUNNER_TEMP\data" -PassThru -RedirectStandardError "$env:RUNNER_TEMP\bobr.log"
+          Start-Sleep -Seconds 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $picture.Save("$env:RUNNER_TEMP\window.png")
+          $bobr.Refresh()
+          Get-Content "$env:RUNNER_TEMP\bobr.log"
+          if ($bobr.HasExited) { throw "bobr exited with code $($bobr.ExitCode)" }
+          if ($bobr.MainWindowTitle -ne 'Bobr') { throw "no window of bobr, title: '$($bobr.MainWindowTitle)'" }
+          "Working set of bobr: $([int]($bobr.WorkingSet64 / 1MB)) MiB, peak $([int]($bobr.PeakWorkingSet64 / 1MB)) MiB" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          Stop-Process -Id $bobr.Id
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: bobr-windows-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/window.png
+            dbeaver/rust/crates/bobr-ui/target/release/bobr.exe

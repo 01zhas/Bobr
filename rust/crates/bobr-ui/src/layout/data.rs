@@ -54,16 +54,20 @@ impl Data {
         Ok(Self { root, store })
     }
 
-    /// `$XDG_DATA_HOME/bobr`, or `~/.local/share/bobr`.
+    /// `$XDG_DATA_HOME/bobr`, or `~/.local/share/bobr`; on Windows `%APPDATA%\bobr`.
     pub fn default_root() -> Option<PathBuf> {
         let absolute = |name: &str| {
             std::env::var_os(name)
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute())
         };
-        absolute("XDG_DATA_HOME")
-            .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
-            .map(|data| data.join("bobr"))
+        let data = if cfg!(windows) {
+            absolute("APPDATA")
+        } else {
+            absolute("XDG_DATA_HOME")
+                .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
+        };
+        data.map(|data| data.join("bobr"))
     }
 
     pub(crate) fn read_json(&self, name: &str) -> Option<Value> {
