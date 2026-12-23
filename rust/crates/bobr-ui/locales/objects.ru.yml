@@ -134,3 +134,7 @@ objects.action.import_schema: "Импортировать внешнюю схе�
 objects.field.remote_schema: "Схема на сервере"
 objects.field.local_schema: "Схема здесь"
 objects.field.only_tables: "Только эти таблицы (можно пусто)"
+objects.field.vacuum_options: "Параметры: FULL FREEZE ANALYZE … (необязательно)"
+objects.field.analyze_options: "Параметры: VERBOSE SKIP_LOCKED (необязательно)"
+objects.field.truncate_options: "Параметры: ONLY RESTART CASCADE (необязательно)"
+objects.refused.option: "У этого инструмента нет такого параметра"

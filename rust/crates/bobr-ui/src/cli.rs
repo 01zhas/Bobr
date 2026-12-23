@@ -45,6 +45,9 @@ bobr-cli [--data <directory>] <command>
   auth-models          the ways to log in
   network-handlers     the ways to reach a server
   completion <shell>   completion of the commands for bash or zsh
+  translate <dialect>,<file.sql>
+                       prints the script rewritten as DBeaver translates it; like DBeaver, the
+                       dialect is read but does not change the result
   task [<name>]        lists the saved tasks, or runs one; a restore and a script which
                        drops or changes much need --yes
 
@@ -168,7 +171,7 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
                 run.params.push((name.to_owned(), value.to_owned()));
             }
             _ if name.is_none() && !text.starts_with('-') => name = Some(text.clone()),
-            _ if matches!(name.as_deref(), Some("task" | "completion"))
+            _ if matches!(name.as_deref(), Some("task" | "completion" | "translate"))
                 && wanted.is_none()
                 && !text.starts_with('-') =>
             {
@@ -205,6 +208,7 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
             network::SOCKS
         )),
         "completion" => print(&completion(wanted.as_deref())?),
+        "translate" => print(&translate(wanted.as_deref())?),
         "run" => script(&open(root)?, &run),
         "task" => task(&open(root)?, wanted.as_deref(), run.yes),
         _ => Err(usage("unknown command, see bobr-cli help")),
@@ -232,9 +236,22 @@ fn open(root: Option<PathBuf>) -> Result<Data, Failed> {
     Data::open(root).map_err(|error| usage(error.to_string()))
 }
 
-const COMMANDS: &str = "help connections drivers run task auth-models network-handlers completion";
+const COMMANDS: &str =
+    "help connections drivers run task translate auth-models network-handlers completion";
 const OPTIONS: &str = "--data --connection --project --connect --file --execute --out --format \
                        --set --param --replace --continue-on-error --yes --commit";
+
+/// `SQLTranslatorHandler`: its argument is `dialect,file`, and it translates between two basic
+/// dialects whatever the first part says.
+fn translate(argument: Option<&str>) -> Result<String, Failed> {
+    let parts = argument.and_then(|argument| argument.split_once(','));
+    let Some((_, file)) = parts.filter(|(_, file)| !file.is_empty() && !file.contains(',')) else {
+        return Err(usage("translate takes dialect,<file.sql>"));
+    };
+    let script =
+        std::fs::read_to_string(file).map_err(|error| usage(format!("{file}: {error}")))?;
+    Ok(bobr_sql::translate::translate(&script))
+}
 
 fn completion(shell: Option<&str>) -> Result<String, Failed> {
     let script = format!(

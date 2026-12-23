@@ -602,6 +602,16 @@ fn a_column_and_what_hangs_on_a_table_are_changed_on_their_table() {
     let shut = ["1; drop table x".to_owned()];
     assert!(statement(&column, "", Action::Default, &shut).is_err());
     assert!(Action::Truncate.irreversible());
+    let tooled = |action, typed: &str| statement(&table(), "TABLE", action, &[typed.into()]);
+    assert_eq!(
+        tooled(Action::Vacuum, "full, analyze").unwrap(),
+        r#"VACUUM (FULL, ANALYZE) "public"."orders""#
+    );
+    assert_eq!(
+        tooled(Action::Truncate, "cascade only restart").unwrap(),
+        r#"TRUNCATE TABLE ONLY "public"."orders" RESTART IDENTITY CASCADE"#
+    );
+    assert!(tooled(Action::Analyze, "full").is_err());
 }
 
 #[test]

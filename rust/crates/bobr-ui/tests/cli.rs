@@ -281,3 +281,20 @@ fn a_script_of_a_file_and_of_the_input_is_written_as_csv() {
     fs::remove_dir_all(root).unwrap();
     fs::remove_dir_all(unreachable).unwrap();
 }
+
+#[test]
+fn translate_prints_the_script_as_dbeaver_translates_it() {
+    let root = std::env::temp_dir().join(format!("bobr-cli-translate-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("script.sql");
+    std::fs::write(&file, "select 1;\n\nselect 2").unwrap();
+    let argument = format!("postgresql,{}", file.display());
+    let done = run(&root, &["translate", &argument], "");
+    assert_eq!(done.status.code(), Some(0));
+    let printed = String::from_utf8(done.stdout).unwrap();
+    let expected = bobr_sql::translate::translate("select 1;\n\nselect 2");
+    assert_eq!(printed.trim_end(), expected.trim_end());
+    let refused = run(&root, &["translate", "postgresql"], "");
+    assert_ne!(refused.status.code(), Some(0));
+    std::fs::remove_dir_all(&root).unwrap();
+}

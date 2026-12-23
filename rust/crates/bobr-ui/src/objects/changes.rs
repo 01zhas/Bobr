@@ -148,6 +148,9 @@ impl Action {
             Action::UserMapping => &["objects.field.role", "objects.field.mapping_options"],
             Action::Attributes => &["objects.field.attributes"],
             Action::Password => &["objects.field.password"],
+            Action::Vacuum => &["objects.field.vacuum_options"],
+            Action::Analyze => &["objects.field.analyze_options"],
+            Action::Truncate => &["objects.field.truncate_options"],
             _ => &[],
         }
     }
@@ -160,6 +163,41 @@ impl Action {
 
 /// Why there is no statement: the key of the message in the catalog.
 pub type Refusal = &'static str;
+
+/// The options of the maintenance tools of DBeaver for PostgreSQL.
+const VACUUM: &[&str] = &[
+    "FULL",
+    "FREEZE",
+    "VERBOSE",
+    "ANALYZE",
+    "DISABLE_PAGE_SKIPPING",
+    "SKIP_LOCKED",
+    "INDEX_CLEANUP",
+    "TRUNCATE",
+];
+const ANALYZE: &[&str] = &["VERBOSE", "SKIP_LOCKED"];
+const TRUNCATE: &[&str] = &["ONLY", "RESTART", "CASCADE"];
+
+/// The options typed into the optional field, separated by spaces or commas, when each is one
+/// of `known`.
+fn options(fields: &[String], known: &[&str]) -> Result<Vec<String>, Refusal> {
+    let text = fields.first().map(String::as_str).unwrap_or_default();
+    let words = text.split([' ', ',']).filter(|word| !word.is_empty());
+    let words: Vec<String> = words.map(str::to_ascii_uppercase).collect();
+    if !words.iter().all(|word| known.contains(&word.as_str())) {
+        return Err("objects.refused.option");
+    }
+    Ok(words)
+}
+
+/// `VACUUM` and `ANALYZE` with their options in parentheses.
+fn tool(command: &str, target: &str, options: Vec<String>) -> String {
+    if options.is_empty() {
+        format!("{command} {target}")
+    } else {
+        format!("{command} ({}) {target}", options.join(", "))
+    }
+}
 
 /// The words a role may be altered with.
 const ATTRIBUTES: &[&str] = &[
@@ -314,9 +352,20 @@ pub fn statement(
         // the server makes the verifier it stores out of this text
         Action::Password => format!("ALTER ROLE {target} PASSWORD {}", literal(field(0)?)),
         Action::Owner => format!("ALTER {keyword} {target} OWNER TO {}", role(field(0)?)),
-        Action::Truncate => format!("TRUNCATE TABLE {target}"),
-        Action::Vacuum => format!("VACUUM {target}"),
-        Action::Analyze => format!("ANALYZE {target}"),
+        Action::Truncate => {
+            let asked = options(fields, TRUNCATE)?;
+            let has = |word: &str| asked.iter().any(|one| one == word);
+            let only = if has("ONLY") { "ONLY " } else { "" };
+            let restart = if has("RESTART") {
+                " RESTART IDENTITY"
+            } else {
+                ""
+            };
+            let cascade = if has("CASCADE") { " CASCADE" } else { "" };
+            format!("TRUNCATE TABLE {only}{target}{restart}{cascade}")
+        }
+        Action::Vacuum => tool("VACUUM", &target, options(fields, VACUUM)?),
+        Action::Analyze => tool("ANALYZE", &target, options(fields, ANALYZE)?),
         Action::Refresh if object.kind == Kind::Subscription => {
             format!("ALTER SUBSCRIPTION {target} REFRESH PUBLICATION")
         }
