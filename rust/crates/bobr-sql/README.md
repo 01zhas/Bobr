@@ -118,6 +118,10 @@ cp <каталог>/keywords.tsv rust/crates/bobr-sql/tests/fixtures/java-keywor
 
 Замер (Linux x86_64): 200 символов 5 мс, 3 000 символов 60 мс, пик RSS стенда 18 МиБ.
 
+## Перевод скрипта
+
+`translate::translate` печатает то же, что команда `translateSQL` в DBeaver. Команда не смотрит на названный диалект и переводит из базового в базовый: в `CREATE TABLE` и `ALTER TABLE` `CLOB` и `NCLOB` становятся `varchar`, `BLOB` и `TEXT` пишутся в нижнем регистре, слово `ASCII` убирается, изменённый оператор форматируется заново. Ответы Java для 20 скриптов (`tests/fixtures/translate.txt`) записывает `SQLTranslatorRecorder`: переменные `TRANSLATE_CASES` (файл со скриптами через строку `-----`) и `TRANSLATE_OUT`, запуск как у `SQLFormatterCorpusRecorder` с `-Dtest=SQLTranslatorRecorder`. В `bobr-cli` команда ещё не подключена.
+
 ## Сверка имён с базой (BOBR-190)
 
 `semantics::Check` сообщает `Table X not found` и `Column X not found` для запросов, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, представлений, `ALTER TABLE`, `CREATE INDEX`, `DROP` и `TRUNCATE`. Протокол тот же, что у `completion`: `run` отдаёт найденное и загрузки каталога, после них вызывается снова. Столбцы подзапросов и CTE выводятся из их списка `SELECT`, `*` раскрывается.

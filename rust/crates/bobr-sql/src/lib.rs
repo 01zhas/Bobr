@@ -16,6 +16,7 @@ pub mod semantics;
 mod smart;
 mod splitter;
 mod stream;
+pub mod translate;
 
 /// The tree types of [`analysis::Analysis::tree`].
 pub use sqlparser::ast;

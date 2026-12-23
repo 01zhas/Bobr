@@ -1,0 +1,118 @@
+select 1
+=====
+select 1;
+
+-----
+select * from t;
+update t set a = 1 where b = 2;
+=====
+select * from t;
+update t set a = 1 where b = 2;
+
+-----
+CREATE TABLE t (id INT NOT NULL, name VARCHAR(128), PRIMARY KEY (id));
+=====
+CREATE TABLE t (id INT NOT NULL, name VARCHAR(128), PRIMARY KEY (id));
+
+-----
+CREATE TABLE t (a CLOB, b NCLOB, c BLOB, d TEXT);
+=====
+CREATE TABLE t (a varchar,
+b varchar,
+c blob,
+d text);
+
+-----
+create table s.t (a clob not null default 'x', b text);
+=====
+CREATE TABLE s.t (a varchar NOT NULL DEFAULT 'x',
+b text);
+
+-----
+CREATE TABLE t (a CLOB(100), b TIMESTAMP, c BIGINT, d UUID, e BOOLEAN, f NVARCHAR(10));
+=====
+CREATE TABLE t (a varchar (100),
+b TIMESTAMP,
+c BIGINT,
+d UUID,
+e BOOLEAN,
+f NVARCHAR (10));
+
+-----
+CREATE TABLE t (a BIGINT AUTO_INCREMENT NOT NULL);
+=====
+CREATE TABLE t (a BIGINT AUTO_INCREMENT NOT NULL);
+
+-----
+CREATE TABLE t (a VARCHAR(128) ASCII NOT NULL);
+=====
+CREATE TABLE t (a VARCHAR (128) NOT NULL);
+
+-----
+CREATE TABLE IF NOT EXISTS t (a TEXT);
+=====
+CREATE TABLE IF NOT EXISTS t (a text);
+
+-----
+ALTER TABLE t ADD c VARCHAR(128) NULL;
+=====
+ALTER TABLE t ADD c VARCHAR(128) NULL;
+
+-----
+ALTER TABLE t ADD c CLOB;
+=====
+ALTER TABLE t ADD c varchar;
+
+-----
+ALTER TABLE t ADD COLUMN c TEXT NOT NULL;
+=====
+ALTER TABLE t ADD COLUMN c text NOT NULL;
+
+-----
+ALTER TABLE t ALTER COLUMN c SET NULL;
+=====
+ALTER TABLE t ALTER COLUMN c SET NULL;
+
+-----
+ALTER TABLE t MODIFY c NCLOB;
+=====
+ALTER TABLE t MODIFY c varchar;
+
+-----
+-- note
+CREATE TABLE t (a TEXT, /* b */ b INT);
+insert into t values ('clob', 1);
+=====
+CREATE TABLE t (a text,
+b INT);
+insert into t values ('clob', 1);
+
+-----
+CREATE VIEW v AS SELECT CAST(a AS TEXT) FROM t;
+=====
+CREATE VIEW v AS SELECT CAST(a AS TEXT) FROM t;
+
+-----
+CREATE TABLE "T x" ("a b" text, FOREIGN KEY ("a b") REFERENCES u (id) ON DELETE NO ACTION);
+=====
+CREATE TABLE "T x" ("a b" text,
+FOREIGN KEY ("a b") REFERENCES u(id) ON
+DELETE
+    NO ACTION);
+
+-----
+CREATE TABLE t (a text) ENGINE=InnoDB;
+=====
+CREATE TABLE t (a text) ENGINE = InnoDB;
+
+-----
+create table broken (a text,;
+=====
+create table broken (a text,;;
+
+-----
+@set x = 1
+CREATE TABLE t (a blob);
+=====
+@set x = 1;
+CREATE TABLE t (a blob);
