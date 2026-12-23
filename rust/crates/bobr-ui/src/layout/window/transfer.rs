@@ -371,7 +371,7 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             let (report, held) = task.await;
             _ = this.update(cx, |this, cx| {
-                outcome.copy_out(cx);
+                outcome.hand_over(cx);
                 if let Some((generation, operation)) = held {
                     this.release(generation, operation, cx);
                 }
@@ -466,7 +466,7 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             let (report, operation, held) = task.await;
             _ = this.update(cx, |this, cx| {
-                outcome.copy_out(cx);
+                outcome.hand_over(cx);
                 this.release(generation, operation, cx);
                 if let Some((generation, operation)) = held {
                     this.release(generation, operation, cx);

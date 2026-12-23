@@ -269,6 +269,28 @@ pub struct ExportJob {
     pub files: Options,
     /// The text goes to the clipboard instead of a file.
     pub clipboard: bool,
+    pub reveal: bool,
+    /// Run once for each written file, which `${file}` stands for. No shell reads it.
+    pub command: String,
+}
+
+/// Starts `command` for `file` and leaves it running.
+fn start_command(command: &str, file: &Path) -> Result<(), String> {
+    let file = file.to_string_lossy();
+    // the words are split before the file is put in, so a space in its path stays in one
+    let mut words = command
+        .split_whitespace()
+        .map(|word| word.replace("${file}", &file));
+    let Some(program) = words.next() else {
+        return Ok(());
+    };
+    let mut child = std::process::Command::new(&program)
+        .args(words)
+        .spawn()
+        .map_err(|error| format!("{program}: {error}"))?;
+    // collects the process when it ends
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// Writes the rows of `source` and says what was written, or why nothing was.
@@ -315,13 +337,26 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
                 .iter()
                 .map(|file| file.display().to_string())
                 .collect();
-            format!(
+            let mut said = format!(
                 "{} {}. {} {}",
                 tr("transfer.written"),
                 report.rows,
                 tr("console.exported"),
                 files.join(", ")
-            )
+            );
+            for file in &report.files {
+                if let Err(error) = start_command(&job.command, file) {
+                    said = format!("{said}\n{error}");
+                }
+            }
+            if job.reveal {
+                let mut kept = progress
+                    .reveal
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                *kept = report.files.first().cloned();
+            }
+            said
         }
         Err(failed) if failed.canceled => tr("transfer.export_canceled"),
         Err(failed) => format!("{}: {}", job.path.display(), failed.error),
@@ -478,6 +513,8 @@ pub struct ExportForm {
     bom: bool,
     zip: bool,
     clipboard: bool,
+    reveal: bool,
+    command: Entity<InputState>,
     overwrite: bool,
     encoding: usize,
     path: Entity<InputState>,
@@ -549,6 +586,7 @@ impl ExportForm {
         let null = input(String::new());
         let split = input(String::new());
         let template = input(String::new());
+        let command = input(kept["command"].as_str().unwrap_or_default().to_owned());
         let into = match &from.schema {
             Some(schema) => format!("{schema}.{}", from.name),
             None => String::new(),
@@ -586,6 +624,8 @@ impl ExportForm {
             bom: false,
             zip: false,
             clipboard: false,
+            reveal: false,
+            command,
             overwrite: false,
             encoding: 0,
             path,
@@ -607,12 +647,16 @@ impl ExportForm {
         self.header = flag("header", true);
         self.bom = flag("bom", false);
         self.zip = flag("zip", false);
+        self.reveal = flag("reveal", false);
         let name = kept["encoding"].as_str().unwrap_or_default();
         self.encoding = ENCODINGS.iter().position(|e| *e == name).unwrap_or(0);
         for (input, value) in [(&self.null, "null"), (&self.split, "split_mb")] {
             let value = kept[value].as_str().unwrap_or_default().to_owned();
             input.update(cx, |input, cx| input.set_value(value, window, cx));
         }
+        let command = kept["command"].as_str().unwrap_or_default().to_owned();
+        self.command
+            .update(cx, |input, cx| input.set_value(command, window, cx));
         self.values.clear();
         for property in all_properties() {
             let value = kept["properties"][property.id].as_str();
@@ -646,6 +690,8 @@ impl ExportForm {
             "header": self.header,
             "bom": self.bom,
             "zip": self.zip,
+            "reveal": self.reveal,
+            "command": self.command.read(cx).value().trim(),
             "null": self.null.read(cx).value().to_string(),
             "split_mb": self.split.read(cx).value().trim(),
             "encoding": ENCODINGS[self.encoding],
@@ -883,6 +929,8 @@ impl ExportForm {
                 },
                 files: Options::default(),
                 clipboard: false,
+                reveal: false,
+                command: String::new(),
             }));
             return;
         }
@@ -926,6 +974,8 @@ impl ExportForm {
             format: written,
             files,
             clipboard,
+            reveal: self.reveal && !clipboard,
+            command: self.command.read(cx).value().trim().to_owned(),
         }));
     }
 
@@ -1166,6 +1216,13 @@ impl Render for ExportForm {
                         self.overwrite,
                         |t, on| t.overwrite = on,
                     ))
+                    .child(flag(
+                        "reveal".into(),
+                        "transfer.reveal",
+                        self.reveal,
+                        |t, on| t.reveal = on,
+                    ))
+                    .child(row(tr("transfer.command"), Input::new(&self.command)))
                     .children((!binary).then(|| {
                         flag(
                             "clipboard".into(),
@@ -1250,6 +1307,21 @@ mod tests {
     use bobr_data::Table;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_command_gets_the_file_as_one_word() {
+        let file = std::env::temp_dir().join(format!("bobr command {}", std::process::id()));
+        start_command("touch ${file}", &file).unwrap();
+        for _ in 0..200 {
+            if file.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::fs::remove_file(&file).expect("the command ran");
+        assert!(start_command("no-such-program-of-bobr", &file).is_err());
+    }
 
     #[test]
     fn variables_of_the_file_name_are_expanded() {

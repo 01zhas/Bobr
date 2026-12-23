@@ -27,7 +27,16 @@ use crate::i18n::tr;
 const FILE: &str = "transfer.json";
 
 impl Progress {
-    pub(crate) fn copy_out(&self, cx: &mut gpui_kit::App) {
+    /// What only the window can do after an export.
+    pub(crate) fn hand_over(&self, cx: &mut gpui_kit::App) {
+        let file = self
+            .reveal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(file) = file {
+            cx.reveal_path(&file);
+        }
         let text = self
             .clipboard
             .lock()
@@ -89,6 +98,8 @@ pub struct Progress {
     pub cancel: Arc<AtomicBool>,
     /// The text of an export to the clipboard, which the window puts there.
     pub clipboard: Arc<Mutex<Option<String>>>,
+    /// The written file whose folder the window shows.
+    pub reveal: Arc<Mutex<Option<std::path::PathBuf>>>,
 }
 
 #[derive(Debug, Clone, Default)]
