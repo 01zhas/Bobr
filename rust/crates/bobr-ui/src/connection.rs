@@ -15,6 +15,7 @@
 
 pub mod metadata;
 pub mod model;
+pub mod network;
 pub mod view;
 
 use std::collections::HashMap;
@@ -24,10 +25,13 @@ use std::time::Duration;
 
 use bobr_jdbc::protocol::Message;
 use bobr_jdbc::supervisor::{Launch, Session, Supervisor};
+use bobr_network::tls::NameCheckThroughTunnel;
 use bobr_providers::{Driver, DriverRegistry, Password, Settings};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Global};
 use serde_json::Value;
+
+pub use self::network::{Network, Refusal};
 
 const CONNECT_WAIT: Duration = Duration::from_secs(60);
 
@@ -75,6 +79,8 @@ pub struct Profile {
     pub name: String,
     pub driver: String,
     pub settings: Settings,
+    /// The SSH tunnel and the proxy.
+    pub network: Network,
 }
 
 /// The profiles of the state of the workspace, by project and name.
@@ -95,6 +101,7 @@ pub fn profiles(state: &Value) -> Vec<Profile> {
                     id: id.clone(),
                     name: profile["name"].as_str().unwrap_or(id).to_owned(),
                     driver: profile["driver"].as_str().unwrap_or_default().to_owned(),
+                    network: Network::read(configuration),
                     settings: Settings {
                         host: text("host"),
                         port: text("port"),
@@ -129,6 +136,8 @@ pub struct Active {
     login: Login,
     /// The sessions of other databases of the server, opened when first asked for.
     databases: Mutex<HashMap<String, Session>>,
+    /// The tunnel or the proxy port, closed with the connection.
+    _route: Option<network::Route>,
 }
 
 /// What it takes to connect again. `Password` hides itself in debug texts.
@@ -209,10 +218,36 @@ pub fn open(
     password: Option<Password>,
     generation: u64,
 ) -> Result<Active, String> {
+    dial(java, profile, password, generation).map_err(|refusal| refusal.message)
+}
+
+/// [`open`] which also says which unknown SSH server key stopped it.
+pub fn dial(
+    java: &Java,
+    profile: &Profile,
+    password: Option<Password>,
+    generation: u64,
+) -> Result<Active, Refusal> {
     let drivers = DriverRegistry::built_in();
     let driver = drivers
         .get(&profile.driver)
         .ok_or_else(|| format!("No driver {}", profile.driver))?;
+    let mut settings = profile.settings.clone();
+    let given = |value: &Option<String>| value.clone().filter(|v| !v.is_empty());
+    let host = given(&settings.host).unwrap_or_default();
+    let port = given(&settings.port).or_else(|| driver.default_port.clone());
+    let route = profile
+        .network
+        .open(&host, port.as_deref().unwrap_or_default())?;
+    if let Some(route) = &route {
+        let verify_name = ("sslmode".to_owned(), "verify-full".to_owned());
+        if settings.properties.contains(&verify_name) {
+            return Err(NameCheckThroughTunnel.to_string().into());
+        }
+        let (host, port) = route.address();
+        settings.host = Some(host);
+        settings.port = Some(port);
+    }
     let worker = Arc::new(Supervisor::new(Launch {
         java: java.java.clone(),
         classpath: java.worker.clone(),
@@ -220,13 +255,7 @@ pub fn open(
         start_timeout: CONNECT_WAIT,
     }));
     let jars = java.jars();
-    let session = start(
-        &worker,
-        driver,
-        &profile.settings,
-        password.as_ref(),
-        jars.clone(),
-    )?;
+    let session = start(&worker, driver, &settings, password.as_ref(), jars.clone())?;
     Ok(Active {
         project: profile.project.clone(),
         id: profile.id.clone(),
@@ -236,11 +265,12 @@ pub fn open(
         session,
         generation,
         login: Login {
-            settings: profile.settings.clone(),
+            settings,
             password,
             jars,
         },
         databases: Mutex::default(),
+        _route: route,
     })
 }
 

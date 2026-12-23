@@ -26,6 +26,7 @@ use bobr_core::profiles::{Profile, Profiles, Scope};
 use bobr_providers::pg;
 
 use crate::connection::Profile as Target;
+use crate::connection::network::{Network, SOCKS, SSH};
 use bobr_providers::{DriverRegistry, Password};
 use serde_json::{Map, Value, json};
 
@@ -34,6 +35,77 @@ pub const FILE: &str = "connections.json";
 /// The id of the driver that a new connection starts with.
 pub const POSTGRESQL: &str = "postgres-jdbc";
 const PASSWORD: &str = "password";
+/// The values of the SSH and proxy tabs after their `ssh.` or `proxy.` prefix, with the default
+/// of a new connection. `enabled` is `true` or empty.
+const NETWORK: &[(&str, &str)] = &[
+    ("ssh.enabled", ""),
+    ("ssh.host", ""),
+    ("ssh.port", "22"),
+    ("ssh.user", ""),
+    ("ssh.authType", "PASSWORD"),
+    ("ssh.keyPath", ""),
+    ("proxy.enabled", ""),
+    ("proxy.socks-host", ""),
+    ("proxy.socks-port", "1080"),
+    ("proxy.user", ""),
+];
+/// Secrets of the network handlers, which the credential store keeps under these names.
+pub const NETWORK_SECRETS: [&str; 2] = ["ssh.password", "proxy.password"];
+/// Driver properties of the user, one `name=value` a line.
+pub const PROPERTIES: &str = "properties";
+/// The prefix of a driver property in the profile file.
+const PROPERTY: &str = "property.";
+
+/// The values of one prefix as a handler of a connection configuration, like DBeaver stores it.
+fn handlers(values: &BTreeMap<String, String>) -> Value {
+    let mut handlers = Map::new();
+    for (prefix, id) in [("ssh.", SSH), ("proxy.", SOCKS)] {
+        let mut handler = Map::new();
+        let mut properties = Map::new();
+        for (key, value) in values {
+            let Some(key) = key.strip_prefix(prefix) else {
+                continue;
+            };
+            match key {
+                "enabled" => handler.insert("enabled".into(), (value == "true").into()),
+                "user" => handler.insert("user".into(), value.clone().into()),
+                PASSWORD => None,
+                _ if value.is_empty() => None,
+                _ => properties.insert(key.to_owned(), value.clone().into()),
+            };
+        }
+        handler.insert("properties".into(), properties.into());
+        handlers.insert(id.into(), handler.into());
+    }
+    handlers.into()
+}
+
+/// The names and values of the driver properties which the user typed.
+fn properties(text: &str) -> Result<Vec<(String, String)>, Error> {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines
+        .map(|line| match line.split_once('=') {
+            Some((name, value)) if !name.trim().is_empty() => {
+                Ok((name.trim().to_owned(), value.trim().to_owned()))
+            }
+            // the line may hold a secret, so it is not quoted
+            _ => Err(Error::new(
+                bobr_core::ErrorCode::InvalidArgument,
+                "A driver property is written as name=value",
+            )),
+        })
+        .collect()
+}
+
+/// The form of PostgreSQL does not know the other values.
+fn form_values(values: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let form = pg::form();
+    values
+        .iter()
+        .filter(|(key, _)| form.iter().any(|field| field.id == key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
+}
 
 /// What the wizard shows. It is a copy: nothing is stored before [`Saved::save`].
 /// It has no `Debug`, so that a typed password is not printed.
@@ -58,14 +130,21 @@ pub fn merge(root: &Path, state: &mut Value) {
     for (id, profile) in profiles.iter() {
         let mut configuration = Map::new();
         let mut properties = Map::new();
+        let mut network = BTreeMap::new();
         for (key, value) in &profile.settings {
+            if key.starts_with("ssh.") || key.starts_with("proxy.") {
+                network.insert(key.clone(), value.clone());
+                continue;
+            }
             let into = match key.as_str() {
                 "host" | "port" | "database" | "server" | "user" | "url" => &mut configuration,
                 _ => &mut properties,
             };
-            into.insert(key.clone(), value.clone().into());
+            let key = key.strip_prefix(PROPERTY).unwrap_or(key);
+            into.insert(key.to_owned(), value.clone().into());
         }
         configuration.insert("properties".to_owned(), properties.into());
+        configuration.insert("handlers".to_owned(), handlers(&network));
         if !state.is_object() {
             *state = json!({});
         }
@@ -123,7 +202,11 @@ impl Saved {
     pub fn draft(&self, id: Option<&str>, project: &str) -> Result<Draft, Error> {
         let mut values: BTreeMap<String, String> = pg::form()
             .iter()
-            .map(|field| (field.id.to_owned(), field.default.to_owned()))
+            .map(|field| (field.id, field.default))
+            .chain(NETWORK.iter().copied())
+            .chain(NETWORK_SECRETS.map(|name| (name, "")))
+            .chain([(PROPERTIES, "")])
+            .map(|(id, default)| (id.to_owned(), default.to_owned()))
             .collect();
         let Some(id) = id else {
             return Ok(Draft {
@@ -137,8 +220,17 @@ impl Saved {
         };
         let profile = self.profile(id).ok_or_else(|| unknown("connection"))?;
         for (key, value) in &mut values {
-            *value = profile.settings.get(key).cloned().unwrap_or_default();
+            if let Some(saved) = profile.settings.get(key) {
+                *value = saved.clone();
+            } else if !NETWORK.iter().any(|(id, _)| id == key) {
+                *value = String::new();
+            }
         }
+        let typed = profile
+            .settings
+            .iter()
+            .filter_map(|(key, value)| Some(format!("{}={value}", key.strip_prefix(PROPERTY)?)));
+        values.insert(PROPERTIES.to_owned(), typed.collect::<Vec<_>>().join("\n"));
         Ok(Draft {
             id: Some(id.to_owned()),
             driver: profile.driver.clone(),
@@ -151,7 +243,8 @@ impl Saved {
 
     /// Stores the draft and returns its id and where a typed password went.
     pub fn save(&mut self, draft: &Draft) -> Result<(String, Option<Kept>), Error> {
-        let (settings, password) = pg::settings(&draft.values)?;
+        let (settings, password) = pg::settings(&form_values(&draft.values))?;
+        let typed = properties(draft.values.get(PROPERTIES).map_or("", String::as_str))?;
         let driver = self
             .drivers
             .get(&draft.driver)
@@ -191,6 +284,30 @@ impl Saved {
                 None => profiles.reset(Scope::Connection(&id), field.id),
             }
         }
+        for (key, _) in NETWORK {
+            match draft.values.get(*key).filter(|v| !v.is_empty()) {
+                Some(value) => profiles.set(Scope::Connection(&id), key, value)?,
+                None => profiles.reset(Scope::Connection(&id), key),
+            }
+        }
+        let old = profiles.profile(&id).ok_or_else(|| unknown("connection"))?;
+        let old = old.settings.keys().filter(|key| key.starts_with(PROPERTY));
+        for key in old.cloned().collect::<Vec<_>>() {
+            profiles.reset(Scope::Connection(&id), &key);
+        }
+        for (name, value) in typed {
+            profiles.set(Scope::Connection(&id), &format!("{PROPERTY}{name}"), &value)?;
+        }
+        let mut network_kept = None;
+        for name in NETWORK_SECRETS {
+            if let Some(typed) = draft.values.get(name).filter(|v| !v.is_empty()) {
+                let secret = Secret::new(typed.clone());
+                let kept = profiles.set_secret(&id, name, secret, true, &mut self.vault)?;
+                if kept == Kept::Session {
+                    network_kept = Some(kept);
+                }
+            }
+        }
         // Switching "save password" off moves a saved one into this session
         let password = password.map(|p| Secret::new(p.0)).or_else(|| {
             let saved = self.profiles.secret(&id, PASSWORD, &self.vault)?;
@@ -207,7 +324,7 @@ impl Saved {
             None => None,
         };
         self.store(profiles)?;
-        Ok((id, kept))
+        Ok((id, network_kept.or(kept)))
     }
 
     /// Removes a connection. `false` when the credential store kept its password.
@@ -221,7 +338,25 @@ impl Saved {
     /// The profile of the draft as [`crate::connection::open`] takes it, stored or not, and
     /// the typed or the saved password.
     pub fn target(&self, draft: &Draft) -> Result<(Target, Option<Password>), Error> {
-        let (settings, typed) = pg::settings(&draft.values)?;
+        let (mut settings, typed) = pg::settings(&form_values(&draft.values))?;
+        let extra = draft.values.get(PROPERTIES).map_or("", String::as_str);
+        settings.properties.extend(properties(extra)?);
+        let mut network = Network::read(&json!({ "handlers": handlers(&draft.values) }));
+        let typed_or_saved = |name: &str| match draft.values.get(name).filter(|v| !v.is_empty()) {
+            Some(value) => Some(Secret::new(value.clone())),
+            None => draft
+                .id
+                .as_deref()
+                .and_then(|id| self.profiles.secret(id, name, &self.vault)),
+        };
+        for (hop, name) in [&mut network.ssh, &mut network.proxy]
+            .into_iter()
+            .zip(NETWORK_SECRETS)
+        {
+            if let Some(hop) = hop {
+                hop.password = typed_or_saved(name);
+            }
+        }
         let saved = || draft.id.as_deref().and_then(|id| self.password(id));
         let target = Target {
             project: draft.project.clone(),
@@ -229,21 +364,37 @@ impl Saved {
             name: draft.name.clone(),
             driver: draft.driver.clone(),
             settings,
+            network,
         };
         Ok((target, typed.or_else(saved)))
+    }
+
+    /// Puts the saved passwords of the tunnel and the proxy into a profile of the state of the
+    /// workspace.
+    pub fn unlock(&self, profile: &mut Target) {
+        let network = &mut profile.network;
+        for (hop, name) in [&mut network.ssh, &mut network.proxy]
+            .into_iter()
+            .zip(NETWORK_SECRETS)
+        {
+            if let Some(hop) = hop {
+                hop.password = self.profiles.secret(&profile.id, name, &self.vault);
+            }
+        }
     }
 
     /// The saved connections, for the lists which also show those of the workspace.
     pub fn targets(&self) -> Vec<Target> {
         let targets = self.profiles.iter().filter_map(|(id, profile)| {
             let draft = self.draft(Some(id), "").ok()?;
-            let (settings, _) = pg::settings(&draft.values).ok()?;
+            let (settings, _) = pg::settings(&form_values(&draft.values)).ok()?;
             Some(Target {
                 project: profile.project.clone(),
                 id: id.to_owned(),
                 name: profile.name.clone(),
                 driver: profile.driver.clone(),
                 settings,
+                network: Network::read(&json!({ "handlers": handlers(&draft.values) })),
             })
         });
         targets.collect()

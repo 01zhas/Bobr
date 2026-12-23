@@ -633,11 +633,13 @@ impl MainWindow {
 
     fn open_connection(
         &mut self,
-        profile: Profile,
+        mut profile: Profile,
         password: Option<Password>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let root = Self::data(cx).root().to_path_buf();
+        connection::view::unlock(&root, &mut profile, cx);
         self.console.generation += 1;
         let generation = self.console.generation;
         let java = self.console.java.clone();

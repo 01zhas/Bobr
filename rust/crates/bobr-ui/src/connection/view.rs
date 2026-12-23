@@ -26,25 +26,50 @@ use bobr_providers::Password;
 use bobr_providers::pg::{self, FieldKind};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, EventEmitter, Global, PathPromptOptions, Task, Window, div, px,
 };
 
-use super::model::{Draft, Saved};
-use crate::connection::{Java, Profile};
+use super::model::{Draft, NETWORK_SECRETS, PROPERTIES, Saved};
+use super::network::Offer;
+use crate::connection::{Java, Profile, Refusal};
 use crate::i18n::tr;
 
 /// Tries to connect. It may block. [`tester`] does it with the JDBC worker.
-pub type Tester = Arc<dyn Fn(Profile, Option<Password>) -> Result<(), String> + Send + Sync>;
+pub type Tester = Arc<dyn Fn(Profile, Option<Password>) -> Result<(), Refusal> + Send + Sync>;
+
+const TABS: [&str; 4] = [
+    "connection.tab.main",
+    "connection.tab.ssh",
+    "connection.tab.proxy",
+    "connection.tab.properties",
+];
+/// The `authType` values of the SSH handler of DBeaver.
+const AUTH_TYPES: &[&str] = &["PASSWORD", "PUBLIC_KEY", "AGENT"];
+/// The text fields of the SSH and proxy tabs.
+const SSH_FIELDS: &[&str] = &[
+    "ssh.host",
+    "ssh.port",
+    "ssh.user",
+    "ssh.password",
+    "ssh.keyPath",
+];
+const PROXY_FIELDS: &[&str] = &[
+    "proxy.socks-host",
+    "proxy.socks-port",
+    "proxy.user",
+    "proxy.password",
+];
 
 /// Opens the connection as the window does and closes it at once.
 pub fn tester(java: Java) -> Tester {
     Arc::new(move |profile, password| {
-        let active = super::open(&java, &profile, password, 0)?;
+        let active = super::dial(&java, &profile, password, 0)?;
         active.worker.stop(std::time::Duration::from_secs(5));
         Ok(())
     })
@@ -64,6 +89,13 @@ pub struct Wizard {
     /// By the order of the form; a choice has none.
     fields: Vec<Option<Entity<InputState>>>,
     jar: Entity<InputState>,
+    /// The inputs of the other tabs, by their draft key.
+    others: BTreeMap<&'static str, Entity<InputState>>,
+    /// The driver properties, one `name=value` a line.
+    properties: Entity<TextareaState>,
+    tab: usize,
+    /// An unknown SSH server key which the last test met.
+    host_key: Option<Box<Offer>>,
     java: Java,
     tester: Tester,
     /// What the last action said.
@@ -90,6 +122,13 @@ pub fn saved(root: &Path, cx: &mut App) -> Result<Entity<Saved>, bobr_core::Erro
     let saved = cx.new(|_| saved);
     cx.set_global(SharedSaved(saved.clone()));
     Ok(saved)
+}
+
+/// Gives a profile the saved passwords of its tunnel and proxy, before it is connected.
+pub fn unlock(root: &Path, profile: &mut Profile, cx: &mut App) {
+    if let Ok(saved) = saved(root, cx) {
+        saved.read(cx).unlock(profile);
+    }
 }
 
 /// The saved password of a connection which the wizard stored.
@@ -169,12 +208,34 @@ impl Wizard {
             })
             .collect();
         let jar = input("", false, tr("connection.jar_path"));
+        let mut others = BTreeMap::new();
+        for &key in SSH_FIELDS.iter().chain(PROXY_FIELDS) {
+            let secret = NETWORK_SECRETS.contains(&key);
+            let value = draft.values.get(key).map_or("", String::as_str);
+            let hint = if secret && draft.id.is_some() {
+                tr("connection.password_saved")
+            } else {
+                String::new()
+            };
+            others.insert(key, input(value, secret, hint));
+        }
+        let text = draft.values.get(PROPERTIES).cloned().unwrap_or_default();
+        let properties = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(8)
+                .placeholder("name=value")
+                .default_value(text)
+        });
         Self {
             connections,
             draft,
             name,
             fields,
             jar,
+            others,
+            properties,
+            tab: 0,
+            host_key: None,
             java,
             tester,
             message: None,
@@ -187,7 +248,12 @@ impl Wizard {
     fn filled(&self, cx: &Context<Self>) -> Draft {
         let mut draft = self.draft.clone();
         draft.name = self.name.read(cx).value().to_string();
-        let mut values = BTreeMap::new();
+        let mut values = draft.values.clone();
+        for (key, input) in &self.others {
+            values.insert((*key).to_owned(), input.read(cx).value().to_string());
+        }
+        let text = self.properties.read(cx).value().to_string();
+        values.insert(PROPERTIES.to_owned(), text);
         for (field, input) in pg::form().iter().zip(&self.fields) {
             let value = match input {
                 Some(input) => input.read(cx).value().to_string(),
@@ -262,13 +328,17 @@ impl Wizard {
             .background_executor()
             .spawn(async move { tester(profile, password) });
         self.say(tr("connection.testing"), false, cx);
+        self.host_key = None;
         self.test = Some(cx.spawn(async move |this, cx| {
             let result = result.await;
             _ = this.update(cx, |this, cx| {
                 this.test = None;
                 match result {
                     Ok(()) => this.say(tr("connection.connected"), false, cx),
-                    Err(reason) => this.say(reason, true, cx),
+                    Err(refusal) => {
+                        this.host_key = refusal.host_key;
+                        this.say(refusal.message, true, cx);
+                    }
                 }
             });
         }));
@@ -293,6 +363,69 @@ impl Wizard {
         }
     }
 
+    /// Adds the unknown SSH server key to `known_hosts` and tries again.
+    pub fn trust(&mut self, cx: &mut Context<Self>) {
+        let Some(offer) = self.host_key.take() else {
+            return;
+        };
+        match offer.accept() {
+            Ok(()) => self.test(cx),
+            Err(error) => self.say(error, true, cx),
+        }
+    }
+
+    /// The tab of the dialog, by the order of [`TABS`].
+    pub fn show_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.notify();
+    }
+
+    fn check(&self, key: &'static str, label: &str, cx: &Context<Self>) -> Checkbox {
+        let checked = self.draft.values.get(key).is_some_and(|v| v == "true");
+        Checkbox::new(key)
+            .label(tr(label))
+            .checked(checked)
+            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                let value = if *checked { "true" } else { "" };
+                this.draft.values.insert(key.to_owned(), value.to_owned());
+                cx.notify();
+            }))
+    }
+
+    fn text_row(&self, key: &str) -> gpui_kit::Div {
+        let input = Input::new(&self.others[key]);
+        let input = if NETWORK_SECRETS.contains(&key) {
+            input.mask_toggle()
+        } else {
+            input
+        };
+        Self::row(label(key), input)
+    }
+
+    fn network_tab(&self, cx: &Context<Self>) -> gpui_kit::Div {
+        if self.tab == 3 {
+            return v_flex()
+                .gap_2()
+                .child(div().text_xs().child(tr("connection.properties_hint")))
+                .child(Textarea::new(&self.properties).h(px(180.)));
+        }
+        let (check, keys) = match self.tab {
+            1 => (("ssh.enabled", "connection.use_ssh"), SSH_FIELDS),
+            _ => (("proxy.enabled", "connection.use_proxy"), PROXY_FIELDS),
+        };
+        let mut form = v_flex().gap_2().child(self.check(check.0, check.1, cx));
+        for &key in keys {
+            if key == "ssh.password" {
+                form = form.child(Self::row(
+                    label("ssh.authType"),
+                    self.choice("ssh.authType", AUTH_TYPES, false, cx),
+                ));
+            }
+            form = form.child(self.text_row(key));
+        }
+        form
+    }
+
     fn remove(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.draft.id.clone() else {
             return;
@@ -312,26 +445,26 @@ impl Wizard {
         &self,
         id: &'static str,
         choices: &'static [&str],
+        // whether "not given" is one of them
+        or_default: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let current = self.draft.values.get(id).cloned().unwrap_or_default();
         let this = cx.entity();
-        let label = if current.is_empty() {
-            tr("connection.default")
-        } else {
-            current.clone()
+        // the values of DBeaver get names; those of the driver are shown as they are
+        let name = move |value: &str| match value {
+            "" => tr("connection.default"),
+            "PASSWORD" | "PUBLIC_KEY" | "AGENT" => tr(&format!("connection.auth.{value}")),
+            _ => value.to_owned(),
         };
+        let label = name(&current);
         Button::new(id)
             .label(label)
             .dropdown_menu(move |mut menu, _, _| {
-                for value in std::iter::once(&"").chain(choices) {
+                for value in or_default.then_some(&"").into_iter().chain(choices) {
                     let this = this.clone();
                     let value = (*value).to_owned();
-                    let text = if value.is_empty() {
-                        tr("connection.default")
-                    } else {
-                        value.clone()
-                    };
+                    let text = name(&value);
                     menu = menu.item(PopupMenuItem::new(text).checked(value == current).on_click(
                         move |_, _, cx| {
                             this.update(cx, |this, cx| {
@@ -366,6 +499,10 @@ impl Render for Wizard {
             .drivers()
             .get(&self.draft.driver)
             .map_or_else(String::new, |driver| driver.label.clone());
+        let tabs = TabBar::new("tabs")
+            .selected_index(self.tab)
+            .children(TABS.map(|label| Tab::new().label(tr(label))))
+            .on_click(cx.listener(|this, index: &usize, _, cx| this.show_tab(*index, cx)));
         let mut form = v_flex()
             .gap_2()
             .child(Self::row(tr("connection.driver"), driver))
@@ -387,7 +524,7 @@ impl Render for Wizard {
                 (Some(input), _) => form.child(Self::row(label(field.id), Input::new(input))),
                 (None, FieldKind::Choice(choices)) => form.child(Self::row(
                     label(field.id),
-                    self.choice(field.id, choices, cx),
+                    self.choice(field.id, choices, true, cx),
                 )),
                 (None, _) => form,
             };
@@ -423,12 +560,28 @@ impl Render for Wizard {
         } else {
             cx.theme().muted_foreground
         };
-        form.child(Self::row(tr("connection.files"), files))
+        let form = form.child(Self::row(tr("connection.files"), files));
+        let page = match self.tab {
+            0 => form,
+            _ => self.network_tab(cx),
+        };
+        v_flex()
+            .gap_2()
+            .child(tabs)
+            .child(page)
             .children(
                 self.message
                     .clone()
                     .map(|message| div().text_color(color).child(message)),
             )
+            .children(self.host_key.as_ref().map(|offer| {
+                let text = format!("{}: {}", offer.server, offer.fingerprint);
+                h_flex().gap_2().child(div().text_xs().child(text)).child(
+                    Button::new("trust")
+                        .label(tr("connection.trust"))
+                        .on_click(cx.listener(|this, _, _, cx| this.trust(cx))),
+                )
+            }))
             .child(
                 h_flex()
                     .gap_2()

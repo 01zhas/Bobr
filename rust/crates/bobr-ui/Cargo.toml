@@ -40,6 +40,8 @@ anyhow = "1"
 futures-channel = "0.3"
 # The credential store of the system for the passwords of connections
 bobr-credentials = { path = "../bobr-credentials" }
+# SSH tunnels and SOCKS proxies of connections
+bobr-network = { path = "../bobr-network" }
 
 [dev-dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["test-support"] }

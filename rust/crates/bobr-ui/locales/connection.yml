@@ -77,3 +77,66 @@ connection.cancel:
 connection.save:
   en: "Save"
   ru: "Сохранить"
+connection.tab.main:
+  en: "Main"
+  ru: "Основное"
+connection.tab.ssh:
+  en: "SSH"
+  ru: "SSH"
+connection.tab.proxy:
+  en: "Proxy"
+  ru: "Прокси"
+connection.tab.properties:
+  en: "Driver properties"
+  ru: "Свойства драйвера"
+connection.use_ssh:
+  en: "Use SSH tunnel"
+  ru: "Подключаться через SSH-туннель"
+connection.use_proxy:
+  en: "Use SOCKS proxy"
+  ru: "Подключаться через прокси SOCKS"
+connection.trust:
+  en: "Trust this server key"
+  ru: "Доверять этому ключу сервера"
+connection.properties_hint:
+  en: "One name=value per line. Passwords do not belong here."
+  ru: "По одному свойству name=value в строке. Паролям здесь не место."
+connection.field.ssh.host:
+  en: "SSH host"
+  ru: "Хост SSH"
+connection.field.ssh.port:
+  en: "SSH port"
+  ru: "Порт SSH"
+connection.field.ssh.user:
+  en: "SSH username"
+  ru: "Пользователь SSH"
+connection.field.ssh.authType:
+  en: "Authentication"
+  ru: "Вход"
+connection.field.ssh.password:
+  en: "Password or key passphrase"
+  ru: "Пароль или фраза ключа"
+connection.field.ssh.keyPath:
+  en: "Private key file"
+  ru: "Файл закрытого ключа"
+connection.field.proxy.socks-host:
+  en: "Proxy host"
+  ru: "Хост прокси"
+connection.field.proxy.socks-port:
+  en: "Proxy port"
+  ru: "Порт прокси"
+connection.field.proxy.user:
+  en: "Proxy username"
+  ru: "Пользователь прокси"
+connection.field.proxy.password:
+  en: "Proxy password"
+  ru: "Пароль прокси"
+connection.auth.PASSWORD:
+  en: "Password"
+  ru: "Пароль"
+connection.auth.PUBLIC_KEY:
+  en: "Private key"
+  ru: "Закрытый ключ"
+connection.auth.AGENT:
+  en: "SSH agent"
+  ru: "SSH-агент"

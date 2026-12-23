@@ -19,11 +19,14 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bobr_core::credentials::{Kept, Secret, SecretStore, StoreUnavailable};
-use bobr_ui::connection::model::{FILE, Saved};
+use bobr_ui::connection::model::{FILE, Saved, merge};
+use bobr_ui::connection::network::{Hop, Network};
 use bobr_ui::connection::view::tester;
 use bobr_ui::connection::view::{Tester, Wizard, WizardEvent};
 use bobr_ui::connection::{self, Java};
@@ -105,6 +108,144 @@ fn a_profile_is_saved_reopened_and_removed_without_leaving_its_password() {
     assert!(connections.remove(&id).expect("remove"));
     assert!(connections.iter().next().is_none());
     fs::remove_dir_all(root).expect("clean");
+}
+
+#[test]
+fn network_settings_and_driver_properties_are_saved_without_secrets() {
+    let root = root("network");
+    let store = Store::default();
+    let mut connections = Saved::open(&root, Box::new(store.clone())).expect("open");
+    let mut draft = connections.draft(None, "General").expect("draft");
+    for (key, value) in [
+        ("ssh.enabled", "true"),
+        ("ssh.host", "jump.example"),
+        ("ssh.user", "tunnel"),
+        ("ssh.password", "s3cretSSH"),
+        ("proxy.socks-host", "proxy.example"),
+        ("proxy.password", "s3cretPROXY"),
+        ("properties", "ApplicationName = bobr\n\nssl=true"),
+    ] {
+        draft.values.insert(key.into(), value.into());
+    }
+    let (id, _) = connections.save(&draft).expect("save");
+    let file = fs::read_to_string(root.join(FILE)).expect("file");
+    assert!(!file.contains("s3cret"), "{file}");
+
+    let mut connections = Saved::open(&root, Box::new(store.clone())).expect("reopen");
+    let draft = connections.draft(Some(&id), "").expect("draft");
+    assert_eq!(draft.values["ssh.host"], "jump.example");
+    assert_eq!(draft.values["ssh.port"], "22");
+    assert_eq!(draft.values["ssh.password"], "");
+    assert_eq!(draft.values["properties"], "ApplicationName=bobr\nssl=true");
+    let (target, _) = connections.target(&draft).expect("target");
+    let property = ("ApplicationName".to_owned(), "bobr".to_owned());
+    assert!(target.settings.properties.contains(&property));
+    let ssh = target.network.ssh.expect("ssh");
+    assert_eq!(ssh.user, "tunnel");
+    assert_eq!(ssh.password.expect("saved").expose(), "s3cretSSH");
+    // switched off, but its values stay in the form
+    assert!(target.network.proxy.is_none());
+
+    // the window reads the same from the state of the workspace and unlocks it
+    let mut state = serde_json::Value::Null;
+    merge(&root, &mut state);
+    let mut profile = connection::profiles(&state).remove(0);
+    assert!(
+        profile
+            .network
+            .ssh
+            .as_ref()
+            .expect("ssh")
+            .password
+            .is_none()
+    );
+    assert!(profile.settings.properties.contains(&property));
+    connections.unlock(&mut profile);
+    assert!(profile.network.ssh.expect("ssh").password.is_some());
+
+    // a removed property is gone, and one which names a password is refused
+    let mut draft = connections.draft(Some(&id), "").expect("draft");
+    draft.values.insert("properties".into(), "ssl=true".into());
+    connections.save(&draft).expect("save");
+    let file = fs::read_to_string(root.join(FILE)).expect("file");
+    assert!(!file.contains("ApplicationName"), "{file}");
+    draft
+        .values
+        .insert("properties".into(), "sslpassword=x".into());
+    assert!(connections.save(&draft).is_err());
+    assert!(connections.remove(&id).expect("remove"));
+    assert!(store.0.lock().expect("store").is_empty());
+    fs::remove_dir_all(root).expect("clean");
+}
+
+/// A SOCKS5 proxy for one user which answers in the place of the target.
+fn proxy() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    std::thread::spawn(move || {
+        for mut socket in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut read = |count: usize| {
+                    let mut bytes = vec![0; count];
+                    socket.read_exact(&mut bytes).map(|()| bytes)
+                };
+                // greeting, user and password, then CONNECT to a domain name
+                let methods = read(2)?[1];
+                read(methods.into())?;
+                socket.write_all(&[5, 2])?;
+                let mut read = |count: usize| {
+                    let mut bytes = vec![0; count];
+                    socket.read_exact(&mut bytes).map(|()| bytes)
+                };
+                let user = read(2)?[1];
+                let user = read(user.into())?;
+                let password = read(1)?[0];
+                let password = read(password.into())?;
+                let ok = user == b"walker" && password == b"s3cretPROXY";
+                socket.write_all(&[1, u8::from(!ok)])?;
+                let mut read = |count: usize| {
+                    let mut bytes = vec![0; count];
+                    socket.read_exact(&mut bytes).map(|()| bytes)
+                };
+                read(4)?;
+                let name = read(1)?[0];
+                read(usize::from(name) + 2)?;
+                socket.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])?;
+                socket.write_all(b"database")?;
+                std::io::Result::Ok(())
+            });
+        }
+    });
+    port
+}
+
+#[test]
+fn a_connection_goes_through_the_socks_proxy() {
+    let network = |password: &str| Network {
+        proxy: Some(Hop {
+            user: "walker".into(),
+            properties: [
+                ("socks-host".into(), "127.0.0.1".into()),
+                ("socks-port".into(), proxy().to_string()),
+            ]
+            .into(),
+            password: Some(Secret::new(password)),
+        }),
+        ..Network::default()
+    };
+    let route = network("s3cretPROXY").open("db.internal", "5432");
+    let route = route.expect("open").expect("a route");
+    let (host, port) = route.address();
+    let mut socket = TcpStream::connect(format!("{host}:{port}")).expect("local port");
+    let mut answer = [0; 8];
+    socket.read_exact(&mut answer).expect("through");
+    assert_eq!(&answer, b"database");
+
+    let refused = network("wrong").open("db.internal", "5432").err();
+    let message = refused.expect("refused").message;
+    assert!(!message.contains("wrong"), "{message}");
+    let direct = Network::default().open("db", "5432").expect("direct");
+    assert!(direct.is_none());
 }
 
 #[test]

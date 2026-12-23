@@ -4,5 +4,6 @@
 mod hostkeys;
 mod login;
 pub mod settings;
+pub mod socks;
 pub mod ssh;
 pub mod tls;
