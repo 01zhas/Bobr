@@ -302,6 +302,14 @@ fn postgresql_pages_types_and_cancel() {
     let (rows, last) = run(&worker, session, types);
     assert_eq!(rows.len(), 1, "{last:?}");
     assert!(matches!(rows[0][12], Value::Lob(_)));
+    // money is its text below and above a thousand, never a number cut at the separator
+    for (value, shown) in [("12.34", "$12.34"), ("1234.5", "$1,234.50")] {
+        let (rows, _) = run(&worker, session, &format!("select '{value}'::money"));
+        assert!(
+            matches!(&rows[0][0], Value::Opaque(money) if money.text.as_deref() == Some(shown)),
+            "{rows:?}"
+        );
+    }
     let mut request = execute(&worker, session, "select pg_sleep(60)", 1).expect("send");
     assert!(request.next_timeout(Duration::from_millis(500)).is_none());
     request.cancel().expect("cancel");

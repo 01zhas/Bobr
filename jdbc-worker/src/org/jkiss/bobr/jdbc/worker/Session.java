@@ -313,7 +313,11 @@ final class Session {
                     return encoded;
                 }
             }
-            if (value instanceof Boolean || value instanceof Number || value instanceof UUID
+            // PostgreSQL's driver gives money as a number up to the first thousands separator and
+            // fails after it; its text is the whole value and what the server reads back
+            if (value instanceof Double && rows.getMetaData().getColumnTypeName(column).equals("money")) {
+                type = "money";
+            } else if (value instanceof Boolean || value instanceof Number || value instanceof UUID
                 || value instanceof LocalDate || value instanceof LocalTime || value instanceof LocalDateTime
                 || value instanceof OffsetTime || value instanceof OffsetDateTime) {
                 return cell(value);

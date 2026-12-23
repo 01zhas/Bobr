@@ -1,6 +1,6 @@
 //! The grid: its rows, selection and copy without a window, and what a headless window builds.
 
-use bobr_data::{Filter, Lob, LobPreview, SortKey, SortRule, Table, Value};
+use bobr_data::{Filter, Lob, LobPreview, Opaque, SortKey, SortRule, Table, Value};
 use bobr_ui::grid::{CopyFormat, CopyRefused, Grid, GridEvent, GridView, Place};
 use bobr_ui::primary;
 use bobr_ui::results::{ResultsEvent, ResultsView};
@@ -252,6 +252,32 @@ fn edits_follow_their_row_and_are_undone() {
     assert!(grid.table.is_edited(first, 0));
     grid.revert();
     assert!(!grid.table.is_dirty());
+}
+
+#[test]
+fn a_value_of_postgresql_without_a_type_here_is_edited_as_its_text() {
+    let opaque = |provider: &str, text: String| {
+        Value::Opaque(Opaque {
+            provider: provider.into(),
+            type_name: "money".into(),
+            text: Some(text),
+        })
+    };
+    let mut table = Table::new(3, usize::MAX);
+    let row = vec![
+        opaque("postgresql", "$1,000.00".into()),
+        opaque("postgresql", "x".repeat(64 * 1024 - 1)),
+        opaque("mysql", "POINT(1 2)".into()),
+    ];
+    assert!(table.append(vec![row]).is_ok());
+    let mut grid = Grid::new(table, vec!["price".into(), "cut".into(), "other".into()]);
+    let row = grid.table.order()[0];
+    assert_eq!(grid.editable(row, 0).as_deref(), Some("$1,000.00"));
+    // a cut text would be written back cut
+    assert_eq!(grid.editable(row, 1), None);
+    assert_eq!(grid.editable(row, 2), None);
+    grid.set_text(row, 0, "$2.50".into()).unwrap();
+    assert_eq!(grid.table.row(row).unwrap()[0], Value::Text("$2.50".into()));
 }
 
 #[test]

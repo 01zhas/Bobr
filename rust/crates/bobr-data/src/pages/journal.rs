@@ -51,7 +51,7 @@ impl Table {
             .original(row)
             .ok_or_else(|| invalid("The row is not loaded"))?
             .swap_remove(column);
-        if !original.is_editable() {
+        if !original.is_replaceable() {
             return Err(invalid("The value cannot be edited"));
         }
         let shown = self

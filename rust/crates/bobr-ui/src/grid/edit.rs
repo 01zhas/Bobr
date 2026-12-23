@@ -68,10 +68,10 @@ fn typed(before: &Value, text: String) -> Result<Value, Error> {
 
 /// Whether a value can be replaced by typed text.
 fn typable(value: &Value) -> bool {
-    !matches!(
-        value,
-        Value::Bytes(_) | Value::Array(_) | Value::Struct { .. } | Value::Opaque(_) | Value::Lob(_)
-    )
+    match value {
+        Value::Bytes(_) | Value::Array(_) | Value::Struct { .. } | Value::Lob(_) => false,
+        _ => value.is_replaceable(),
+    }
 }
 
 impl Grid {

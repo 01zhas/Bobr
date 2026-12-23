@@ -59,9 +59,13 @@ pub enum LobPreview {
     Text(String),
 }
 
+/// The JDBC worker cuts a longer text of a value of no known type.
+const WHOLE_TEXT: usize = 64 * 1024 - 1;
+
 /// What is known about a value that has no type of its own here.
 ///
-/// It is shown, but never edited or guessed: it does not turn into an empty string or a float.
+/// It is never guessed: it does not turn into an empty string or a float. Only PostgreSQL values
+/// are replaced, by text, see [`Value::is_replaceable`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opaque {
     /// DBeaver provider id, for example `mysql`.
@@ -93,6 +97,19 @@ impl Value {
             Self::Struct { fields, .. } => fields.iter().all(|(_, value)| value.is_editable()),
             Self::Opaque(_) => false,
             _ => true,
+        }
+    }
+
+    /// Whether another value can be written over this one. PostgreSQL reads back the text it
+    /// writes for money, hstore, interval, json, ranges and the like, so such a value can be
+    /// replaced by text when its whole text is here.
+    pub fn is_replaceable(&self) -> bool {
+        match self {
+            Self::Opaque(opaque) => {
+                let whole = |text: &String| text.chars().count() < WHOLE_TEXT;
+                opaque.provider == "postgresql" && opaque.text.as_ref().is_some_and(whole)
+            }
+            _ => self.is_editable(),
         }
     }
 
