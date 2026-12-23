@@ -21,6 +21,11 @@ fn start(mode: &str) -> (Peer, Result<Channel, bobr_core::Error>) {
     let classes = std::env::var("BOBR_JDBC_PEER_CLASSES").expect("BOBR_JDBC_PEER_CLASSES");
     let mut child = Command::new("java")
         .args([
+            // stdout is the channel: what the JVM itself has to say goes to stderr, as with the
+            // worker of the client
+            "-Xlog:disable",
+            "-Xlog:all=warning:stderr",
+            "-XX:+DisplayVMOutputToStderr",
             "-cp",
             &classes,
             "org.jkiss.bobr.jdbc.protocol.TestPeer",
