@@ -846,6 +846,20 @@ impl TreePanel {
         self.changed(cx);
     }
 
+    /// Reads the objects of one connection again.
+    pub(crate) fn refresh_connection(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        let node = Node::Connection {
+            project: project.to_owned(),
+            id: id.to_owned(),
+        };
+        self.hub.update(cx, |hub, cx| {
+            hub.catalogs.refresh(&node);
+            cx.notify();
+        });
+        cx.default_global::<MetadataRefreshed>();
+        self.changed(cx);
+    }
+
     pub fn toggle_favorite(&mut self, cx: &mut Context<Self>) {
         let keys: Vec<String> = self
             .tree

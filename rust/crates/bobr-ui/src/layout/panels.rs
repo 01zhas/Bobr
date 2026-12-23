@@ -3,6 +3,7 @@
 //! A panel is a [`gpui_kit::component::dock::Panel`] with a name which never changes, because it
 //! is written into the layout file, and a builder registered in [`register`].
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -22,8 +23,8 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, MouseButton, Pixels,
-    Subscription, Task, WeakEntity, Window, div, px,
+    App, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, Global, MouseButton,
+    Pixels, Subscription, Task, WeakEntity, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -44,6 +45,8 @@ pub const NAVIGATOR: &str = "navigator";
 pub const PROJECTS: &str = "projects";
 pub const SCRIPTS: &str = "scripts";
 pub const LOG: &str = "log";
+/// How high one result is when all are in one tab.
+const STACKED_HEIGHT: f32 = 240.;
 /// How high the results of a script open.
 const RESULTS_HEIGHT: Pixels = px(280.);
 const RESULTS_WIDTH: Pixels = px(480.);
@@ -321,6 +324,12 @@ pub struct EditorPanel {
     results_hidden: bool,
     /// The results are beside the script instead of below it.
     results_side: bool,
+    /// The results hide the script.
+    results_maximized: bool,
+    /// All results are under each other instead of in tabs of their own.
+    results_stacked: bool,
+    /// Results which the next run leaves as they are.
+    pinned_results: HashSet<EntityId>,
     split: Entity<ResizableState>,
     /// The name of the recovery buffer.
     pub(crate) buffer: String,
@@ -341,6 +350,23 @@ pub struct EditorPanel {
 impl EditorPanel {
     pub fn source(&self) -> &Source {
         &self.source
+    }
+
+    pub(crate) fn sql_editor(&self) -> Entity<SqlEditor> {
+        self.editor.clone()
+    }
+
+    /// The connection which was chosen for the script, over the one of its file.
+    pub fn chosen_connection(&self) -> Option<&str> {
+        self.chosen.as_deref()
+    }
+
+    /// The file of the script outside the workspace was renamed.
+    pub(crate) fn file_moved(&mut self, to: PathBuf, cx: &mut Context<Self>) {
+        self.source = Source::File(to);
+        self.flush(cx);
+        cx.emit(PanelEvent::LayoutChanged);
+        cx.notify();
     }
 
     /// The place of the caret in the text, in bytes.
@@ -470,6 +496,9 @@ impl EditorPanel {
             selected: 0,
             results_hidden: false,
             results_side: false,
+            results_maximized: false,
+            results_stacked: false,
+            pinned_results: HashSet::new(),
             split: cx.new(|_| ResizableState::default()),
             state,
             dirty,
@@ -492,8 +521,27 @@ impl EditorPanel {
         cx.notify();
     }
 
+    /// The result at `place` among those which a run may write to.
+    pub(super) fn free_result(&self, place: usize) -> Option<Entity<ResultsView>> {
+        let mut free = self
+            .results
+            .iter()
+            .filter(|view| !self.pinned_results.contains(&view.entity_id()));
+        free.nth(place).cloned()
+    }
+
+    /// Closes the results after the first `kept` which are not pinned.
     pub(super) fn close_results_from(&mut self, kept: usize, cx: &mut Context<Self>) {
-        self.results.truncate(kept);
+        let mut free = 0;
+        let pinned = &self.pinned_results;
+        self.results.retain(|view| {
+            let pinned = pinned.contains(&view.entity_id());
+            free += usize::from(!pinned);
+            pinned || free <= kept
+        });
+        for (place, view) in self.results.iter().enumerate() {
+            view.update(cx, |view, _| view.number = place);
+        }
         self.selected = self.selected.min(self.results.len().saturating_sub(1));
         self.results_hidden = false;
         cx.notify();
@@ -514,6 +562,33 @@ impl EditorPanel {
     pub(super) fn toggle_results(&mut self, cx: &mut Context<Self>) {
         self.results_hidden = !self.results_hidden;
         cx.notify();
+    }
+
+    pub(super) fn maximize_results(&mut self, cx: &mut Context<Self>) {
+        self.results_maximized = !self.results_maximized;
+        self.results_hidden = false;
+        cx.notify();
+    }
+
+    pub(super) fn stack_results(&mut self, cx: &mut Context<Self>) {
+        self.results_stacked = !self.results_stacked;
+        self.results_hidden = false;
+        cx.notify();
+    }
+
+    pub(super) fn pin_result(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.results.get(self.selected)
+            && !self.pinned_results.remove(&view.entity_id())
+        {
+            self.pinned_results.insert(view.entity_id());
+        }
+        cx.notify();
+    }
+
+    /// Whether the shown result is pinned.
+    pub fn result_pinned(&self) -> bool {
+        let shown = self.results.get(self.selected);
+        shown.is_some_and(|view| self.pinned_results.contains(&view.entity_id()))
     }
 
     /// Puts the results beside the script, or back below it.
@@ -862,6 +937,10 @@ impl Render for EditorPanel {
                 0 => tr("results.title"),
                 n => format!("{} {}", tr("results.title"), n + 1),
             };
+            let number = match self.pinned_results.contains(&view.entity_id()) {
+                true => format!("{number} · {}", tr("results.pinned")),
+                false => number,
+            };
             // The first one stays, and changes which were not written keep their tab
             let closable = index > 0 && !dirty(view, cx);
             let close = Button::new(("close-result", index))
@@ -896,6 +975,29 @@ impl Render for EditorPanel {
                 this.selected = *index;
                 cx.notify();
             }));
+        // the tab bar gives way to the results themselves
+        let body = match self.results_stacked && self.results.len() > 1 {
+            true => v_flex()
+                .id("stacked-results")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(
+                    self.results
+                        .iter()
+                        .map(|view| div().h(px(STACKED_HEIGHT)).flex_none().child(view.clone())),
+                )
+                .into_any_element(),
+            false => div()
+                .flex_1()
+                .min_h_0()
+                .child(shown.clone())
+                .into_any_element(),
+        };
+        let results = v_flex().size_full().child(tabs).child(body);
+        if self.results_maximized {
+            return results.into_any_element();
+        }
         let split = match side {
             true => h_resizable(("script-side", cx.entity_id())),
             false => v_resizable(("script", cx.entity_id())),
@@ -906,12 +1008,7 @@ impl Render for EditorPanel {
             .child(
                 resizable_panel()
                     .size(if side { RESULTS_WIDTH } else { RESULTS_HEIGHT })
-                    .child(
-                        v_flex()
-                            .size_full()
-                            .child(tabs)
-                            .child(div().flex_1().min_h_0().child(shown.clone())),
-                    ),
+                    .child(results),
             )
             .into_any_element()
     }

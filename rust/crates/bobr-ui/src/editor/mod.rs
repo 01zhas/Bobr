@@ -19,4 +19,5 @@
 
 pub mod buffer;
 pub mod language;
+pub mod text;
 pub mod view;

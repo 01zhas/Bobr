@@ -60,6 +60,47 @@ actions!(
     ]
 );
 
+// The commands of `org.jkiss.dbeaver.ui.editors.sql` for the text, the script and the results.
+actions!(
+    bobr,
+    [
+        ToggleLineComment,
+        ToggleBlockComment,
+        GoToBracket,
+        SelectToBracket,
+        TrimSpaces,
+        TrimLeadingSpaces,
+        TrimTrailingSpaces,
+        UpperCase,
+        LowerCase,
+        DelimitedList,
+        WordWrap,
+        FoldAll,
+        UnfoldAll,
+        Folding,
+        SqlParser,
+        NextQuery,
+        PreviousQuery,
+        ExecuteFromPosition,
+        EvaluateExpression,
+        SelectAllRows,
+        CopyQuery,
+        SearchWeb,
+        RefreshSchema,
+        MaximizeResults,
+        PinResult,
+        MultipleResults,
+        RecentScript,
+        ShowScripts,
+        RenameScript,
+        DeleteScript,
+        ImportScript,
+        ExportScript,
+        ConnectionFromNavigator,
+        SyncConnection,
+    ]
+);
+
 /// Key context of the window.
 pub const CONTEXT: &str = "Bobr";
 
@@ -70,6 +111,26 @@ pub(crate) fn bind_keys(cx: &mut App) {
         let context = Some(context);
         cx.bind_keys([
             KeyBinding::new("f3", NewScript, context),
+            KeyBinding::new(primary!("/"), ToggleLineComment, context),
+            KeyBinding::new(primary!("shift-/"), ToggleBlockComment, context),
+            KeyBinding::new(primary!("?"), ToggleBlockComment, context),
+            KeyBinding::new(primary!("shift-["), GoToBracket, context),
+            KeyBinding::new(primary!("{"), GoToBracket, context),
+            KeyBinding::new(primary!("shift-]"), SelectToBracket, context),
+            KeyBinding::new(primary!("}"), SelectToBracket, context),
+            // the keys of the text editor of Eclipse
+            KeyBinding::new(primary!("shift-x"), UpperCase, context),
+            KeyBinding::new(primary!("shift-y"), LowerCase, context),
+            KeyBinding::new("ctrl-alt-shift-w", WordWrap, context),
+            KeyBinding::new("alt-down", NextQuery, context),
+            KeyBinding::new("alt-up", PreviousQuery, context),
+            KeyBinding::new("alt-p", ExecuteFromPosition, context),
+            KeyBinding::new("ctrl-alt-'", EvaluateExpression, context),
+            KeyBinding::new("ctrl-alt-shift-a", SelectAllRows, context),
+            KeyBinding::new(primary!("shift-t"), MaximizeResults, context),
+            KeyBinding::new("ctrl-alt-shift-o", ImportScript, context),
+            KeyBinding::new(primary!("shift-."), ConnectionFromNavigator, context),
+            KeyBinding::new(primary!(">"), ConnectionFromNavigator, context),
             // The keys of `org.jkiss.dbeaver.ui.editors.sql`
             KeyBinding::new(primary!("enter"), Execute, context),
             KeyBinding::new("alt-x", ExecuteScript, context),
@@ -110,7 +171,7 @@ fn entry(key: &'static str, action: impl Action) -> Option<Entry> {
 }
 
 /// `None` is a separator.
-fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
+fn catalog() -> [(&'static str, Vec<Option<Entry>>); 6] {
     [
         (
             "menu.file",
@@ -170,6 +231,48 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
             ],
         ),
         (
+            "menu.sql",
+            vec![
+                entry("command.execute_from_position", ExecuteFromPosition),
+                entry("command.evaluate", EvaluateExpression),
+                entry("command.all_rows", SelectAllRows),
+                entry("command.next_query", NextQuery),
+                entry("command.previous_query", PreviousQuery),
+                entry("command.copy_query", CopyQuery),
+                entry("command.search_web", SearchWeb),
+                entry("command.refresh_schema", RefreshSchema),
+                None,
+                entry("command.line_comment", ToggleLineComment),
+                entry("command.block_comment", ToggleBlockComment),
+                entry("command.upper_case", UpperCase),
+                entry("command.lower_case", LowerCase),
+                entry("command.trim", TrimSpaces),
+                entry("command.trim_leading", TrimLeadingSpaces),
+                entry("command.trim_trailing", TrimTrailingSpaces),
+                entry("command.delimited_list", DelimitedList),
+                entry("command.go_to_bracket", GoToBracket),
+                entry("command.select_to_bracket", SelectToBracket),
+                None,
+                entry("command.word_wrap", WordWrap),
+                entry("command.folding", Folding),
+                entry("command.fold_all", FoldAll),
+                entry("command.unfold_all", UnfoldAll),
+                entry("command.sql_parser", SqlParser),
+                entry("command.maximize_results", MaximizeResults),
+                entry("command.pin_result", PinResult),
+                entry("command.multiple_results", MultipleResults),
+                None,
+                entry("command.recent_script", RecentScript),
+                entry("command.show_scripts", ShowScripts),
+                entry("command.rename_script", RenameScript),
+                entry("command.delete_script", DeleteScript),
+                entry("command.import_script", ImportScript),
+                entry("command.export_script", ExportScript),
+                entry("command.connection_from_navigator", ConnectionFromNavigator),
+                entry("command.sync_connection", SyncConnection),
+            ],
+        ),
+        (
             "menu.help",
             vec![
                 entry("command.palette", CommandPalette),
@@ -197,9 +300,10 @@ pub(crate) fn all() -> Vec<(String, Box<dyn Action>)> {
 /// File, Edit, …, Window, Help.
 pub(crate) fn set_menus(cx: &mut App) {
     let mut catalog = catalog();
-    // To File, Edit, Database, Window, Help
+    // To File, Edit, Database, SQL, Window, Help
     catalog.swap(1, 2);
     catalog.swap(2, 3);
+    catalog[3..5].rotate_right(1);
     // macOS has its menu at the top of the screen, and names the first one after the program
     if cfg!(target_os = "macos") {
         let program = vec![entry("command.quit", Quit)];

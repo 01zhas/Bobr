@@ -41,6 +41,7 @@ use gpui_kit::{
 
 use super::buffer::{Document, FileError, LARGE};
 use super::language::{self, Analyzer, LIMIT, Language, Provider, Source};
+use super::text::{self, Change, Morph, Trim};
 use crate::i18n::tr;
 use crate::primary;
 
@@ -113,6 +114,11 @@ pub struct SqlEditor {
     /// The waiting or running search for errors; replacing it cancels it.
     analysis: Task<()>,
     signature: Option<String>,
+    /// Long lines are broken on the screen.
+    wrap: bool,
+    folding: bool,
+    /// Off, the script is neither coloured nor checked.
+    parsing: bool,
 }
 
 impl EventEmitter<SqlEditorEvent> for SqlEditor {}
@@ -181,6 +187,9 @@ impl SqlEditor {
             diagnostics: Vec::new(),
             analysis: Task::ready(()),
             signature: None,
+            wrap: false,
+            folding: true,
+            parsing: true,
         }
     }
 
@@ -202,10 +211,12 @@ impl SqlEditor {
     pub fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let large = text.len() > LARGE;
         self.bookmarks.set(Vec::new(), cx);
+        let (parsing, folding) = (self.parsing, self.folding);
         self.state.update(cx, |state, cx| {
             // highlighting and folds of a very large script would hold up typing
-            state.set_highlighter(if large { "text" } else { "sql" }, cx);
-            state.set_folding(!large, window, cx);
+            let plain = large || !parsing;
+            state.set_highlighter(if plain { "text" } else { "sql" }, cx);
+            state.set_folding(folding && !large, window, cx);
             state.set_value(text, window, cx);
         });
         self.saved = hash(self.state.read(cx).text());
@@ -273,7 +284,7 @@ impl SqlEditor {
     }
 
     fn analyze(&mut self, cx: &mut Context<Self>) {
-        let Some(analyzer) = self.analyzer.clone() else {
+        let Some(analyzer) = self.analyzer.clone().filter(|_| self.parsing) else {
             return;
         };
         let (revision, text) = self.snapshot(cx);
@@ -423,6 +434,131 @@ impl SqlEditor {
             let at = state.text().offset_utf16_to_offset(cursor);
             state.set_selected_range(at..at, cx);
         });
+    }
+
+    fn change(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.begin_undo_group();
+            state.set_selected_range(change.range, cx);
+            state.replace(change.text, window, cx);
+            state.end_undo_group();
+            state.set_selected_range(change.select, cx);
+        });
+    }
+
+    /// Applies what `edit` makes of the text and the selection.
+    fn edit(
+        &mut self,
+        edit: impl FnOnce(&str, std::ops::Range<usize>) -> Option<Change>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        let change = edit(&state.value(), state.selected_range());
+        if let Some(change) = change {
+            self.change(change, window, cx);
+        }
+    }
+
+    pub fn toggle_line_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let edit = |t: &str, s| Some(text::toggle_line_comment(t, s));
+        self.edit(edit, window, cx);
+    }
+
+    pub fn toggle_block_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let edit = |t: &str, s| Some(text::toggle_block_comment(t, s));
+        self.edit(edit, window, cx);
+    }
+
+    pub fn trim(&mut self, how: Trim, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit(|t, s| Some(text::trim(t, s, how)), window, cx);
+    }
+
+    pub fn change_case(&mut self, upper: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit(|t, s| text::change_case(t, s, upper), window, cx);
+    }
+
+    /// The selected values as a delimited list. `false` without a selection.
+    pub fn morph(&mut self, options: &Morph, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let state = self.state.read(cx);
+        let range = state.selected_range();
+        if range.is_empty() {
+            return false;
+        }
+        let made = text::morph(&state.value()[range.clone()], options);
+        let select = range.start..range.start + made.len();
+        let change = Change {
+            range,
+            text: made,
+            select,
+        };
+        self.change(change, window, cx);
+        true
+    }
+
+    /// Goes past the pair of the bracket at the cursor, or with `select` selects both and what
+    /// is between.
+    pub fn matching_bracket(&mut self, select: bool, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let Some((here, pair)) = text::matching_bracket(&state.value(), state.cursor()) else {
+            return;
+        };
+        let range = match select {
+            true => here.min(pair)..here.max(pair) + 1,
+            false => pair + 1..pair + 1,
+        };
+        self.state
+            .update(cx, |state, cx| state.set_selected_range(range, cx));
+    }
+
+    pub fn toggle_word_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wrap = !self.wrap;
+        let wrap = self.wrap;
+        self.state
+            .update(cx, |state, cx| state.set_soft_wrap(wrap, window, cx));
+    }
+
+    pub fn word_wrap(&self) -> bool {
+        self.wrap
+    }
+
+    pub fn toggle_folding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.folding = !self.folding;
+        let folding = self.folding && self.state.read(cx).text().len() <= LARGE;
+        self.state
+            .update(cx, |state, cx| state.set_folding(folding, window, cx));
+    }
+
+    pub fn folding(&self) -> bool {
+        self.folding
+    }
+
+    pub fn fold_all(&mut self, fold: bool, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| match fold {
+            true => state.fold_all(cx),
+            false => state.unfold_all(cx),
+        });
+    }
+
+    /// Turns highlighting and the search for errors off and on.
+    pub fn toggle_parsing(&mut self, cx: &mut Context<Self>) {
+        self.parsing = !self.parsing;
+        let plain = !self.parsing || self.state.read(cx).text().len() > LARGE;
+        self.state.update(cx, |state, cx| {
+            state.set_highlighter(if plain { "text" } else { "sql" }, cx)
+        });
+        if self.parsing {
+            self.analyze(cx);
+        } else {
+            self.analysis = Task::ready(());
+            let text = self.state.read(cx).text().clone();
+            self.mark_errors(self.revision, &text, Vec::new(), cx);
+        }
+        cx.notify();
+    }
+
+    pub fn parsing(&self) -> bool {
+        self.parsing
     }
 
     /// The first [`SqlEditor::save`] of a script without a file writes it to `path`.

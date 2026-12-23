@@ -24,6 +24,7 @@ mod history;
 mod monitor;
 pub(crate) mod save;
 mod settings;
+mod sql_commands;
 mod transfer;
 mod virtual_table;
 
@@ -79,6 +80,8 @@ pub struct MainWindow {
     dashboards: Vec<WeakEntity<DashboardPanel>>,
     /// The tabs of backups and restores, with the generation of their connection.
     tools: Vec<(u64, WeakEntity<DumpPanel>)>,
+    /// Set while the scripts follow the connection chosen in the navigator.
+    navigator_sync: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -215,6 +218,7 @@ impl MainWindow {
             tasks: None,
             dashboards: Vec::new(),
             tools: Vec::new(),
+            navigator_sync: None,
             _subscriptions: subscriptions,
         };
         this.restore_layout(window, cx);
@@ -1527,6 +1531,11 @@ impl Render for MainWindow {
                     .on_action(cx.listener(Self::close_tab))
                     .on_action(cx.listener(Self::close_others))
                     .on_action(cx.listener(Self::pin_tab))
+            })
+            .on_action(cx.listener(Self::recent_script))
+            .on_action(cx.listener(Self::show_scripts))
+            .when(Self::active_editor(cx).is_some(), |this| {
+                Self::sql_commands(this, cx)
             })
             .on_action(cx.listener(Self::toggle_navigator))
             .on_action(cx.listener(Self::toggle_log))

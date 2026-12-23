@@ -48,6 +48,8 @@ use crate::settings::model::{CONFIRM_DANGEROUS, FETCH_SIZE, SCRIPT_COMMIT, SCRIP
 use crate::transfer::export::repeatable;
 use crate::transfer::pragma::{self, Pragma};
 
+mod run_commands;
+
 /// How long a commit or rollback may take before the worker is stopped.
 const TRANSACTION_WAIT: Duration = Duration::from_secs(60);
 /// Bytes of loaded pages of one result, BOBR-81.
@@ -352,6 +354,8 @@ struct Request {
     on: Option<u64>,
     /// The user has said yes to running on a connection which asks before each execution.
     confirmed: bool,
+    /// The rows are all read at once.
+    all: bool,
 }
 
 /// What a run is asked to do.
@@ -1073,6 +1077,7 @@ impl MainWindow {
                 jump: true,
                 on: None,
                 confirmed: false,
+                all: false,
             },
             false,
             window,
@@ -1289,6 +1294,11 @@ impl MainWindow {
         if matches!(request.into, Into::Replace) {
             editor.update(cx, |editor, cx| editor.close_results_from(count.max(1), cx));
         }
+        // only the last statement has rows left to read
+        if let (true, Some((number, _))) = (request.all, &self.console.session(generation).open) {
+            let number = *number;
+            self.fetch(number, true, window, cx);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1427,7 +1437,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
-        let view = editor.read(cx).results.get(index).cloned();
+        let view = editor.read(cx).free_result(index);
         let number = view.and_then(|view| {
             let view = view.downgrade();
             self.console.tabs.iter().find(|tab| tab.view == view)
@@ -1571,6 +1581,7 @@ impl MainWindow {
             jump: false,
             on: None,
             confirmed: false,
+            all: false,
         };
         // Nothing is run, so nothing is asked about. A semicolon could start a second
         // statement, which the usual question then covers.
@@ -1698,6 +1709,7 @@ impl MainWindow {
             jump: false,
             on: None,
             confirmed: false,
+            all: false,
         };
         self.send(request, false, window, cx);
     }
@@ -2206,6 +2218,7 @@ impl MainWindow {
             jump: false,
             on: Some(on),
             confirmed: false,
+            all: false,
         };
         self.send(request, false, window, cx);
     }

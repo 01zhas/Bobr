@@ -78,7 +78,11 @@ impl Data {
         serde_json::from_slice(&fs::read(self.root.join(name)).ok()?).ok()
     }
 
-    fn write_json(&self, name: &str, value: &Value) -> Result<(), bobr_workspace::Error> {
+    pub(crate) fn write_json(
+        &self,
+        name: &str,
+        value: &Value,
+    ) -> Result<(), bobr_workspace::Error> {
         write_atomic(&self.root.join(name), format!("{value:#}\n").as_bytes())
     }
 
