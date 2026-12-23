@@ -60,7 +60,8 @@ fn main() -> ExitCode {
                 window.set_window_title("Bobr");
                 cx.new(|cx| {
                     let mut main = MainWindow::new(data, window, cx);
-                    main.first_run(window, cx);
+                    // a dialog needs the root of the window, which is made after this
+                    cx.defer_in(window, MainWindow::first_run);
                     for file in files {
                         main.open_file(file, window, cx);
                     }
