@@ -479,6 +479,7 @@ fn statement(kind: ObjectKind, schema: &str, name: &str) -> Result<String, Error
         ObjectKind::Extension => server_ddl::extension(name),
         ObjectKind::EventTrigger => server_ddl::event_trigger(name),
         ObjectKind::Publication => server_ddl::publication(name),
+        ObjectKind::Subscription => server_ddl::subscription(name),
         ObjectKind::ForeignWrapper => server_ddl::foreign_wrapper(name),
         ObjectKind::ForeignServer => server_ddl::foreign_server(name),
         other => {

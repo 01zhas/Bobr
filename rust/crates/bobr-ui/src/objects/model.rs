@@ -53,6 +53,7 @@ impl ObjectRef {
             | ObjectKind::Extension
             | ObjectKind::EventTrigger
             | ObjectKind::Publication
+            | ObjectKind::Subscription
             | ObjectKind::ForeignWrapper => return Vec::new(),
             ObjectKind::ForeignServer => ObjectKind::ForeignWrapper,
             _ => ObjectKind::Schema,
@@ -111,6 +112,7 @@ impl Page {
             | ObjectKind::Extension
             | ObjectKind::EventTrigger
             | ObjectKind::Publication
+            | ObjectKind::Subscription
             | ObjectKind::ForeignWrapper
             | ObjectKind::ForeignServer => &[Properties, Ddl],
             _ => &[Properties],

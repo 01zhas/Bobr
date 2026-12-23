@@ -1,7 +1,7 @@
 //! The statements which make again what belongs to no schema: a database, role, tablespace,
-//! extension, event trigger, publication, foreign wrapper or foreign server. A password is never
-//! read, so a role is made without one. A subscription has no script: its connection text may
-//! hold a password.
+//! extension, event trigger, publication, subscription, foreign wrapper or foreign server. A
+//! password is never read: a role is made without one, a subscription with an empty connection
+//! text, and of the options of a user mapping only the name of the remote user is read.
 
 use super::ddl::grants;
 use super::literal;
@@ -234,7 +234,33 @@ pub(super) fn foreign_wrapper(name: &str) -> String {
     .join(" union all ")
 }
 
-/// User mappings are left out: their options hold passwords.
+/// The connection text is not selected. With `connect = false` the server takes the empty one.
+pub(super) fn subscription(name: &str) -> String {
+    let o = format!(
+        "(select c.oid, c.subname, c.subowner, c.subslotname, c.subpublications, \
+         pg_catalog.quote_ident(c.subname) as q from pg_catalog.pg_subscription c \
+         where c.subname = {} and c.subdbid = (select d.oid from pg_catalog.pg_database d \
+         where d.datname = pg_catalog.current_database())) o",
+        literal(name)
+    );
+    [
+        format!(
+            "select 1, '', '-- The connection text is not read: it may hold a password.' from {o}"
+        ),
+        format!(
+            "select 2, '', pg_catalog.format('CREATE SUBSCRIPTION %s CONNECTION %L \
+             PUBLICATION %s WITH (connect = false, slot_name = %s)', o.q, '', \
+             (select pg_catalog.string_agg(pg_catalog.quote_ident(p.name), ', ') \
+             from pg_catalog.unnest(o.subpublications) p(name)), \
+             coalesce(pg_catalog.quote_literal(o.subslotname::text), 'NONE')) from {o}"
+        ),
+        shared_comment(&o, "pg_subscription", "SUBSCRIPTION"),
+        owner(&o, "SUBSCRIPTION", "subowner"),
+    ]
+    .join(" union all ")
+}
+
+/// Of the options of a user mapping only `user` leaves the server: the others hold passwords.
 pub(super) fn foreign_server(name: &str) -> String {
     let o = object("pg_foreign_server", "srvname", name);
     [
@@ -244,6 +270,15 @@ pub(super) fn foreign_server(name: &str) -> String {
              ' VERSION ' || pg_catalog.quote_literal(o.srvversion), w.fdwname, {}) from {o} \
              join pg_catalog.pg_foreign_data_wrapper w on w.oid = o.srvfdw",
             options("o.srvoptions"),
+        ),
+        format!(
+            "select 2, m.usename::text, pg_catalog.format('CREATE USER MAPPING FOR %s SERVER \
+             %s%s', case when m.umuser = 0 then 'PUBLIC' else \
+             pg_catalog.quote_ident(m.usename) end, o.q, (select pg_catalog.format(\
+             ' OPTIONS (\"user\" %L)', pg_catalog.substr(z.o, 6)) \
+             from pg_catalog.unnest(m.umoptions) z(o) \
+             where pg_catalog.starts_with(z.o, 'user='))) from {o} \
+             join pg_catalog.pg_user_mappings m on m.srvid = o.oid"
         ),
         comment(&o, "pg_foreign_server", "SERVER"),
         owner(&o, "SERVER", "srvowner"),

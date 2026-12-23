@@ -582,6 +582,9 @@ create rule keep as on delete to bobr_other.t do instead nothing;
 create foreign data wrapper bobr_wrapper;
 create server bobr_server type 'kind' version '1' foreign data wrapper bobr_wrapper
     options (host 'example.invalid');
+create user mapping for current_user server bobr_server
+    options (user 'remote', password 'not-a-secret');
+create user mapping for public server bobr_server;
 create publication bobr_publication for table bobr_other.t;
 create subscription bobr_subscription connection 'host=example.invalid password=not-a-secret'
     publication bobr_publication with (connect = false, slot_name = none);
@@ -740,23 +743,27 @@ fn lists_the_other_objects_of_postgresql() {
         "bobr_publication",
         "drop publication bobr_publication",
     );
-    again(
+    let server = again(
         ForeignServer,
         "bobr_server",
         "drop server bobr_server cascade",
     );
+    assert!(server.contains("OPTIONS (\"user\" 'remote')"), "{server}");
+    assert!(server.contains("FOR PUBLIC SERVER"), "{server}");
+    assert!(!server.contains("not-a-secret"), "{server}");
+    let subscription = again(
+        Subscription,
+        "bobr_subscription",
+        "drop subscription bobr_subscription",
+    );
+    assert!(!subscription.contains("not-a-secret"), "{subscription}");
     again(
         ForeignWrapper,
         "bobr_wrapper",
         "drop foreign data wrapper bobr_wrapper cascade",
     );
     assert!(ddl(Extension, "plpgsql").starts_with("CREATE EXTENSION IF NOT EXISTS plpgsql"));
-    for (kind, name) in [
-        (Tablespace, "pg_default"),
-        (Subscription, "bobr_subscription"),
-    ] {
-        assert!(pg::ddl(&worker, session, kind, "", name, TIMEOUT).is_err());
-    }
+    assert!(pg::ddl(&worker, session, Tablespace, "", "pg_default", TIMEOUT).is_err());
 
     for statement in split(OTHER_CLEANUP) {
         run(&worker, session, &statement);
