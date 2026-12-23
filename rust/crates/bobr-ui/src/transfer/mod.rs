@@ -13,7 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use bobr_transfer::csv::{Encoding, UTF_8, UTF_16LE};
+use bobr_transfer::database::Duplicates;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::prelude::*;
@@ -23,6 +25,49 @@ use serde_json::Value;
 use crate::i18n::tr;
 
 const FILE: &str = "transfer.json";
+
+/// What a load does with the rows which the table already has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Load {
+    pub truncate: bool,
+    pub duplicates: Duplicates,
+}
+
+const DUPLICATES: [(Duplicates, &str); 3] = [
+    (Duplicates::Fail, "transfer.duplicates.fail"),
+    (Duplicates::Skip, "transfer.duplicates.skip"),
+    (Duplicates::Update, "transfer.duplicates.update"),
+];
+
+/// The controls of a [`Load`], which `of` finds in the form.
+fn load_controls<T: 'static>(
+    load: Load,
+    this: Entity<T>,
+    of: fn(&mut T) -> &mut Load,
+) -> [gpui_kit::AnyElement; 2] {
+    let form = this.clone();
+    let truncate = Checkbox::new("truncate")
+        .label(tr("transfer.truncate"))
+        .checked(load.truncate)
+        .on_click(move |checked: &bool, _, cx| {
+            form.update(cx, |form, cx| {
+                of(form).truncate = *checked;
+                cx.notify();
+            });
+        });
+    let at = DUPLICATES.iter().position(|d| d.0 == load.duplicates);
+    let duplicates = choice(
+        "duplicates",
+        DUPLICATES.iter().map(|d| tr(d.1)).collect(),
+        at.unwrap_or(0),
+        this,
+        move |form, at, _| of(form).duplicates = DUPLICATES[at].0,
+    );
+    [
+        truncate.into_any_element(),
+        row(tr("transfer.duplicates.label"), duplicates).into_any_element(),
+    ]
+}
 
 /// What a running job and its dialog share.
 #[derive(Debug, Clone, Default)]

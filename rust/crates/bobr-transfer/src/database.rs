@@ -224,15 +224,34 @@ impl Records for Copied<'_> {
     }
 }
 
+/// What happens to a row whose key the table already has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Duplicates {
+    /// It is an error like any other.
+    #[default]
+    Fail,
+    /// The row of the table stays, and the new one counts as skipped.
+    Skip,
+    /// The row of the table gets the new values.
+    Update,
+}
+
 /// The statement of an import, checked before anything is sent.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Plan {
     head: String,
     columns: Vec<(usize, Kind)>,
     /// An empty value is itself, not NULL: the source tells the two apart.
     exact: bool,
-    /// The statement which creates the table, in the transaction of the rows.
-    create: Option<String>,
+    /// The quoted name of the table and of each column.
+    table: String,
+    names: Vec<String>,
+    /// Statements which run first, in the transaction of the rows.
+    first: Vec<String>,
+    /// The end of each `INSERT`.
+    tail: String,
+    /// The database may leave rows out without an error.
+    skips: bool,
 }
 
 impl Plan {
@@ -278,23 +297,75 @@ impl Plan {
             Some(schema) => format!("{}.", quoted(schema)?),
             None => String::new(),
         };
+        let table = format!("{schema}{}", quoted(table)?);
         Ok(Self {
-            head: format!(
-                "INSERT INTO {schema}{} ({}) VALUES ",
-                quoted(table)?,
-                names.join(", ")
-            ),
+            head: format!("INSERT INTO {table} ({}) VALUES ", names.join(", ")),
             columns: kinds,
             exact,
-            create: None,
+            table,
+            names,
+            first: Vec::new(),
+            tail: String::new(),
+            skips: false,
         })
     }
 
     /// The table is created first, by this statement. A failure before the first commit takes
     /// the table back too.
     pub fn creating(mut self, statement: String) -> Self {
-        self.create = Some(statement);
+        self.first.push(statement);
         self
+    }
+
+    /// The rows of the table are removed first; a failure before the first commit keeps them.
+    pub fn truncating(mut self) -> Self {
+        self.first.push(format!("TRUNCATE TABLE {}", self.table));
+        self
+    }
+
+    /// The query which names the columns of the primary key, for [`Plan::on_duplicate`].
+    pub fn key_query(&self) -> Result<String, Error> {
+        let table = literal(&Value::Text(self.table.clone()), Dialect::Postgres)
+            .ok_or_else(|| invalid("A name holds a NUL"))?;
+        Ok(format!(
+            "SELECT a.attname FROM pg_catalog.pg_index i JOIN pg_catalog.pg_attribute a \
+             ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey) \
+             WHERE i.indrelid = {table}::pg_catalog.regclass AND i.indisprimary"
+        ))
+    }
+
+    /// `key` is the primary key of the table; only [`Duplicates::Update`] needs it.
+    pub fn on_duplicate(mut self, duplicates: Duplicates, key: &[String]) -> Result<Self, Error> {
+        match duplicates {
+            Duplicates::Fail => {}
+            Duplicates::Skip => {
+                self.tail = " ON CONFLICT DO NOTHING".to_owned();
+                self.skips = true;
+            }
+            Duplicates::Update => {
+                if key.is_empty() {
+                    return Err(invalid("The table has no primary key to update by"));
+                }
+                let key = key
+                    .iter()
+                    .map(|name| quoted(name))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let set: Vec<_> = self
+                    .names
+                    .iter()
+                    .filter(|name| !key.contains(name))
+                    .map(|name| format!("{name} = EXCLUDED.{name}"))
+                    .collect();
+                let action = if set.is_empty() {
+                    self.skips = true;
+                    "NOTHING".to_owned()
+                } else {
+                    format!("UPDATE SET {}", set.join(", "))
+                };
+                self.tail = format!(" ON CONFLICT ({}) DO {action}", key.join(", "));
+            }
+        }
+        Ok(self)
     }
 
     /// The values of a record in parentheses.
@@ -402,12 +473,25 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn statement(&mut self, sql: &str, rows: Option<u64>) -> Result<(), Halt> {
+    /// Sends an `INSERT` of `rows` rows and says how many were written.
+    fn insert(&mut self, sql: &str, rows: u64, skips: bool) -> Result<u64, Halt> {
         match self.target.execute(sql, self.canceled) {
-            Outcome::Completed { updated } if rows.is_none() || updated == rows => Ok(()),
+            Outcome::Completed {
+                updated: Some(updated),
+            } if skips && updated <= rows => Ok(updated),
+            Outcome::Completed { updated } if updated == Some(rows) => Ok(rows),
             Outcome::Completed { updated } => Err(Halt::Stopped(format!(
-                "The database wrote {updated:?} rows instead of {rows:?}"
+                "The database wrote {updated:?} rows instead of {rows}"
             ))),
+            Outcome::Failed(failure) => Err(Halt::Stopped(failure.message)),
+            Outcome::Canceled => Err(Halt::Canceled),
+            Outcome::Unknown(message) => Err(Halt::Unknown(message)),
+        }
+    }
+
+    fn statement(&mut self, sql: &str) -> Result<(), Halt> {
+        match self.target.execute(sql, self.canceled) {
+            Outcome::Completed { .. } => Ok(()),
             Outcome::Failed(failure) => Err(Halt::Stopped(failure.message)),
             Outcome::Canceled => Err(Halt::Canceled),
             Outcome::Unknown(message) => Err(Halt::Unknown(message)),
@@ -461,10 +545,7 @@ pub fn import(
         .target
         .transaction(Transaction::AutoCommit(false))
         .map_err(Halt::from)
-        .and_then(|()| match &plan.create {
-            Some(create) => run.statement(create, None),
-            None => Ok(()),
-        })
+        .and_then(|()| plan.first.iter().try_for_each(|sql| run.statement(sql)))
         .and_then(|()| rows(&mut run, reader, plan, settings, progress));
     let began = run.lines;
     let (first_line, last_line) = began.unwrap_or((0, 0));
@@ -542,22 +623,25 @@ fn rows(
             .is_some_and(|every| run.open + batch.len() as u64 >= every);
         if !batch.is_empty() && (end || due || batch.len() >= size) {
             let rows = batch.len() as u64;
-            let sql = format!("{}{}", plan.head, batch.join(", "));
+            let sql = format!("{}{}{}", plan.head, batch.join(", "), plan.tail);
             batch.clear();
             if skip {
-                run.statement(&format!("SAVEPOINT {SAVEPOINT}"), None)?;
+                run.statement(&format!("SAVEPOINT {SAVEPOINT}"))?;
             }
             run.sent(first, last);
-            match run.statement(&sql, Some(rows)) {
-                Ok(()) => run.open += rows,
+            match run.insert(&sql, rows, plan.skips) {
+                Ok(written) => {
+                    run.open += written;
+                    run.report.skipped += rows - written;
+                }
                 Err(Halt::Stopped(message)) if skip => {
-                    run.statement(&format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}"), None)?;
+                    run.statement(&format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}"))?;
                     run.skip(first, message);
                 }
                 Err(halt) => return Err(halt),
             }
             if skip {
-                run.statement(&format!("RELEASE SAVEPOINT {SAVEPOINT}"), None)?;
+                run.statement(&format!("RELEASE SAVEPOINT {SAVEPOINT}"))?;
             }
             progress(run.report.committed + run.open);
             if due {

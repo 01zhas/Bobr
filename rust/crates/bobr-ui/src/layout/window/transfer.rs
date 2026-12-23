@@ -24,7 +24,7 @@ use crate::transfer::export::{
     self, ExportForm, ExportFrom, ExportJob, ExportRequested, Scope, repeatable,
 };
 use crate::transfer::import::{self, ImportForm, ImportJob, ImportRequested, IntoTable};
-use crate::transfer::{Job, Progress};
+use crate::transfer::{Job, Load, Progress};
 
 /// Rows of one page of a statement which is run for a transfer.
 const PAGE_ROWS: u64 = 1000;
@@ -71,12 +71,39 @@ fn columns_of(
     }
 }
 
+/// The plan with what the dialog asks to do with the rows of the table.
+fn loaded(plan: Plan, load: Load, connection: &mut Statements<'_>) -> Result<Plan, String> {
+    let plan = if load.truncate {
+        plan.truncating()
+    } else {
+        plan
+    };
+    let mut key = Vec::new();
+    if load.duplicates == database::Duplicates::Update {
+        let sql = plan.key_query().map_err(|error| error.to_string())?;
+        let outcome = connection.execute(&sql, &|| false, &mut |event| {
+            if let Event::Rows(rows) = event {
+                key.extend(rows.iter().filter_map(|row| row.first()?.text()));
+            }
+        });
+        match outcome {
+            Outcome::Completed { .. } => {}
+            Outcome::Failed(failure) => return Err(failure.message),
+            Outcome::Unknown(message) => return Err(message),
+            Outcome::Canceled => return Err(tr("console.canceled")),
+        }
+    }
+    plan.on_duplicate(load.duplicates, &key)
+        .map_err(|error| error.to_string())
+}
+
 /// Writes the rows of `source` into the table of the connection `reserved`, into the columns
 /// with the same names. Returns the report and what releases the connection.
 fn copy_into(
     reserved: Reserved,
     table: &str,
     create: Option<&(String, Vec<(String, String)>)>,
+    load: Load,
     source: &mut dyn bobr_transfer::Source,
     progress: &Progress,
 ) -> (String, Option<(u64, u64)>) {
@@ -113,10 +140,11 @@ fn copy_into(
             })
             .collect::<Result<Vec<_>, String>>()?;
         let plan = Plan::copy(schema, name, &columns).map_err(|error| error.to_string())?;
-        Ok(match create {
+        let plan = match create {
             Some((statement, _)) => plan.creating(statement.clone()),
             None => plan,
-        })
+        };
+        loaded(plan, load, &mut connection)
     });
     let report = match plan {
         Ok(plan) => {
@@ -323,8 +351,17 @@ impl MainWindow {
         form.update(cx, |form, cx| form.started(progress.clone(), cx));
         let task = cx.background_spawn(async move {
             match (&job.format, target) {
-                (export::Written::Table { table, create, .. }, Some(target)) => {
-                    copy_into(target, table, create.as_ref(), &mut rows, &progress)
+                (
+                    export::Written::Table {
+                        table,
+                        create,
+                        load,
+                        ..
+                    },
+                    Some(target),
+                ) => {
+                    let create = create.as_ref();
+                    copy_into(target, table, create, *load, &mut rows, &progress)
                 }
                 _ => (export::write(&job, &mut rows, &progress), None),
             }
@@ -391,10 +428,18 @@ impl MainWindow {
                         context.json_columns = query.json.clone();
                     }
                     let report = match (&job.format, target) {
-                        (export::Written::Table { table, create, .. }, Some(target)) => {
+                        (
+                            export::Written::Table {
+                                table,
+                                create,
+                                load,
+                                ..
+                            },
+                            Some(target),
+                        ) => {
                             let create = create.as_ref();
                             let (report, after) =
-                                copy_into(target, table, create, &mut query, &progress);
+                                copy_into(target, table, create, *load, &mut query, &progress);
                             held = after;
                             report
                         }
@@ -481,7 +526,15 @@ impl MainWindow {
                 Err(message) => return (message, reserved.operation),
             };
             let mut connection = statements(&reserved, session);
-            let mut report = import::write(&job, &mut connection, &progress);
+            let mut job = job;
+            let prepared = loaded((*job.plan).clone(), job.load, &mut connection);
+            let mut report = match prepared {
+                Ok(plan) => {
+                    job.plan = std::sync::Arc::new(plan);
+                    import::write(&job, &mut connection, &progress)
+                }
+                Err(message) => message,
+            };
             if !auto_commit
                 && let Err(fault) = connection.transaction(Transaction::AutoCommit(false))
             {

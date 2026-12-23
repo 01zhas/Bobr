@@ -16,7 +16,8 @@ use gpui_kit::{App, Context, Entity, EventEmitter, PathPromptOptions, Window, di
 use serde_json::json;
 
 use super::{
-    ENCODINGS, Job, Progress, State, choice, encoding, keep, load, row, running_text, steps,
+    ENCODINGS, Job, Load, Progress, State, choice, encoding, keep, load, load_controls, row,
+    running_text, steps,
 };
 use crate::i18n::tr;
 
@@ -73,6 +74,7 @@ pub struct ImportJob {
     pub csv: ImportOptions,
     pub settings: Settings,
     pub plan: std::sync::Arc<Plan>,
+    pub load: Load,
 }
 
 pub(crate) fn said(report: &Imported) -> String {
@@ -145,6 +147,7 @@ pub struct ImportForm {
     encoding: usize,
     header: bool,
     skip: bool,
+    load: Load,
     head: Option<Head>,
     /// For each column of the table the column of the file which fills it.
     sources: Vec<Option<usize>>,
@@ -187,11 +190,17 @@ impl ImportForm {
             encoding: ENCODINGS.iter().position(|e| *e == name).unwrap_or(0),
             header: kept["header"].as_bool().unwrap_or(true),
             skip: kept["skip"].as_bool().unwrap_or(false),
+            load: Load::default(),
             head: None,
             message: None,
             step: 0,
             state: State::Editing,
         }
+    }
+
+    pub fn set_load(&mut self, load: Load, cx: &mut Context<Self>) {
+        self.load = load;
+        cx.notify();
     }
 
     /// Moves to another page; the pages after the first need the file.
@@ -321,6 +330,7 @@ impl ImportForm {
                 ..Settings::default()
             },
             plan: std::sync::Arc::new(plan),
+            load: self.load,
         };
         Ok((job, every))
     }
@@ -497,7 +507,10 @@ impl Render for ImportForm {
             1 => form.children(self.mapping(cx)),
             _ => form
                 .child(row(tr("transfer.on_error"), on_error))
-                .child(row(tr("transfer.commit_every"), Input::new(&self.every))),
+                .child(row(tr("transfer.commit_every"), Input::new(&self.every)))
+                .children(load_controls(self.load, this.clone(), |t: &mut Self| {
+                    &mut t.load
+                })),
         };
         let mut bar = steps(self.step, STEPS, this, |this: &mut Self, step, cx| {
             this.go(step, cx);

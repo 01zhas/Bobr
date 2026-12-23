@@ -24,8 +24,8 @@ use gpui_kit::{Context, Entity, EventEmitter, Window, div};
 use serde_json::json;
 
 use super::{
-    ENCODINGS, Job, Progress, State, choice, encoding, keep, keep_template, load, row,
-    running_text, steps, templates,
+    ENCODINGS, Job, Load, Progress, State, choice, encoding, keep, keep_template, load,
+    load_controls, row, running_text, steps, templates,
 };
 use crate::grid::Grid;
 use crate::i18n::tr;
@@ -231,6 +231,7 @@ pub enum Written {
         /// The statement which creates it first, as the dialog showed it, and the name and
         /// type of each column of the source.
         create: Option<(String, Vec<(String, String)>)>,
+        load: Load,
     },
     Other {
         kind: Kind,
@@ -370,6 +371,7 @@ pub struct ExportForm {
     /// Name and type of each column of the source.
     types: Vec<(String, String)>,
     create: bool,
+    load: Load,
     step: usize,
     /// The schema and name of the exported table, for the formats which write them.
     schema: Option<String>,
@@ -478,6 +480,7 @@ impl ExportForm {
             table,
             types: from.columns,
             create: false,
+            load: Load::default(),
             step: 0,
             schema: from.schema,
             name: from.name,
@@ -680,6 +683,11 @@ impl ExportForm {
             .update(cx, |input, cx| input.set_value(table, window, cx));
     }
 
+    pub fn set_load(&mut self, load: Load, cx: &mut Context<Self>) {
+        self.load = load;
+        cx.notify();
+    }
+
     /// Whether the table is to be created: the confirmation of the statement below it.
     pub fn set_create(&mut self, create: bool, cx: &mut Context<Self>) {
         self.create = create;
@@ -732,6 +740,7 @@ impl ExportForm {
                     connection,
                     table,
                     create,
+                    load: self.load,
                 },
                 files: Options::default(),
             }));
@@ -900,8 +909,11 @@ impl Render for ExportForm {
                             Ok((statement, _)) => statement,
                             Err(message) => message,
                         });
+                        let load =
+                            load_controls(self.load, this.clone(), |t: &mut Self| &mut t.load);
                         v_flex()
                             .gap_2()
+                            .children(load)
                             .child(row(tr("transfer.connection"), connection))
                             .child(row(tr("transfer.table"), Input::new(&self.table)))
                             .child(flag(

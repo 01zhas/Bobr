@@ -13,7 +13,7 @@ use bobr_sql::analysis::Grammar;
 use bobr_sql::script::{Failure, Outcome};
 use bobr_transfer::csv::{CsvExport, CsvReader, ExportOptions, ImportOptions};
 use bobr_transfer::database::{
-    Column, Copied, End, Fault, Imported, OnError, Plan, Settings, Target, import,
+    Column, Copied, Duplicates, End, Fault, Imported, OnError, Plan, Settings, Target, import,
 };
 use bobr_transfer::formats::{Context, Kind, create};
 use bobr_transfer::{Column as Named, Format};
@@ -524,6 +524,57 @@ fn a_table_exported_to_csv_and_imported_is_the_same() {
     );
     let absent = "SELECT to_regclass('pg_temp.made') IS NULL";
     assert_eq!(query(&mut target, absent), [[Value::Bool(true)]]);
+
+    // with the keys taken: skipped rows are counted, updated ones changed, and truncate empties
+    let load = |target: &mut Connection<'_>, plan: &Plan, rows: Vec<Vec<Value>>| {
+        import(
+            &mut Copied::new(&mut Rows(Some(rows))),
+            plan,
+            &Settings::default(),
+            target,
+            &|| false,
+            &mut |_| {},
+        )
+    };
+    query(
+        &mut target,
+        "CREATE TEMP TABLE keyed (id int8 PRIMARY KEY, note text)",
+    );
+    query(
+        &mut target,
+        "INSERT INTO keyed VALUES (1, 'old'), (9, 'old')",
+    );
+    let columns = [column("id", "int8", 0), column("note", "text", 1)];
+    let plan_keyed = Plan::copy(None, "keyed", &columns).unwrap();
+    let new = |id| vec![Value::Int(id), Value::Text("new".to_owned())];
+    let two = vec![new(1), new(2)];
+    let skip = plan_keyed
+        .clone()
+        .on_duplicate(Duplicates::Skip, &[])
+        .unwrap();
+    let report = load(&mut target, &skip, two.clone());
+    assert_eq!((report.committed, report.skipped), (1, 1));
+    let key = query(&mut target, &plan_keyed.key_query().unwrap());
+    assert_eq!(key, [[Value::Text("id".to_owned())]]);
+    let update = plan_keyed
+        .clone()
+        .on_duplicate(Duplicates::Update, &["id".to_owned()])
+        .unwrap();
+    assert_eq!(load(&mut target, &update, two.clone()).committed, 2);
+    let notes = "SELECT string_agg(id || note, ',' ORDER BY id) FROM keyed";
+    let text = |t: &str| [[Value::Text(t.to_owned())]];
+    assert_eq!(query(&mut target, notes), text("1new,2new,9old"));
+    let emptied = plan_keyed.clone().truncating();
+    assert_eq!(load(&mut target, &emptied, two).committed, 2);
+    assert_eq!(query(&mut target, notes), text("1new,2new"));
+    // a failed load keeps the rows which the truncate would have removed
+    let report = load(&mut target, &emptied, vec![new(5), new(5)]);
+    assert!(
+        matches!(report.end, End::Stopped { .. }),
+        "{:?}",
+        report.end
+    );
+    assert_eq!(query(&mut target, notes), text("1new,2new"));
 
     // the keys are taken now: nothing is added
     let mut reader = CsvReader::new(file.as_slice(), options).unwrap();
