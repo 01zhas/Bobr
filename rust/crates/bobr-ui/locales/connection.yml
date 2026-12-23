@@ -34,13 +34,13 @@ connection.field.sslkey:
   ru: "Ключ клиента"
 connection.field.role:
   en: "Session role"
-  ru: "Роль сеанса"
+  ru: "Роль сессии"
 connection.field.show_templates:
   en: "Show template databases"
   ru: "Показывать шаблонные базы"
 connection.save_password:
   en: "Save password"
-  ru: "Сохранить пароль"
+  ru: "Сохранять пароль"
 connection.password_saved:
   en: "Saved; type to replace"
   ru: "Сохранён; введите, чтобы заменить"
@@ -85,7 +85,7 @@ connection.save:
   ru: "Сохранить"
 connection.tab.main:
   en: "Main"
-  ru: "Основное"
+  ru: "Главное"
 connection.tab.ssh:
   en: "SSH"
   ru: "SSH"

@@ -69,6 +69,12 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new(primary!("shift-e"), ExplainPlan, context),
             KeyBinding::new("ctrl-alt-h", QueryHistory, context),
             KeyBinding::new(primary!("6"), ToggleResults, context),
+            // declared with Control on every system
+            KeyBinding::new("ctrl-t", ToggleResults, context),
+            KeyBinding::new("ctrl-4", Commit, context),
+            KeyBinding::new("ctrl-8", Rollback, context),
+            KeyBinding::new("ctrl-shift-n", NewConnection, context),
+            KeyBinding::new("ctrl-shift-p", PinTab, context),
             KeyBinding::new("f7", ToggleValue, context),
             KeyBinding::new(primary!("]"), NewScript, context),
             KeyBinding::new(primary!("o"), OpenFile, context),
@@ -76,7 +82,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new(primary!("w"), CloseTab, context),
             KeyBinding::new(primary!("shift-w"), CloseAll, context),
             KeyBinding::new(primary!("3"), CommandPalette, context),
-            KeyBinding::new(primary!("shift-p"), CommandPalette, context),
             KeyBinding::new(primary!("q"), Quit, context),
         ]);
     }

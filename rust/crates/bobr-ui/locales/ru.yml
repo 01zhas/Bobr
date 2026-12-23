@@ -3,16 +3,16 @@ button.ok: ОК
 button.cancel: Отмена
 button.disabled: Недоступно
 button.loading: Подключение
-button.delete: Удалить соединение
+button.delete: Удалить подключение
 button.dialog: Открыть диалог
 button.notify: Показать уведомление
-field.filter: Фильтр соединений по имени
+field.filter: Фильтр подключений по имени
 field.disabled: Только чтение
 field.error: Порт должен быть числом от 1 до 65535
 check.save: Сохранить пароль
-dialog.title: Удаление соединения
-dialog.text: Соединение будет удалено из этого проекта. База данных не изменяется.
-notification.text: Соединение с базой установлено
+dialog.title: Удаление подключения
+dialog.text: Подключение будет удалено из этого проекта. База данных не изменяется.
+notification.text: Подключение с базой установлено
 button.menu: Действия
 menu.copy: Копировать имя
 menu.refresh: Обновить
@@ -43,7 +43,7 @@ panel.scripts: Файлы
 panel.log: Журнал
 panel.value: Значение
 editor.new: Скрипт
-status.not_connected: нет соединения
+status.not_connected: нет подключения
 close.title: Несохранённые изменения
 close.text: Сохранить изменения перед закрытием вкладки?
 close.discard: Не сохранять
@@ -63,25 +63,25 @@ settings.dark: Тёмное
 settings.language: Язык
 settings.scale: Масштаб
 menu.database: "База данных"
-command.new_connection: "Новое соединение"
-command.connect: "Подключить"
+command.new_connection: "Новое подключение"
+command.connect: "Подключиться"
 command.reconnect: "Переподключить"
 command.disconnect: "Отключить"
-command.commit: "Commit"
-command.rollback: "Rollback"
-command.auto_commit: "Автокоммит"
+command.commit: "Зафиксировать"
+command.rollback: "Откатить"
+command.auto_commit: "Авто-коммит"
 command.manual_commit: "Ручной коммит"
 command.transaction_log: "Журнал транзакций"
 toolbar.sql: "SQL"
 toolbar.transaction_mode: "Режим транзакций"
 toolbar.manual: "Ручной"
-toolbar.connection: "Текущее соединение"
+toolbar.connection: "Текущее подключение"
 toolbar.no_connection: "<нет>"
 toolbar.schema: "Текущая схема"
 status.writable: "Запись"
 status.insert: "Вставка"
 navigator.filter: "Фильтр"
-navigator.connections: "Соединения"
+navigator.connections: "Подключения"
 navigator.databases: "Базы данных"
 navigator.schemas: "Схемы"
 navigator.tables: "Таблицы"
@@ -97,12 +97,12 @@ navigator.triggers: "Триггеры"
 navigator.roles: "Роли"
 navigator.tablespaces: "Табличные пространства"
 navigator.extensions: "Расширения"
-navigator.event_triggers: "Триггеры событий"
-navigator.foreign_wrappers: "Обёртки внешних данных"
+navigator.event_triggers: "Событийные триггеры"
+navigator.foreign_wrappers: "Оболочки внешних данных"
 navigator.foreign_servers: "Внешние серверы"
 navigator.publications: "Публикации"
 navigator.subscriptions: "Подписки"
-navigator.sessions: "Сеансы"
+navigator.sessions: "Сессии"
 navigator.locks: "Блокировки"
 navigator.policies: "Политики"
 navigator.rules: "Правила"
@@ -112,8 +112,8 @@ navigator.foreign_tables: "Внешние таблицы"
 navigator.aggregates: "Агрегатные функции"
 navigator.properties: "Свойства"
 navigator.new_object: "Создать…"
-navigator.show_sessions: "Сеансы и блокировки"
-navigator.show_dashboard: "Дашборд"
+navigator.show_sessions: "Сессии и блокировки"
+navigator.show_dashboard: "Панель мониторинга"
 navigator.backup: "Резервная копия…"
 navigator.restore: "Восстановить…"
 navigator.loading: "Загрузка…"
@@ -124,8 +124,8 @@ navigator.move: "Переместить в папку"
 navigator.favorite: "Добавить в избранное или убрать"
 navigator.favorites: "Только избранное"
 navigator.disconnect: "Отключить"
-navigator.edit_connection: "Изменить соединение"
-navigator.connect: "Подключить"
+navigator.edit_connection: "Изменить подключение"
+navigator.connect: "Подключиться"
 navigator.user: "Имя пользователя"
 navigator.password: "Пароль"
 navigator.collapse: "Свернуть всё"
@@ -135,7 +135,7 @@ navigator.found: "Найдено"
 navigator.unread: "Непрочитанных мест"
 navigator.delete_text: "Эти файлы будут перемещены в корзину рабочей области:"
 navigator.name: "Имя"
-navigator.datasource: "Соединение"
+navigator.datasource: "Подключение"
 transfer.rows: "Строк:"
 transfer.close: "Закрыть"
 transfer.written: "Записано строк:"
@@ -187,7 +187,7 @@ transfer.property.windowsLineFeed: "Переводы строк Windows"
 transfer.property.escapeFormulas: "Экранировать формулы"
 transfer.escape: "Символ экранирования"
 transfer.empty_null: "Пустая строка это NULL"
-transfer.trim: "Убирать пробелы по краям"
+transfer.trim: "Обрезать пробелы"
 transfer.reveal: "Показать файл в папке"
 transfer.command: "Команда после экспорта (${file})"
 transfer.new_table: "В новую таблицу"
@@ -219,7 +219,7 @@ transfer.property.omitSchema: "Без имени схемы"
 transfer.property.rowsInStatement: "Строк в одном операторе"
 transfer.property.lineBeforeRows: "Перенос строки перед строками"
 transfer.property.keywordCase: "Регистр ключевых слов"
-transfer.property.identifierCase: "Регистр имён"
+transfer.property.identifierCase: "Регистр идентификаторов"
 transfer.property.upsertKeyword: "Ключевое слово вставки"
 transfer.property.insertOnConflict: "Выражение ON CONFLICT"
 transfer.property.printTableName: "Включить имя таблицы"
@@ -265,7 +265,7 @@ app.name: Bobr
 settings.search: "Поиск настроек"
 settings.global: "Общие"
 settings.project: "Проект"
-settings.connection: "Соединение"
+settings.connection: "Подключение"
 settings.reset: "Сбросить"
 settings.apply: "Применить"
 settings.invalid: "недопустимое значение"
