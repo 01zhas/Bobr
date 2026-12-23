@@ -373,4 +373,18 @@ fn a_job_is_made_of_its_form_and_deleted_only_when_confirmed(cx: &mut TestAppCon
         source.0.lock().unwrap().last(),
         Some(JobChange::Edit(7, parts)) if parts.sql == "select 2"
     ));
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_form(window, cx);
+            view.next_property(cx);
+            view.fill_form(4, "about it", window, cx);
+            view.set_property(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(matches!(
+        source.0.lock().unwrap().last(),
+        Some(JobChange::Set(7, part, _, value)) if part.is_empty() && value == "about it"
+    ));
 }

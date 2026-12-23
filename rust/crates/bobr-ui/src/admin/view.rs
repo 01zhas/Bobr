@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bobr_providers::pg::agent::{AgentJob, JobChange, NewJob, Schedule};
+use bobr_providers::pg::agent::{AgentJob, JobChange, NewJob, Property, Schedule};
 use bobr_providers::pg::{Lock, ServerSession, Stop};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, panel_handle, register_panel};
@@ -106,14 +106,18 @@ const JOB_COLUMNS: &[(&str, f32)] = &[
     ("admin.column.next_run", 200.),
     ("admin.column.schedules", 240.),
     ("admin.column.steps", 480.),
+    ("admin.column.class", 160.),
+    ("admin.column.agent", 120.),
+    ("admin.column.description", 240.),
 ];
 
 /// The catalog keys of the fields of a new job.
-const JOB_FIELDS: [&str; 4] = [
+const JOB_FIELDS: [&str; 5] = [
     "admin.field.job",
     "admin.field.database",
     "admin.field.sql",
     "admin.field.daily",
+    "admin.field.value",
 ];
 
 fn job_row(job: &AgentJob) -> Vec<String> {
@@ -137,7 +141,23 @@ fn job_row(job: &AgentJob) -> Vec<String> {
         job.next_run.clone(),
         job.schedules.clone(),
         line(&job.steps),
+        job.class.clone(),
+        job.agent.clone(),
+        line(&job.description),
     ]
+}
+
+fn property_key(property: Property) -> &'static str {
+    match property {
+        Property::Name => "admin.property.name",
+        Property::Description => "admin.property.description",
+        Property::Agent => "admin.property.agent",
+        Property::Class => "admin.property.class",
+        Property::Enabled => "admin.property.enabled",
+        Property::OnError => "admin.property.on_error",
+        Property::Start => "admin.property.start",
+        Property::End => "admin.property.end",
+    }
 }
 
 /// What the fields of a new job say; the time is `HH:MM`, a line of cron or empty.
@@ -277,6 +297,8 @@ pub struct AdminView {
     job_form: Option<Vec<Entity<InputState>>>,
     /// The step of the form is a batch of the shell.
     batch: bool,
+    /// The place of the property to set in `Property::ALL`.
+    property: usize,
     /// A job which waits for the user to confirm that it is to be deleted.
     deleting: Option<AgentJob>,
     selected: Option<(String, String)>,
@@ -368,6 +390,7 @@ impl AdminView {
             job: None,
             job_form: None,
             batch: false,
+            property: 0,
             deleting: None,
             selected: None,
             shown: Vec::new(),
@@ -563,6 +586,22 @@ impl AdminView {
         cx.notify();
     }
 
+    pub fn next_property(&mut self, cx: &mut Context<Self>) {
+        self.property = (self.property + 1) % Property::ALL.len();
+        cx.notify();
+    }
+
+    /// Sets the chosen property of the selected job to the value of the form; with a name in
+    /// the form, of the step and the schedule of that name.
+    pub fn set_property(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(id), Some(form)) = (self.selected_job().map(|job| job.id), &self.job_form) else {
+            return;
+        };
+        let text = |at: usize| form[at].read(cx).value().to_string();
+        let change = JobChange::Set(id, text(0), Property::ALL[self.property], text(4));
+        self.change(change, window, cx);
+    }
+
     /// Makes the job of the form.
     pub fn create_job(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(job) = self.filled_job(cx) {
@@ -620,7 +659,7 @@ impl AdminView {
         cx.notify();
         let made = matches!(
             change,
-            JobChange::Create(_) | JobChange::Add(..) | JobChange::Edit(..)
+            JobChange::Create(_) | JobChange::Add(..) | JobChange::Edit(..) | JobChange::Set(..)
         );
         let run = cx.background_spawn(async move { source.change(&change) });
         cx.spawn_in(window, async move |this, cx| {
@@ -1145,6 +1184,7 @@ impl Render for AdminView {
                 .children(
                     fields
                         .iter()
+                        .take(4)
                         .map(|field| div().w(px(220.)).child(Input::new(field).small())),
                 )
                 .child(
@@ -1195,6 +1235,31 @@ impl Render for AdminView {
                     )
                 })
         });
+        let properties = self
+            .job_form
+            .as_ref()
+            .filter(|_| jobs && self.selected_job().is_some())
+            .map(|fields| {
+                h_flex()
+                    .px_2()
+                    .gap_2()
+                    .child(
+                        Button::new("property")
+                            .small()
+                            .label(tr(property_key(Property::ALL[self.property])))
+                            .on_click(cx.listener(|this, _, _, cx| this.next_property(cx))),
+                    )
+                    .child(div().w(px(320.)).child(Input::new(&fields[4]).small()))
+                    .child(
+                        Button::new("set-property")
+                            .small()
+                            .disabled(self.stopping)
+                            .label(tr("admin.set_property"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.set_property(window, cx)),
+                            ),
+                    )
+            });
         let deleting = self.deleting.as_ref().filter(|_| jobs).map(|job| {
             h_flex()
                 .p_2()
@@ -1231,6 +1296,7 @@ impl Render for AdminView {
                 view.child(self.question(how, &targets, cx))
             })
             .children(form)
+            .children(properties)
             .children(deleting)
             .when_some(self.message.clone(), |view, message| {
                 view.child(div().px_2().child(message))

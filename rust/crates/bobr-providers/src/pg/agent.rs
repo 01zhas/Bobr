@@ -20,6 +20,10 @@ pub struct AgentJob {
     pub status: String,
     pub steps: String,
     pub schedules: String,
+    pub class: String,
+    /// The only host whose agent runs it; empty for any.
+    pub agent: String,
+    pub description: String,
 }
 
 /// When a schedule runs. An empty list stands for every one, as `*` of cron.
@@ -112,6 +116,52 @@ fn numbers(field: &str, first: u8, last: u8) -> Option<Vec<u8>> {
     Some(found)
 }
 
+/// What can be said about a job, a step or a schedule besides what they do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Property {
+    Name,
+    Description,
+    /// Of a job: the only host whose agent runs it; empty for any.
+    Agent,
+    /// Of a job: the name of its class.
+    Class,
+    /// Of a step or a schedule; `true` or `false`.
+    Enabled,
+    /// Of a step: `f`ail, `s`ucceed or `i`gnore.
+    OnError,
+    /// Of a schedule: the first moment.
+    Start,
+    /// Of a schedule: the last moment; empty for none.
+    End,
+}
+
+impl Property {
+    pub const ALL: [Property; 8] = [
+        Property::Name,
+        Property::Description,
+        Property::Agent,
+        Property::Class,
+        Property::Enabled,
+        Property::OnError,
+        Property::Start,
+        Property::End,
+    ];
+
+    /// The columns of a job, of a step and of a schedule which hold it.
+    fn columns(self) -> [Option<&'static str>; 3] {
+        match self {
+            Property::Name => [Some("jobname"), Some("jstname"), Some("jscname")],
+            Property::Description => [Some("jobdesc"), Some("jstdesc"), Some("jscdesc")],
+            Property::Agent => [Some("jobhostagent"), None, None],
+            Property::Class => [Some("jobjclid"), None, None],
+            Property::Enabled => [None, Some("jstenabled"), Some("jscenabled")],
+            Property::OnError => [None, Some("jstonerror"), None],
+            Property::Start => [None, None, Some("jscstart")],
+            Property::End => [None, None, Some("jscend")],
+        }
+    }
+}
+
 /// A new job of one step.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewJob {
@@ -135,6 +185,8 @@ pub enum JobChange {
     /// Gives the step of this name another statement and database, the schedule of this name
     /// another time, or both. What is not given stays.
     Edit(i32, NewJob),
+    /// Sets a property of the job, or with a name of the step and the schedule of that name.
+    Set(i32, String, Property, String),
     /// Takes the steps and schedules of this name out of a job.
     Remove(i32, String),
 }
@@ -146,7 +198,8 @@ const JOBS: &str = "select j.jobid::text, j.jobname, j.jobenabled::text, j.jobla
     j.jobnextrun::text, (select l.jlgstatus::text from pgagent.pga_joblog l \
     where l.jlgjobid = j.jobid order by l.jlgid desc limit 1), \
     (select pg_catalog.string_agg(s.jstname || case s.jstkind when 'b' then ' (batch): ' \
-    else ' [' || s.jstdbname || ']: ' end || s.jstcode, '; ' order by s.jstname) from pgagent.pga_jobstep s where s.jstjobid = j.jobid), \
+    else ' [' || s.jstdbname || ']: ' end || s.jstcode || case when s.jstenabled then '' \
+    else ' (off)' end, '; ' order by s.jstname) from pgagent.pga_jobstep s where s.jstjobid = j.jobid), \
     (select pg_catalog.string_agg(c.jscname || ' h=' || coalesce((select \
     pg_catalog.string_agg((i - 1)::text, ',' order by i) from \
     pg_catalog.generate_subscripts(c.jschours, 1) i where c.jschours[i]), '*') || ' m=' || \
@@ -157,9 +210,11 @@ const JOBS: &str = "select j.jobid::text, j.jobname, j.jobenabled::text, j.jobla
     coalesce(' mon=' || (select pg_catalog.string_agg(i::text, ',' order by i) from \
     pg_catalog.generate_subscripts(c.jscmonths, 1) i where c.jscmonths[i]), '') || \
     coalesce(' w=' || (select pg_catalog.string_agg((i - 1)::text, ',' order by i) from \
-    pg_catalog.generate_subscripts(c.jscweekdays, 1) i where c.jscweekdays[i]), ''), '; ' \
-    order by c.jscname) from pgagent.pga_schedule c where c.jscjobid = j.jobid) \
-    from pgagent.pga_job j order by j.jobname, j.jobid";
+    pg_catalog.generate_subscripts(c.jscweekdays, 1) i where c.jscweekdays[i]), '') || \
+    case when c.jscenabled then '' else ' (off)' end, '; ' \
+    order by c.jscname) from pgagent.pga_schedule c where c.jscjobid = j.jobid), \
+    (select l.jclname from pgagent.pga_jobclass l where l.jclid = j.jobjclid), \
+    j.jobhostagent, j.jobdesc from pgagent.pga_job j order by j.jobname, j.jobid";
 
 fn read(
     worker: &Supervisor,
@@ -193,7 +248,7 @@ pub fn change(
         .first()
         .and_then(|row| row.first())
         .is_some_and(|n| n == "0");
-    if matches!(change, JobChange::Edit(..)) && missed {
+    if matches!(change, JobChange::Edit(..) | JobChange::Set(..)) && missed {
         return Err(invalid("The job has no step or schedule of this name"));
     }
     Ok(())
@@ -232,6 +287,9 @@ pub fn jobs(
                 status: next(),
                 steps: next(),
                 schedules: next(),
+                class: next(),
+                agent: next(),
+                description: next(),
             })
         })
         .collect())
@@ -254,6 +312,7 @@ impl JobChange {
             JobChange::Create(job) => create(job)?,
             JobChange::Add(id, parts) => add(*id, parts)?,
             JobChange::Edit(id, parts) => edit(*id, parts)?,
+            JobChange::Set(id, part, property, value) => set(*id, part, *property, value)?,
             JobChange::Remove(id, name) => {
                 let name = literal(name.trim());
                 format!(
@@ -347,6 +406,57 @@ fn edit(id: i32, parts: &NewJob) -> Result<String, Error> {
     Ok(format!(
         "with {} select {}",
         parts_of.join(", "),
+        counted.join(" + ")
+    ))
+}
+
+fn set(id: i32, part: &str, property: Property, value: &str) -> Result<String, Error> {
+    let (part, value) = (part.trim(), value.trim());
+    let [job, step, schedule] = property.columns();
+    let text = match (property, value) {
+        (Property::Name, "") => return Err(invalid("A name cannot be empty")),
+        (Property::Class, "") => return Err(invalid("A job needs a class")),
+        (Property::Class, value) => format!(
+            "(select jclid from pgagent.pga_jobclass where jclname = {})",
+            literal(value)
+        ),
+        (Property::End, "") => "null".to_owned(),
+        (_, value) => literal(value),
+    };
+    let update = |table: &str, column: &str, key: &str, filter: &str| {
+        format!(
+            "{key} as (update pgagent.{table} set {column} = {text} where {filter} returning 1)"
+        )
+    };
+    let mut parts = Vec::new();
+    if part.is_empty() {
+        let column = job.ok_or_else(|| invalid("Name the step or the schedule"))?;
+        parts.push((
+            "job",
+            update("pga_job", column, "job", &format!("jobid = {id}")),
+        ));
+    } else {
+        for (column, table, key, owner, name) in [
+            (step, "pga_jobstep", "step", "jstjobid", "jstname"),
+            (schedule, "pga_schedule", "plan", "jscjobid", "jscname"),
+        ] {
+            if let Some(column) = column {
+                let filter = format!("{owner} = {id} and {name} = {}", literal(part));
+                parts.push((key, update(table, column, key, &filter)));
+            }
+        }
+        if parts.is_empty() {
+            return Err(invalid("A step and a schedule have no such property"));
+        }
+    }
+    let counted: Vec<String> = parts
+        .iter()
+        .map(|(key, _)| format!("(select pg_catalog.count(*) from {key})"))
+        .collect();
+    let parts: Vec<String> = parts.into_iter().map(|(_, sql)| sql).collect();
+    Ok(format!(
+        "with {} select {}",
+        parts.join(", "),
         counted.join(" + ")
     ))
 }

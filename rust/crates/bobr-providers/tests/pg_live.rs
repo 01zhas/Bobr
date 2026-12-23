@@ -984,7 +984,7 @@ fn backs_up_and_restores_into_a_new_database() {
 #[test]
 #[ignore = "needs the worker and a PostgreSQL server with pgAgent"]
 fn makes_lists_and_deletes_a_job_of_pgagent() {
-    use bobr_providers::pg::agent::{self, JobChange, NewJob, Schedule};
+    use bobr_providers::pg::agent::{self, JobChange, NewJob, Property, Schedule};
     let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
         return;
     };
@@ -1102,7 +1102,45 @@ fn makes_lists_and_deletes_a_job_of_pgagent() {
         "{}",
         shell.schedules
     );
-    change(JobChange::Remove(job.id, "shell".into()));
+    // properties of the job and of a part of it
+    let set = |part: &str, property, value: &str| {
+        change(JobChange::Set(job.id, part.into(), property, value.into()))
+    };
+    set("", Property::Description, "nightly work");
+    set("", Property::Agent, "host one");
+    set("", Property::Class, "Data Export");
+    set("shell", Property::OnError, "i");
+    set("shell", Property::Enabled, "false");
+    set("shell", Property::Start, "2030-01-01 00:00");
+    set("shell", Property::End, "2031-01-01 00:00");
+    set("shell", Property::End, "");
+    set("shell", Property::Name, "script");
+    let told = list().remove(0);
+    assert_eq!(
+        (
+            told.description.as_str(),
+            told.agent.as_str(),
+            told.class.as_str()
+        ),
+        ("nightly work", "host one", "Data Export")
+    );
+    assert!(
+        told.steps.contains("script (batch): true (off)"),
+        "{}",
+        told.steps
+    );
+    assert!(told.schedules.contains("w=0,6 (off)"), "{}", told.schedules);
+    assert!(
+        agent::change(
+            &worker,
+            session,
+            &JobChange::Set(job.id, "nothing".into(), Property::Name, "x".into()),
+            TIMEOUT
+        )
+        .is_err()
+    );
+    set("", Property::Agent, "");
+    change(JobChange::Remove(job.id, "script".into()));
     let back = list().remove(0);
     assert_eq!(
         (back.steps, back.schedules),
