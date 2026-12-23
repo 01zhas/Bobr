@@ -151,6 +151,38 @@ impl Driver {
     }
 }
 
+/// What `plugin.xml` of DBeaver says of its drivers, see `tools/bobr/declared/extract.py`.
+const DECLARED: &str = include_str!("../drivers.json");
+
+/// The declaration of a driver of the PostgreSQL provider.
+fn declared(id: &str) -> Option<Driver> {
+    let all: serde_json::Value = serde_json::from_str(DECLARED).ok()?;
+    let entry = all.as_array()?.iter().find(|entry| entry["id"] == id)?;
+    let text = |key: &str| entry[key].as_str().map(str::to_owned);
+    Some(Driver {
+        id: id.to_owned(),
+        provider: crate::pg::ID.to_owned(),
+        label: text("label")?,
+        class: text("class")?,
+        url_template: text("url")?,
+        default_port: text("port"),
+        default_database: text("database"),
+        default_user: text("user"),
+        dialect: Some(Dialect::PostgreSql),
+        properties: entry["properties"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
+            .collect(),
+        artifacts: entry["artifacts"]
+            .as_array()?
+            .iter()
+            .filter_map(|path| path.as_str().map(str::to_owned))
+            .collect(),
+    })
+}
+
 /// Drivers by id.
 #[derive(Debug, Default)]
 pub struct DriverRegistry(BTreeMap<String, Driver>);
@@ -159,21 +191,10 @@ impl DriverRegistry {
     /// The declarations that ship with the client. More come with their providers.
     pub fn built_in() -> Self {
         let mut registry = Self::default();
+        let driver = declared("postgres-jdbc").expect("DBeaver declares this driver");
         registry
-            .register(Driver {
-                id: "postgres-jdbc".to_owned(),
-                provider: crate::pg::ID.to_owned(),
-                label: "PostgreSQL".to_owned(),
-                class: "org.postgresql.Driver".to_owned(),
-                url_template: "jdbc:postgresql://{host}[:{port}]/[{database}]".to_owned(),
-                default_port: Some("5432".to_owned()),
-                default_database: Some("postgres".to_owned()),
-                default_user: Some("postgres".to_owned()),
-                dialect: Some(Dialect::PostgreSql),
-                properties: Vec::new(),
-                artifacts: vec!["org.postgresql:postgresql:42.7.15".to_owned()],
-            })
-            .expect("built-in drivers have their own ids");
+            .register(driver)
+            .expect("an empty registry takes any id");
         registry
     }
 
@@ -228,6 +249,13 @@ mod tests {
         assert_eq!(
             connection.properties.0,
             [
+                // the first three come from the declaration of DBeaver
+                ("connectTimeout".to_owned(), "20".to_owned()),
+                (
+                    "escapeSyntaxCallMode".to_owned(),
+                    "callIfNoReturn".to_owned()
+                ),
+                ("loginTimeout".to_owned(), "20".to_owned()),
                 ("password".to_owned(), "s3cret".to_owned()),
                 ("sslmode".to_owned(), "require".to_owned()),
                 ("user".to_owned(), "postgres".to_owned()),

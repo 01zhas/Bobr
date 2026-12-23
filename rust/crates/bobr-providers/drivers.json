@@ -1,0 +1,2525 @@
+[
+ {
+  "artifacts": [
+   "com.altibase:altibase-jdbc:RELEASE[7.1.0.9.0]"
+  ],
+  "class": "Altibase.jdbc.driver.AltibaseDriver",
+  "database": "mydb",
+  "description": {
+   "en": "JDBC driver for Altibase relational databases.",
+   "ru": "JDBC-драйвер для реляционных баз данных Altibase."
+  },
+  "id": "Altibase",
+  "label": "Altibase",
+  "port": "20300",
+  "provider": "altibase",
+  "url": "jdbc:Altibase://{host}:{port}/{database}",
+  "user": "SYS"
+ },
+ {
+  "class": "com.amazon.athena.jdbc.AthenaDriver",
+  "description": {
+   "en": "AWS JDBC driver for Amazon Athena, a serverless SQL query service for object storage.",
+   "ru": "JDBC-драйвер AWS для Amazon Athena, бессерверного сервиса SQL-запросов к объектным хранилищам."
+  },
+  "id": "aws_athena_jdbc_amazon",
+  "label": "Athena",
+  "port": "444",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "athena",
+  "url": "jdbc:athena://Region={region};"
+ },
+ {
+  "class": "com.simba.athena.jdbc.Driver",
+  "description": {
+   "en": "Legacy Simba JDBC driver for Amazon Athena with AWS SDK 1.x.",
+   "ru": "Устаревший JDBC-драйвер Simba для Amazon Athena с AWS SDK 1.x."
+  },
+  "id": "aws_athena_jdbc_legacy",
+  "label": "Athena (Legacy)",
+  "port": "444",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "athena",
+  "url": "jdbc:athena://AWSRegion={region};"
+ },
+ {
+  "artifacts": [
+   "com.google.cloud:google-cloud-bigquery-jdbc:RELEASE[1.12.0]"
+  ],
+  "class": "com.google.cloud.bigquery.jdbc.BigQueryDriver",
+  "description": {
+   "en": "Google JDBC driver for BigQuery, a serverless cloud data warehouse.",
+   "ru": "JDBC-драйвер Google для BigQuery, бессерверного облачного хранилища данных."
+  },
+  "id": "google_bigquery_jdbc",
+  "label": "BigQuery",
+  "port": "443",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "bigquery",
+  "url": "jdbc:bigquery://{host}:{port}"
+ },
+ {
+  "class": "com.simba.googlebigquery.jdbc42.Driver",
+  "description": {
+   "en": "Legacy Simba JDBC driver for Google BigQuery, a serverless cloud data warehouse.",
+   "ru": "Устаревший JDBC-драйвер Simba для Google BigQuery, бессерверного облачного хранилища данных."
+  },
+  "id": "google_bigquery_jdbc_simba",
+  "label": "BigQuery (Legacy)",
+  "port": "443",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "bigquery",
+  "url": "jdbc:bigquery://{host}:{port}"
+ },
+ {
+  "artifacts": [
+   "com.clickhouse:clickhouse-jdbc:RELEASE[0.11.2]",
+   "org.apache.httpcomponents.client5:httpclient5:RELEASE[5.6.4]"
+  ],
+  "class": "com.clickhouse.jdbc.ClickHouseDriver",
+  "description": {
+   "en": "ClickHouse JDBC driver for column-oriented analytical databases over HTTP.",
+   "ru": "JDBC-драйвер ClickHouse для колоночных аналитических баз данных по HTTP."
+  },
+  "id": "com_clickhouse",
+  "label": "ClickHouse",
+  "port": "8123",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH:mm:ss[.fffffffff]",
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "clickhouse_setting_send_progress_in_http_headers": "0"
+  },
+  "provider": "clickhouse",
+  "url": "jdbc:clickhouse://{host}:{port}[/{database}]"
+ },
+ {
+  "artifacts": [
+   "ru.yandex.clickhouse:clickhouse-jdbc:RELEASE[0.3.2]"
+  ],
+  "class": "com.clickhouse.jdbc.ClickHouseDriver",
+  "description": {
+   "en": "Legacy ClickHouse JDBC driver for ClickHouse 20.7 and later column-oriented analytical databases.",
+   "ru": "Устаревший JDBC-драйвер ClickHouse для колоночных аналитических баз данных ClickHouse 20.7 и более поздних версий."
+  },
+  "id": "yandex_clickhouse",
+  "label": "ClickHouse (Legacy)",
+  "port": "8123",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH:mm:ss[.fffffffff]"
+  },
+  "provider": "clickhouse",
+  "url": "jdbc:clickhouse://{host}:{port}[/{database}]"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "description": {
+   "en": "PostgreSQL JDBC driver for Apache Cloudberry distributed analytical databases.",
+   "ru": "JDBC-драйвер PostgreSQL для распределенных аналитических баз данных Apache Cloudberry."
+  },
+  "id": "cloudberry-jdbc",
+  "label": "Cloudberry",
+  "port": "5432",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20",
+   "prepareThreshold": "0"
+  },
+  "provider": "cloudberry",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "com.dbeaver.jdbc:com.dbeaver.jdbc.driver.d1:RELEASE"
+  ],
+  "class": "com.dbeaver.jdbc.driver.d1.D1Driver",
+  "description": {
+   "en": "DBeaver JDBC driver for Cloudflare D1, a serverless SQL database.",
+   "ru": "JDBC-драйвер DBeaver для Cloudflare D1, бессерверной базы данных SQL."
+  },
+  "id": "cloudflare_d1_jdbc",
+  "label": "Cloudflare D1",
+  "provider": "cloudflare_d1",
+  "url": "jdbc:dbeaver:d1://{database}"
+ },
+ {
+  "artifacts": [
+   "org.cubrid:cubrid-jdbc:RELEASE"
+  ],
+  "class": "cubrid.jdbc.driver.CUBRIDDriver",
+  "description": {
+   "en": "JDBC driver for CUBRID relational databases.",
+   "ru": "JDBC-драйвер для реляционных баз данных CUBRID."
+  },
+  "id": "cubrid_jdbc",
+  "label": "CUBRID",
+  "port": "30000",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "altHosts": "",
+   "charset": "utf-8",
+   "clientCacheSize": "1",
+   "connectTimeout": "30",
+   "hold_cursor": "true",
+   "loadBalance": "false",
+   "logFile": "cubrid_jdbc.log",
+   "logOnException": "false",
+   "logSlowQueries": "false",
+   "preparedStmtCacheSize": "25",
+   "preparedStmtCacheSqlLimit": "256",
+   "queryTimeout": "0",
+   "rcTime": "600",
+   "slowQueryThresholdMillis": "60000",
+   "useLazyConnection": "false",
+   "usePreparedStmtCache": "false",
+   "useSSL": "false",
+   "zeroDateTimeBehavior": "exception"
+  },
+  "provider": "cubrid",
+  "url": "jdbc:CUBRID:{host}:{port}:{database}:::"
+ },
+ {
+  "artifacts": [
+   "com.dameng:DmJdbcDriver18:RELEASE[8.1.3.62]"
+  ],
+  "class": "dm.jdbc.driver.DmDriver",
+  "description": {
+   "en": "JDBC driver for Dameng relational databases.",
+   "ru": "JDBC-драйвер для реляционных баз данных Dameng."
+  },
+  "id": "dameng",
+  "label": "Dameng",
+  "port": "5236",
+  "provider": "dameng",
+  "url": "jdbc:dm://{host}[:{port}]",
+  "user": "SYSDBA"
+ },
+ {
+  "artifacts": [
+   "com.databend:databend-jdbc:RELEASE[0.4.8]"
+  ],
+  "class": "com.databend.jdbc.DatabendDriver",
+  "description": {
+   "en": "Databend JDBC driver for column-oriented analytical databases.",
+   "ru": "JDBC-драйвер Databend для колоночных аналитических баз данных."
+  },
+  "id": "databend_jdbc",
+  "label": "Databend",
+  "port": "8000",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH:mm:ss[.fffffffff]",
+   "use_server_time_zone": "false",
+   "use_time_zone": "false"
+  },
+  "provider": "databend",
+  "url": "jdbc:databend://{host}:{port}[/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.databricks:databricks-jdbc:3.4.4"
+  ],
+  "class": "com.databricks.client.jdbc.Driver",
+  "description": {
+   "en": "Open-source Databricks JDBC driver for cloud lakehouse SQL analytics.",
+   "ru": "JDBC-драйвер Databricks с открытым исходным кодом для SQL-аналитики в облачных хранилищах типа lakehouse."
+  },
+  "id": "databricks-oss",
+  "label": "Databricks",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "EnableComplexDatatypeSupport": "1",
+   "EnableGeoSpatialSupport": "1"
+  },
+  "provider": "databricks",
+  "url": "jdbc:databricks://{host}[:{port}][/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.ibm.db2:jcc:RELEASE[11.5.9.0]"
+  ],
+  "class": "com.ibm.db2.jcc.DB2Driver",
+  "description": {
+   "en": "IBM JDBC driver for Db2 relational databases on Linux, Unix, and Windows.",
+   "ru": "JDBC-драйвер IBM для реляционных баз данных Db2 на Linux, Unix и Windows."
+  },
+  "id": "db2",
+  "label": "Db2 for LUW",
+  "port": "50000",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd-HH.mm.ss.ffffff",
+   "connectionTimeout": "20",
+   "loginTimeout": "20",
+   "maxStatements": "50",
+   "progressiveStreaming": "2",
+   "retrieveMessagesFromServerOnGetMessage": "true"
+  },
+  "provider": "db2",
+  "url": "jdbc:db2://{host}[:{port}]/{database}"
+ },
+ {
+  "artifacts": [
+   "net.sf.jt400:jt400:RELEASE"
+  ],
+  "class": "com.ibm.as400.access.AS400JDBCDriver",
+  "description": {
+   "en": "IBM Toolbox for Java JDBC driver for Db2 relational databases on IBM i.",
+   "ru": "JDBC-драйвер IBM Toolbox for Java для реляционных баз данных Db2 на IBM i."
+  },
+  "id": "db2_iseries",
+  "label": "Db2 for IBM i",
+  "port": "446",
+  "properties": {
+   "translate binary": "true"
+  },
+  "provider": "db2_i",
+  "url": "jdbc:as400://{host};[libraries={database};]"
+ },
+ {
+  "artifacts": [
+   "com.ibm.db2:jcc:RELEASE[11.5.9.0]"
+  ],
+  "class": "com.ibm.db2.jcc.DB2Driver",
+  "description": {
+   "en": "IBM JDBC driver for Db2 for z/OS, a mainframe relational database.",
+   "ru": "JDBC-драйвер IBM для Db2 for z/OS, реляционной базы данных для мейнфреймов."
+  },
+  "id": "db2_zos",
+  "label": "Db2 for z/OS",
+  "port": "50000",
+  "properties": {
+   "connectionTimeout": "20",
+   "fullyMaterializeInputStreams": "true",
+   "fullyMaterializeLobData": "true",
+   "loginTimeout": "20",
+   "progressiveStreaming": "2",
+   "retrieveMessagesFromServerOnGetMessage": "true"
+  },
+  "provider": "db2_zos",
+  "url": "jdbc:db2://{host}[:{port}]/{database}"
+ },
+ {
+  "artifacts": [
+   "com.denodo.vdp:denodo-vdp-jdbcdriver:RELEASE[9.5.3]"
+  ],
+  "class": "com.denodo.vdp.jdbc.Driver",
+  "database": "admin",
+  "description": {
+   "en": "Denodo Virtual DataPort JDBC driver for SQL access to heterogeneous data sources.",
+   "ru": "JDBC-драйвер Denodo Virtual DataPort для SQL-доступа к разнородным источникам данных."
+  },
+  "id": "denodo8_jdbc",
+  "label": "Denodo",
+  "port": "9999",
+  "provider": "denodo",
+  "url": "jdbc:denodo://{host}:{port}/{database}",
+  "user": "admin"
+ },
+ {
+  "artifacts": [
+   "com.mysql:mysql-connector-j:RELEASE[8.2.0]"
+  ],
+  "class": "com.mysql.cj.jdbc.Driver",
+  "description": {
+   "en": "MySQL Connector/J JDBC driver for Apache Doris, a MySQL-compatible analytical database.",
+   "ru": "JDBC-драйвер MySQL Connector/J для Apache Doris, аналитической базы данных, совместимой с MySQL."
+  },
+  "id": "doris",
+  "label": "Apache Doris",
+  "port": "9030",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH:mm:ss",
+   "@dbeaver-default-resultset.format.datetime.native": "true",
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "connectTimeout": "20000",
+   "enabledTLSProtocols": "TLSv1.2,TLSv1.3",
+   "rewriteBatchedStatements": "true",
+   "useSSL": "false"
+  },
+  "provider": "doris",
+  "url": "jdbc:mysql://{host}[:{port}]/[{database}]",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "org.duckdb:duckdb_jdbc:windows_arm64:RELEASE",
+   "org.duckdb:duckdb_jdbc:RELEASE"
+  ],
+  "class": "org.duckdb.DuckDBDriver",
+  "description": {
+   "en": "Embedded JDBC driver for DuckDB, an in-process analytical SQL database.",
+   "ru": "Встроенный JDBC-драйвер для DuckDB, внутрипроцессной аналитической базы данных SQL."
+  },
+  "id": "duckdb_jdbc",
+  "label": "DuckDB",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "duckdb",
+  "url": "jdbc:duckdb:{file}"
+ },
+ {
+  "artifacts": [
+   "org.duckdb:duckdb_jdbc:windows_arm64:RELEASE[1.5.6.0]",
+   "org.duckdb:duckdb_jdbc:RELEASE[1.5.6.0]"
+  ],
+  "class": "org.duckdb.DuckDBDriver",
+  "description": {
+   "en": "DuckDB JDBC driver for MotherDuck cloud analytical databases.",
+   "ru": "JDBC-драйвер DuckDB для облачных аналитических баз данных MotherDuck."
+  },
+  "id": "motherduck_jdbc",
+  "label": "MotherDuck",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "duckdb",
+  "url": "jdbc:duckdb:md:[{database}]"
+ },
+ {
+  "artifacts": [
+   "org.elasticsearch.plugin:x-pack-sql-jdbc:8.17.1"
+  ],
+  "class": "org.elasticsearch.xpack.sql.jdbc.EsDriver",
+  "description": {
+   "en": "Elasticsearch SQL JDBC driver for SQL access to search and analytics data.",
+   "ru": "JDBC-драйвер Elasticsearch SQL для SQL-доступа к поисковым и аналитическим данным."
+  },
+  "id": "elastic_search_jdbc",
+  "label": "Elasticsearch",
+  "port": "9200",
+  "provider": "elasticsearch",
+  "url": "jdbc:es://{host}:{port}/"
+ },
+ {
+  "artifacts": [
+   "com.exasol:exasol-jdbc:RELEASE[25.2.3]"
+  ],
+  "class": "com.exasol.jdbc.EXADriver",
+  "description": {
+   "en": "Exasol JDBC driver for column-oriented analytical databases and data warehouses.",
+   "ru": "JDBC-драйвер Exasol для колоночных аналитических баз данных и хранилищ данных."
+  },
+  "id": "exasol",
+  "label": "Exasol",
+  "port": "8563",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd-HH.mm.ss.ffffff",
+   "querytimeout": "3600"
+  },
+  "provider": "exasol",
+  "url": "jdbc:exa:{host}[:{port}][;schema={database}]"
+ },
+ {
+  "class": "org.postgresql.Driver",
+  "description": {
+   "en": "JDBC driver for GaussDB relational databases with PostgreSQL-compatible SQL access.",
+   "ru": "JDBC-драйвер для реляционных баз данных GaussDB с SQL-доступом, совместимым с PostgreSQL."
+  },
+  "id": "gaussdb-jdbc",
+  "label": "GaussDB",
+  "port": "8000",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20",
+   "prepareThreshold": "0"
+  },
+  "provider": "gaussdb",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "com.gbasedbt:jdbc:RELEASE[3.5.1]"
+  ],
+  "class": "com.gbasedbt.jdbc.Driver",
+  "description": {
+   "en": "JDBC driver for GBase 8s relational databases.",
+   "ru": "JDBC-драйвер для реляционных баз данных GBase 8s."
+  },
+  "id": "gbase8s",
+  "label": "GBase 8s",
+  "port": "9088",
+  "properties": {
+   "@dbeaver-default-database.meta.client.name.disable": "true",
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH.mm.ss.ffffff",
+   "JDBCTEMP": "",
+   "OPT_GOAL": "0",
+   "SQLMODE": "oracle"
+  },
+  "provider": "gbase8s",
+  "url": "jdbc:gbasedbt-sqli://{host}:{port}/{database}:GBASEDBTSERVER={server}",
+  "user": "gbasedbt"
+ },
+ {
+  "artifacts": [
+   "com.dolphindb:jdbc:RELEASE[3.00.1.0]"
+  ],
+  "class": "com.dolphindb.jdbc.Driver",
+  "description": {
+   "en": "DolphinDB JDBC driver for time-series databases and SQL analytics.",
+   "ru": "JDBC-драйвер DolphinDB для баз данных временных рядов и SQL-аналитики."
+  },
+  "id": "DolphinDB",
+  "label": "DolphinDB",
+  "port": "8848",
+  "provider": "generic",
+  "url": "jdbc:dolphindb://{host}:{port}"
+ },
+ {
+  "artifacts": [
+   "org.apache.arrow:flight-sql-jdbc-driver:19.0.0"
+  ],
+  "class": "org.apache.arrow.driver.jdbc.ArrowFlightJdbcDriver",
+  "description": {
+   "en": "Apache Arrow JDBC driver for SQL access over the Arrow Flight SQL protocol.",
+   "ru": "JDBC-драйвер Apache Arrow для доступа с помощью SQL по протоколу Arrow Flight SQL."
+  },
+  "id": "apache_arrow_flight_sql",
+  "label": "Apache Arrow Flight SQL",
+  "properties": {
+   "disableCertificateVerification": "false",
+   "useEncryption": "true"
+  },
+  "provider": "generic",
+  "url": "jdbc:arrow-flight-sql://{host}:{port}/"
+ },
+ {
+  "artifacts": [
+   "org.apache.calcite.avatica:avatica-core:RELEASE[1.28.0]"
+  ],
+  "class": "org.apache.calcite.avatica.remote.Driver",
+  "description": {
+   "en": "Apache Calcite Avatica remote JDBC driver for SQL access over HTTP.",
+   "ru": "Удаленный JDBC-драйвер Apache Calcite Avatica для SQL-доступа по HTTP."
+  },
+  "id": "apache_calcite_avatica",
+  "label": "Apache Calcite Avatica",
+  "port": "8765",
+  "provider": "generic",
+  "url": "jdbc:avatica:remote:url=http://{host}:{port}/"
+ },
+ {
+  "artifacts": [
+   "org.apache.drill.exec:drill-jdbc-all:RELEASE"
+  ],
+  "class": "org.apache.drill.jdbc.Driver",
+  "description": {
+   "en": "Apache Drill JDBC driver for distributed SQL analytics on schema-free data sources.",
+   "ru": "JDBC-драйвер Apache Drill для распределенной SQL-аналитики данных из источников без фиксированной схемы."
+  },
+  "id": "apache_drill",
+  "label": "Apache Drill",
+  "provider": "generic",
+  "url": "jdbc:drill:zk={host}/{server}[;schema={database}]"
+ },
+ {
+  "artifacts": [
+   "org.apache.ignite:ignite-core:RELEASE[2.16.0]"
+  ],
+  "class": "org.apache.ignite.IgniteJdbcThinDriver",
+  "description": {
+   "en": "Apache Ignite thin JDBC driver for SQL access to distributed data.",
+   "ru": "Тонкий JDBC-драйвер Apache Ignite для SQL-доступа к распределенным данным."
+  },
+  "id": "apache_ignite",
+  "label": "Apache Ignite",
+  "provider": "generic",
+  "url": "jdbc:ignite:thin://{host}[:{port}][;schema={database}]"
+ },
+ {
+  "artifacts": [
+   "org.apache.kylin:kylin-jdbc:RELEASE",
+   "javax.xml.bind:jaxb-api:RELEASE"
+  ],
+  "class": "org.apache.kylin.jdbc.Driver",
+  "description": {
+   "en": "Apache Kylin JDBC driver for distributed OLAP and SQL analytics.",
+   "ru": "JDBC-драйвер Apache Kylin для распределенной OLAP- и SQL-аналитики."
+  },
+  "id": "apache_kylin",
+  "label": "Apache Kylin",
+  "port": "443",
+  "provider": "generic",
+  "url": "jdbc:kylin://{host}:{port}/{database}"
+ },
+ {
+  "artifacts": [
+   "org.apache.solr:solr-solrj:RELEASE"
+  ],
+  "class": "org.apache.solr.client.solrj.io.sql.DriverImpl",
+  "description": {
+   "en": "SolrJ JDBC driver for SQL access to Apache Solr search collections and analytics data.",
+   "ru": "JDBC-драйвер SolrJ для SQL-доступа к поисковым коллекциям и аналитическим данным Apache Solr."
+  },
+  "id": "apache_solrj",
+  "label": "Solr",
+  "port": "9983",
+  "provider": "generic",
+  "url": "jdbc:solr://{host}:{port}/[?collection={database}]"
+ },
+ {
+  "class": "com.intersys.jdbc.CacheDriver",
+  "description": {
+   "en": "InterSystems Caché JDBC driver for SQL access to relational and object data.",
+   "ru": "JDBC-драйвер InterSystems Caché для SQL-доступа к реляционным и объектным данным."
+  },
+  "id": "cache",
+  "label": "Cache",
+  "port": "1972",
+  "provider": "generic",
+  "url": "jdbc:Cache://{host}:{port}/{database}"
+ },
+ {
+  "class": "com.cloudera.impala.jdbc41.Driver",
+  "description": {
+   "en": "Cloudera Impala JDBC driver for distributed SQL analytics on Hadoop data.",
+   "ru": "JDBC-драйвер Cloudera Impala для распределенной SQL-аналитики данных Hadoop."
+  },
+  "id": "cloudera_impala",
+  "label": "Cloudera Impala",
+  "port": "21050",
+  "provider": "generic",
+  "url": "jdbc:impala://{host}:{port}/{database}"
+ },
+ {
+  "artifacts": [
+   "io.crate:crate-jdbc:RELEASE"
+  ],
+  "class": "io.crate.client.jdbc.CrateDriver",
+  "description": {
+   "en": "Legacy CrateDB JDBC driver for distributed SQL databases.",
+   "ru": "Устаревший JDBC-драйвер CrateDB для распределенных баз данных SQL."
+  },
+  "id": "cratedb",
+  "label": "CrateDB (Legacy)",
+  "port": "5432",
+  "provider": "generic",
+  "url": "crate://{host}[:{port}]/"
+ },
+ {
+  "artifacts": [
+   "net.sourceforge.csvjdbc:csvjdbc:RELEASE"
+  ],
+  "class": "org.relique.jdbc.csv.CsvDriver",
+  "description": {
+   "en": "CsvJdbc driver for SQL access to comma-separated tabular data in CSV files.",
+   "ru": "Драйвер CsvJdbc для SQL-доступа к табличным данным с разделителями-запятыми в файлах CSV."
+  },
+  "id": "csvjdbc",
+  "label": "CSV Basic",
+  "properties": {
+   "charset": "UTF-8",
+   "fileExtension": ".csv",
+   "quotechar": "\"",
+   "separator": ",",
+   "suppressHeaders": "false"
+  },
+  "provider": "generic",
+  "url": "jdbc:relique:csv:{folder}"
+ },
+ {
+  "artifacts": [
+   "net.sourceforge.csvjdbc:csvjdbc:RELEASE"
+  ],
+  "class": "org.relique.jdbc.csv.CsvDriver",
+  "description": {
+   "en": "CsvJdbc driver with DBF library support for SQL access to DBF file records.",
+   "ru": "Драйвер CsvJdbc с поддержкой библиотеки DBF для SQL-доступа к записям файлов DBF."
+  },
+  "id": "csvjdbc_dbf",
+  "label": "DBF",
+  "properties": {
+   "fileExtension": ".dbf"
+  },
+  "provider": "generic",
+  "url": "jdbc:relique:csv:{folder}"
+ },
+ {
+  "artifacts": [
+   "org.cubrid:cubrid-jdbc:RELEASE"
+  ],
+  "class": "cubrid.jdbc.driver.CUBRIDDriver",
+  "description": {
+   "en": "Legacy JDBC connector for CUBRID relational databases, with the CUBRID driver.",
+   "ru": "Устаревший JDBC-коннектор для реляционных баз данных CUBRID с драйвером CUBRID."
+  },
+  "id": "cubrid_jdbc",
+  "label": "CUBRID",
+  "port": "33000",
+  "provider": "generic",
+  "url": "jdbc:CUBRID:{host}:{port}:{database}:::"
+ },
+ {
+  "artifacts": [
+   "com.ibm.db2:jcc:RELEASE[11.5.9.0]"
+  ],
+  "class": "com.ibm.db2.jcc.DB2Driver",
+  "description": {
+   "en": "Legacy Db2 for LUW connector with the IBM JDBC driver.",
+   "ru": "Устаревший коннектор Db2 for LUW с JDBC-драйвером IBM."
+  },
+  "id": "db2_luw_old",
+  "label": "Db2 for LUW (Old 8.x)",
+  "port": "50000",
+  "properties": {
+   "connectionTimeout": "20",
+   "fullyMaterializeInputStreams": "true",
+   "fullyMaterializeLobData": "true",
+   "loginTimeout": "20",
+   "progressiveStreaming": "2",
+   "retrieveMessagesFromServerOnGetMessage": "true"
+  },
+  "provider": "generic",
+  "url": "jdbc:db2://{host}[:{port}]/{database}"
+ },
+ {
+  "artifacts": [
+   "org.apache.derby:derby:RELEASE[10.17.1.0]",
+   "org.apache.derby:derbytools:RELEASE[10.17.1.0]",
+   "org.apache.derby:derbyshared:RELEASE[10.17.1.0]"
+  ],
+  "class": "org.apache.derby.jdbc.EmbeddedDriver",
+  "description": {
+   "en": "Embedded JDBC driver for Apache Derby relational databases, with in-process SQL access.",
+   "ru": "Встроенный JDBC-драйвер для реляционных баз данных Apache Derby с SQL-доступом внутри процесса."
+  },
+  "id": "derby",
+  "label": "Derby Embedded",
+  "provider": "generic",
+  "url": "jdbc:derby:{folder}"
+ },
+ {
+  "artifacts": [
+   "org.apache.derby:derby:RELEASE[10.17.1.0]",
+   "org.apache.derby:derbyclient:RELEASE[10.17.1.0]",
+   "org.apache.derby:derbytools:RELEASE[10.17.1.0]",
+   "org.apache.derby:derbyshared:RELEASE[10.17.1.0]"
+  ],
+  "class": "org.apache.derby.client.ClientAutoloadedDriver",
+  "description": {
+   "en": "Apache Derby JDBC network client for relational database servers.",
+   "ru": "Сетевой JDBC-клиент Apache Derby для серверов реляционных баз данных."
+  },
+  "id": "derby_server",
+  "label": "Derby Server",
+  "port": "1527",
+  "provider": "generic",
+  "url": "jdbc:derby://{host}:{port}/{database};create=false"
+ },
+ {
+  "class": "com.dremio.jdbc.Driver",
+  "description": {
+   "en": "Dremio JDBC driver for SQL analytics across lakehouse and Hadoop data sources.",
+   "ru": "JDBC-драйвер Dremio для SQL-аналитики данных из источников типа lakehouse и Hadoop."
+  },
+  "id": "dremio",
+  "label": "Dremio",
+  "port": "31010",
+  "provider": "generic",
+  "url": "jdbc:dremio:direct={host}[:{port}][;schema={database}]"
+ },
+ {
+  "artifacts": [
+   "io.snappydata:gemfirexd-client:RELEASE"
+  ],
+  "class": "com.pivotal.gemfirexd.jdbc.ClientDriver",
+  "description": {
+   "en": "Pivotal GemFire XD JDBC network client for distributed relational databases.",
+   "ru": "Сетевой JDBC-клиент Pivotal GemFire XD для распределенных реляционных баз данных."
+  },
+  "id": "gemfire_xd",
+  "label": "Gemfire XD",
+  "port": "1527",
+  "provider": "generic",
+  "url": "jdbc:gemfirexd://{host}[:{port}]/"
+ },
+ {
+  "artifacts": [
+   "com.gizmodata:gizmosql-jdbc-driver:RELEASE"
+  ],
+  "class": "org.apache.arrow.driver.jdbc.ArrowFlightJdbcDriver",
+  "description": {
+   "en": "GizmoSQL JDBC driver with the Apache Arrow Flight SQL protocol for columnar SQL analytics.",
+   "ru": "JDBC-драйвер GizmoSQL с протоколом Apache Arrow Flight SQL для колоночной SQL-аналитики."
+  },
+  "id": "gizmosql",
+  "label": "GizmoSQL",
+  "port": "31337",
+  "properties": {
+   "catalog": "",
+   "disableCertificateVerification": "false",
+   "useEncryption": "true"
+  },
+  "provider": "generic",
+  "url": "jdbc:gizmosql://{host}:{port}[?catalog={database}]"
+ },
+ {
+  "artifacts": [
+   "org.hsqldb:hsqldb:RELEASE"
+  ],
+  "class": "org.hsqldb.jdbc.JDBCDriver",
+  "description": {
+   "en": "Embedded JDBC driver for HyperSQL relational database files.",
+   "ru": "Встроенный JDBC-драйвер для файлов реляционных баз данных HyperSQL."
+  },
+  "id": "hsqldb_embedded",
+  "label": "HSQL Embedded",
+  "properties": {
+   "shutdown": "true"
+  },
+  "provider": "generic",
+  "url": "jdbc:hsqldb:file:{folder}"
+ },
+ {
+  "artifacts": [
+   "org.hsqldb:hsqldb:RELEASE"
+  ],
+  "class": "org.hsqldb.jdbcDriver",
+  "description": {
+   "en": "HyperSQL JDBC driver for relational database servers over the HSQL protocol.",
+   "ru": "JDBC-драйвер HyperSQL для серверов реляционных баз данных по протоколу HSQL."
+  },
+  "id": "hsqldb_server",
+  "label": "HSQL Server",
+  "port": "9001",
+  "provider": "generic",
+  "url": "jdbc:hsqldb:hsql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "com.ibm.informix:jdbc:RELEASE[4.50.10.1]"
+  ],
+  "class": "com.informix.jdbc.IfxDriver",
+  "description": {
+   "en": "IBM JDBC driver for Informix Dynamic Server relational databases.",
+   "ru": "JDBC-драйвер IBM для реляционных баз данных Informix Dynamic Server."
+  },
+  "id": "informix",
+  "label": "Informix",
+  "port": "1533",
+  "properties": {
+   "@dbeaver-default-resultset.column.label.ignore": "true"
+  },
+  "provider": "generic",
+  "url": "jdbc:informix-sqli://{host}:{port}/{database}:INFORMIXSERVER={server}"
+ },
+ {
+  "artifacts": [
+   "com.ingres.jdbc:iijdbc:RELEASE[12.0-4.4.4]"
+  ],
+  "class": "com.ingres.jdbc.IngresDriver",
+  "description": {
+   "en": "Ingres JDBC driver for relational databases.",
+   "ru": "JDBC-драйвер Ingres для реляционных баз данных."
+  },
+  "id": "ingres",
+  "label": "Ingres",
+  "port": "II7",
+  "provider": "generic",
+  "url": "jdbc:ingres://{host}:{port}/{database}"
+ },
+ {
+  "artifacts": [
+   "com.intersystems:intersystems-jdbc:RELEASE[3.10.5]"
+  ],
+  "class": "com.intersystems.jdbc.IRISDriver",
+  "description": {
+   "en": "InterSystems IRIS JDBC driver for SQL access to relational and object data.",
+   "ru": "JDBC-драйвер InterSystems IRIS для SQL-доступа к реляционным и объектным данным."
+  },
+  "id": "iris",
+  "label": "InterSystems IRIS",
+  "port": "1972",
+  "provider": "generic",
+  "url": "jdbc:IRIS://{host}:{port}/{database}"
+ },
+ {
+  "artifacts": [
+   "io.github.jdbcx:jdbcx-driver:RELEASE"
+  ],
+  "class": "io.github.jdbcx.WrappedDriver",
+  "description": {
+   "en": "JDBCX driver for federated data sources and multi-language queries, with optional bridge server support.",
+   "ru": "Драйвер JDBCX для федеративных источников данных и запросов на разных языках с необязательной поддержкой сервера-моста."
+  },
+  "id": "jdbcx",
+  "label": "JDBCX",
+  "provider": "generic",
+  "url": "jdbcx:[extension:][vendor://{host}[:{port}][/{database}]]"
+ },
+ {
+  "class": "jennifer.jdbc.driver.JenniferDriver",
+  "description": {
+   "en": "JENNIFER JDBC driver for SQL access to application monitoring data through the JENNIFER API server.",
+   "ru": "JDBC-драйвер JENNIFER для SQL-доступа к данным мониторинга приложений через сервер JENNIFER API."
+  },
+  "id": "jennifer_jdbc",
+  "label": "Jennifer",
+  "port": "8001",
+  "provider": "generic",
+  "url": "jdbc:jennifer://{host}:{port}/"
+ },
+ {
+  "artifacts": [
+   "org.apache.kyuubi:kyuubi-hive-jdbc-shaded:RELEASE"
+  ],
+  "class": "org.apache.kyuubi.jdbc.KyuubiHiveDriver",
+  "description": {
+   "en": "Apache Kyuubi JDBC driver for Thrift Server SQL access to data lakes.",
+   "ru": "JDBC-драйвер Apache Kyuubi для SQL-доступа к озерам данных через Thrift Server."
+  },
+  "id": "kyuubi_hive",
+  "label": "Apache Kyuubi",
+  "port": "10009",
+  "provider": "generic",
+  "url": "jdbc:hive2://{host}[:{port}][/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.machbase:machjdbc:RELEASE"
+  ],
+  "class": "com.machbase.jdbc.MachDriver",
+  "description": {
+   "en": "Machbase JDBC driver for operational time-series databases.",
+   "ru": "JDBC-драйвер Machbase для оперативных баз данных временных рядов."
+  },
+  "id": "machbase",
+  "label": "Machbase",
+  "port": "5656",
+  "provider": "generic",
+  "url": "jdbc:machbase://{host}/mhdb"
+ },
+ {
+  "artifacts": [
+   "monetdb:monetdb-jdbc:RELEASE"
+  ],
+  "class": "org.monetdb.jdbc.MonetDriver",
+  "description": {
+   "en": "MonetDB JDBC driver for column-oriented analytical databases.",
+   "ru": "JDBC-драйвер MonetDB для колоночных аналитических баз данных."
+  },
+  "id": "monetdb",
+  "label": "MonetDB",
+  "port": "50000",
+  "provider": "generic",
+  "url": "jdbc:monetdb://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "io.github.spannm:ucanaccess:RELEASE"
+  ],
+  "class": "net.ucanaccess.jdbc.UcanaccessDriver",
+  "description": {
+   "en": "UCanAccess JDBC driver for embedded SQL access to Microsoft Access database files.",
+   "ru": "JDBC-драйвер UCanAccess для встроенного SQL-доступа к файлам баз данных Microsoft Access."
+  },
+  "id": "msaccess_ucanaccess",
+  "label": "MS Access (UCanAccess)",
+  "provider": "generic",
+  "url": "jdbc:ucanaccess://{file}"
+ },
+ {
+  "artifacts": [
+   "mysql:mysql-connector-java:RELEASE[5.1.49]"
+  ],
+  "class": "com.mysql.jdbc.Driver",
+  "description": {
+   "en": "Legacy MySQL Connector/J JDBC driver for older MySQL relational databases.",
+   "ru": "Устаревший JDBC-драйвер MySQL Connector/J для реляционных баз данных MySQL старых версий."
+  },
+  "id": "mysql3",
+  "label": "MySQL (Old)",
+  "port": "3306",
+  "properties": {
+   "rewriteBatchedStatements": "true"
+  },
+  "provider": "generic",
+  "url": "jdbc:mysql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "class": "org.netezza.Driver",
+  "description": {
+   "en": "Netezza JDBC driver for analytical databases and data warehouses.",
+   "ru": "JDBC-драйвер Netezza для аналитических баз данных и хранилищ данных."
+  },
+  "id": "netezza",
+  "label": "Netezza",
+  "port": "5480",
+  "provider": "generic",
+  "url": "jdbc:netezza://{host}:{port}/{database}"
+ },
+ {
+  "artifacts": [
+   "com.nuodb.jdbc:nuodb-jdbc:RELEASE"
+  ],
+  "class": "com.nuodb.jdbc.Driver",
+  "description": {
+   "en": "NuoDB JDBC driver for distributed relational databases.",
+   "ru": "JDBC-драйвер NuoDB для распределенных реляционных баз данных."
+  },
+  "id": "nuodb",
+  "label": "NuoDB",
+  "provider": "generic",
+  "url": "jdbc:com.nuodb://{host}[:{port}]/[{database}]"
+ },
+ {
+  "class": "sun.jdbc.odbc.JdbcOdbcDriver",
+  "description": {
+   "en": "Deprecated Java 7 JDBC-ODBC bridge. Unavailable in Community Edition since version 23.1.",
+   "ru": "Не рекомендуемый к использованию мост JDBC-ODBC из Java 7. Недоступен в Community Edition начиная с версии 23.1."
+  },
+  "id": "odbc",
+  "label": "ODBC - Legacy",
+  "provider": "generic",
+  "url": "jdbc:odbc:{database}"
+ },
+ {
+  "artifacts": [
+   "com.omnisci:omnisci-jdbc:RELEASE"
+  ],
+  "class": "com.omnisci.jdbc.OmniSciDriver",
+  "description": {
+   "en": "Legacy OmniSci JDBC driver for OmniSci and MapD analytical databases.",
+   "ru": "Устаревший JDBC-драйвер OmniSci для аналитических баз данных OmniSci и MapD."
+  },
+  "id": "omnisci_mapd",
+  "label": "OmniSci (formerly MapD)",
+  "port": "6274",
+  "provider": "generic",
+  "url": "jdbc:omnisci:{host}:{port}:{database}"
+ },
+ {
+  "class": "com.ddtek.jdbc.openedge.OpenEdgeDriver",
+  "description": {
+   "en": "DataDirect JDBC driver for Progress OpenEdge relational databases.",
+   "ru": "JDBC-драйвер DataDirect для реляционных баз данных Progress OpenEdge."
+  },
+  "id": "openedge_generic",
+  "label": "OpenEdge",
+  "port": "6718",
+  "provider": "generic",
+  "url": "jdbc:datadirect:openedge://{host}:{port};databaseName={database}"
+ },
+ {
+  "artifacts": [
+   "org.opensearch.driver:opensearch-sql-jdbc:RELEASE[1.4.0.1]"
+  ],
+  "class": "org.opensearch.jdbc.Driver",
+  "description": {
+   "en": "OpenSearch JDBC driver for SQL access to search and analytics data.",
+   "ru": "JDBC-драйвер OpenSearch для SQL-доступа к поисковым и аналитическим данным."
+  },
+  "id": "opensearch",
+  "label": "OpenSearch",
+  "port": "443",
+  "provider": "generic",
+  "url": "jdbc:opensearch://[{scheme}://][{host}][:{port}]"
+ },
+ {
+  "artifacts": [
+   "com.orientechnologies:orientdb-jdbc:RELEASE"
+  ],
+  "class": "com.orientechnologies.orient.jdbc.OrientJdbcDriver",
+  "description": {
+   "en": "OrientDB JDBC driver for SQL access to graph and document data.",
+   "ru": "JDBC-драйвер OrientDB для SQL-доступа к графовым и документным данным."
+  },
+  "id": "orientdb_jdbc",
+  "label": "OrientDB",
+  "provider": "generic",
+  "url": "jdbc:orient:remote:{host}/{database}"
+ },
+ {
+  "class": "com.pervasive.jdbc.v2.Driver",
+  "description": {
+   "en": "Pervasive JDBC driver for Pervasive SQL relational databases over TCP.",
+   "ru": "JDBC-драйвер Pervasive для реляционных баз данных Pervasive SQL по TCP."
+  },
+  "id": "pervasive_jdbc",
+  "label": "Pervasive SQL",
+  "port": "1583",
+  "provider": "generic",
+  "url": "jdbc:pervasive://{host}:{port}/{database}?transport=tcp"
+ },
+ {
+  "artifacts": [
+   "org.apache.phoenix:phoenix-client:RELEASE[4.14.1-HBase-1.4]"
+  ],
+  "class": "org.apache.phoenix.jdbc.PhoenixDriver",
+  "description": {
+   "en": "Apache Phoenix JDBC client for SQL access to Apache HBase data.",
+   "ru": "JDBC-клиент Apache Phoenix для SQL-доступа к данным Apache HBase."
+  },
+  "id": "phoenix_hbase",
+  "label": "Apache Phoenix",
+  "port": "2181",
+  "provider": "generic",
+  "url": "jdbc:phoenix:{host}[:{port}]"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "description": {
+   "en": "Legacy PostgreSQL JDBC connector for PostgreSQL-compatible relational databases.",
+   "ru": "Устаревший JDBC-коннектор PostgreSQL для реляционных баз данных, совместимых с PostgreSQL."
+  },
+  "id": "postgresql_generic",
+  "label": "PostgreSQL (Old)",
+  "port": "5432",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20"
+  },
+  "provider": "generic",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "com.facebook.presto:presto-jdbc:RELEASE"
+  ],
+  "class": "com.facebook.presto.jdbc.PrestoDriver",
+  "description": {
+   "en": "Facebook PrestoDB JDBC driver for distributed SQL across heterogeneous data sources.",
+   "ru": "JDBC-драйвер Facebook PrestoDB для распределенных SQL-запросов к разнородным источникам данных."
+  },
+  "id": "presto_jdbc",
+  "label": "PrestoDB",
+  "port": "8080",
+  "provider": "generic",
+  "url": "jdbc:presto://{host}:{port}[/{database}]"
+ },
+ {
+  "artifacts": [
+   "io.prestosql:presto-jdbc:RELEASE"
+  ],
+  "class": "io.prestosql.jdbc.PrestoDriver",
+  "description": {
+   "en": "Legacy PrestoSQL JDBC driver for distributed, federated SQL analytics.",
+   "ru": "Устаревший JDBC-драйвер PrestoSQL для распределенной федеративной SQL-аналитики."
+  },
+  "id": "prestosql_jdbc",
+  "label": "PrestoSQL",
+  "port": "8080",
+  "provider": "generic",
+  "url": "jdbc:presto://{host}:{port}[/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.salesforce.datacloud:jdbc:shaded:RELEASE"
+  ],
+  "class": "com.salesforce.datacloud.jdbc.DataCloudJDBCDriver",
+  "database": "login.salesforce.com",
+  "description": {
+   "en": "Salesforce Data Cloud JDBC driver for SQL access to Salesforce Data 360 customer data.",
+   "ru": "JDBC-драйвер Salesforce Data Cloud для SQL-доступа к клиентским данным Salesforce Data 360."
+  },
+  "id": "salesforce_datacloud",
+  "label": "Salesforce Data 360",
+  "provider": "generic",
+  "url": "jdbc:salesforce-datacloud://{database}"
+ },
+ {
+  "class": "com.salesforce.cdp.queryservice.QueryServiceDriver",
+  "database": "https://login.salesforce.com",
+  "description": {
+   "en": "Legacy Salesforce Query Service JDBC driver for Salesforce Data 360 customer data.",
+   "ru": "Устаревший JDBC-драйвер Salesforce Query Service для клиентских данных Salesforce Data 360."
+  },
+  "id": "salesforce_datacloud_jdbc",
+  "label": "Salesforce Data 360 (Legacy)",
+  "provider": "generic",
+  "url": "jdbc:queryService-jdbc:{database}"
+ },
+ {
+  "class": "com.sap.dbtech.jdbc.DriverSapDB",
+  "description": {
+   "en": "SAP JDBC driver for MaxDB relational databases.",
+   "ru": "JDBC-драйвер SAP для реляционных баз данных MaxDB."
+  },
+  "id": "sap_maxdb",
+  "label": "MaxDB",
+  "port": "7200",
+  "provider": "generic",
+  "url": "jdbc:sapdb://{host}[:{port}]/{database}"
+ },
+ {
+  "class": "io.snappydata.jdbc.ClientDriver",
+  "description": {
+   "en": "SnappyData JDBC network client for distributed SQL data, with the GemFireXD interface.",
+   "ru": "Сетевой JDBC-клиент SnappyData для распределенных данных SQL с интерфейсом GemFireXD."
+  },
+  "id": "snappydata_store_client",
+  "label": "SnappyData",
+  "port": "1528",
+  "provider": "generic",
+  "url": "jdbc:snappydata://{host}[:{port}]/"
+ },
+ {
+  "artifacts": [
+   "org.spark-project.hive:hive-jdbc:RELEASE",
+   "org.apache.hadoop:hadoop-core:RELEASE"
+  ],
+  "class": "org.apache.hive.jdbc.HiveDriver",
+  "description": {
+   "en": "Hive JDBC driver for Apache Spark Thrift Server and distributed SQL analytics.",
+   "ru": "JDBC-драйвер Hive для Apache Spark Thrift Server и распределенной SQL-аналитики."
+  },
+  "id": "spark_hive",
+  "label": "Apache Spark",
+  "port": "10000",
+  "provider": "generic",
+  "url": "jdbc:hive2://{host}[:{port}][/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.sqream:sqream-jdbc:RELEASE"
+  ],
+  "class": "com.sqream.jdbc.SQDriver",
+  "description": {
+   "en": "SQream JDBC driver for column-oriented analytical databases and data warehouses.",
+   "ru": "JDBC-драйвер SQream для колоночных аналитических баз данных и хранилищ данных."
+  },
+  "id": "sqream_db",
+  "label": "SQream DB",
+  "port": "3108",
+  "provider": "generic",
+  "url": "jdbc:Sqream://{host}:{port}/{database};cluster=true"
+ },
+ {
+  "artifacts": [
+   "com.taosdata.jdbc:taos-jdbcdriver:RELEASE"
+  ],
+  "class": "com.taosdata.jdbc.ws.WebSocketDriver",
+  "description": {
+   "en": "TDengine WebSocket JDBC driver for operational time-series databases.",
+   "ru": "JDBC-драйвер TDengine WebSocket для оперативных баз данных временных рядов."
+  },
+  "id": "tdengine",
+  "label": "TDengine",
+  "port": "6041",
+  "properties": {
+   "conmode": "1",
+   "varcharAsString": "true"
+  },
+  "provider": "generic",
+  "url": "jdbc:TAOS-WS://{host}:{port}/[{db}]"
+ },
+ {
+  "artifacts": [
+   "com.taosdata.jdbc:taos-jdbcdriver:RELEASE"
+  ],
+  "class": "com.taosdata.jdbc.ws.WebSocketDriver",
+  "description": {
+   "en": "TDengine WebSocket JDBC driver for the TDengine Cloud time-series database service.",
+   "ru": "JDBC-драйвер TDengine WebSocket для сервиса баз данных временных рядов TDengine Cloud."
+  },
+  "id": "tdengine_cloud",
+  "label": "TDengine Cloud",
+  "provider": "generic"
+ },
+ {
+  "artifacts": [
+   "org.teiid:teiid:jdbc:LATEST"
+  ],
+  "class": "org.teiid.jdbc.TeiidDriver",
+  "description": {
+   "en": "Teiid JDBC driver for SQL access to virtual databases across heterogeneous data sources.",
+   "ru": "JDBC-драйвер Teiid для SQL-доступа к виртуальным базам данных на основе разнородных источников."
+  },
+  "id": "teiid",
+  "label": "Teiid",
+  "port": "31000",
+  "properties": {
+   "databaseName": "{database}",
+   "portNumber": "{port}",
+   "serverName": "{host}"
+  },
+  "provider": "generic",
+  "url": "jdbc:teiid:{database}@mms://{host}:{port}"
+ },
+ {
+  "artifacts": [
+   "com.teradata.jdbc:terajdbc:RELEASE"
+  ],
+  "class": "com.teradata.jdbc.TeraDriver",
+  "description": {
+   "en": "Teradata Type 4 JDBC driver for analytical databases and data warehouses.",
+   "ru": "JDBC-драйвер Teradata Type 4 для аналитических баз данных и хранилищ данных."
+  },
+  "id": "teradata",
+  "label": "Teradata",
+  "port": "1025",
+  "provider": "generic",
+  "url": "jdbc:teradata://{host}/[DATABASE={database},]DBS_PORT={port}"
+ },
+ {
+  "artifacts": [
+   "io.trino:trino-jdbc:RELEASE"
+  ],
+  "class": "io.trino.jdbc.TrinoDriver",
+  "description": {
+   "en": "Trino JDBC driver for distributed, federated SQL analytics across heterogeneous data sources.",
+   "ru": "JDBC-драйвер Trino для распределенной федеративной SQL-аналитики данных из разнородных источников."
+  },
+  "id": "trino_jdbc",
+  "label": "Trino",
+  "port": "8080",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "generic",
+  "url": "jdbc:trino://{host}:{port}[/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.openlinksw:virtjdbc4_3:RELEASE"
+  ],
+  "class": "virtuoso.jdbc4.Driver",
+  "description": {
+   "en": "OpenLink Virtuoso open-source JDBC driver for SQL access to relational and object data.",
+   "ru": "JDBC-драйвер OpenLink Virtuoso с открытым исходным кодом для SQL-доступа к реляционным и объектным данным."
+  },
+  "id": "virtuoso_opensource",
+  "label": "Virtuoso",
+  "port": "1111",
+  "provider": "generic",
+  "url": "jdbc:virtuoso://{host}:{port}/DATABASE={database}/CHARSET=UTF-8"
+ },
+ {
+  "artifacts": [
+   "nl.topicus:spanner-jdbc:RELEASE"
+  ],
+  "class": "nl.topicus.jdbc.CloudSpannerDriver",
+  "description": {
+   "en": "Deprecated Topicus community JDBC driver for Google Cloud Spanner relational databases.",
+   "ru": "Не рекомендуемый к использованию JDBC-драйвер сообщества Topicus для реляционных баз данных Google Cloud Spanner."
+  },
+  "id": "spanner_jdbc",
+  "label": "Google Cloud Spanner (Deprecated)",
+  "provider": "google_spanner",
+  "url": "jdbc:cloudspanner://localhost"
+ },
+ {
+  "artifacts": [
+   "com.google.cloud:google-cloud-spanner-jdbc:RELEASE[2.33.1]"
+  ],
+  "class": "com.google.cloud.spanner.jdbc.JdbcDriver",
+  "description": {
+   "en": "Google open-source JDBC driver for Cloud Spanner distributed relational databases.",
+   "ru": "JDBC-драйвер Google с открытым исходным кодом для распределенных реляционных баз данных Cloud Spanner."
+  },
+  "id": "spanner_jdbc_official",
+  "label": "Google Cloud Spanner",
+  "provider": "google_spanner",
+  "url": "jdbc:cloudspanner:/projects/my-project/instances/my-instance/databases/my-database"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "description": {
+   "en": "PostgreSQL JDBC driver for Greengage distributed analytical databases.",
+   "ru": "JDBC-драйвер PostgreSQL для распределенных аналитических баз данных Greengage."
+  },
+  "id": "greengage-jdbc",
+  "label": "Greengage",
+  "port": "5432",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20",
+   "prepareThreshold": "0"
+  },
+  "provider": "greengage",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "description": {
+   "en": "PostgreSQL JDBC driver for Greenplum distributed analytical databases.",
+   "ru": "JDBC-драйвер PostgreSQL для распределенных аналитических баз данных Greenplum."
+  },
+  "id": "greenplum-jdbc",
+  "label": "Greenplum",
+  "port": "5432",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20",
+   "prepareThreshold": "0"
+  },
+  "provider": "greenplum",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "com.mysql:mysql-connector-j:RELEASE"
+  ],
+  "class": "com.mysql.cj.jdbc.Driver",
+  "database": "public",
+  "description": {
+   "en": "MySQL Connector/J JDBC driver for GreptimeDB time-series databases over the MySQL protocol.",
+   "ru": "JDBC-драйвер MySQL Connector/J для баз данных временных рядов GreptimeDB по протоколу MySQL."
+  },
+  "id": "greptime",
+  "label": "GreptimeDB",
+  "port": "4002",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH:mm:ss.SSS",
+   "@dbeaver-default-resultset.format.datetime.native": "true",
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "connectTimeout": "20000",
+   "useInformationSchema": "false"
+  },
+  "provider": "greptime",
+  "url": "jdbc:mysql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "com.h2database:h2:RELEASE[1.4.199]"
+  ],
+  "class": "org.h2.Driver",
+  "description": {
+   "en": "Legacy H2 1.4.199 embedded JDBC driver for H2 1.4.x relational database files.",
+   "ru": "Устаревший встроенный JDBC-драйвер H2 1.4.199 для файлов реляционных баз данных H2 1.4.x."
+  },
+  "dialect": "h2",
+  "id": "h2_embedded",
+  "label": "H2 Embedded (legacy)",
+  "provider": "h2",
+  "url": "jdbc:h2:{file}"
+ },
+ {
+  "artifacts": [
+   "com.h2database:h2:RELEASE[2.1.210]"
+  ],
+  "class": "org.h2.Driver",
+  "description": {
+   "en": "Legacy H2 2.1 embedded JDBC driver for relational database files in MVStore format 2.",
+   "ru": "Устаревший встроенный JDBC-драйвер H2 2.1 для файлов реляционных баз данных в формате MVStore 2."
+  },
+  "dialect": "h2",
+  "id": "h2_embedded_v2",
+  "label": "H2 Embedded V.2.1",
+  "provider": "h2",
+  "url": "jdbc:h2:{file}"
+ },
+ {
+  "artifacts": [
+   "com.h2database:h2:RELEASE[2.4.240]"
+  ],
+  "class": "org.h2.Driver",
+  "description": {
+   "en": "Embedded H2 2.4 JDBC driver for relational database files in MVStore format 3.",
+   "ru": "Встроенный JDBC-драйвер H2 2.4 для файлов реляционных баз данных в формате MVStore 3."
+  },
+  "dialect": "h2",
+  "id": "h2_embedded_v3",
+  "label": "H2 Embedded",
+  "provider": "h2",
+  "url": "jdbc:h2:{file}"
+ },
+ {
+  "artifacts": [
+   "com.h2database:h2:RELEASE[2.4.240]"
+  ],
+  "class": "org.h2.Driver",
+  "description": {
+   "en": "H2 JDBC driver for relational database servers over TCP.",
+   "ru": "JDBC-драйвер H2 для серверов реляционных баз данных по TCP."
+  },
+  "dialect": "h2",
+  "id": "h2_server",
+  "label": "H2 Server",
+  "port": "9092",
+  "provider": "h2",
+  "url": "jdbc:h2:tcp://{host}[:{port}]/{database}"
+ },
+ {
+  "artifacts": [
+   "org.orbisgis:h2gis:RELEASE"
+  ],
+  "class": "org.h2.Driver",
+  "description": {
+   "en": "Embedded H2 JDBC driver with H2GIS spatial database support.",
+   "ru": "Встроенный JDBC-драйвер H2 с поддержкой пространственных баз данных H2GIS."
+  },
+  "id": "h2gis_embedded",
+  "label": "H2GIS Embedded",
+  "provider": "h2gis",
+  "url": "jdbc:h2:{file}"
+ },
+ {
+  "artifacts": [
+   "org.orbisgis:h2gis:RELEASE"
+  ],
+  "class": "org.h2.Driver",
+  "description": {
+   "en": "H2 JDBC driver for database servers with the H2GIS spatial extension over TCP.",
+   "ru": "JDBC-драйвер H2 для серверов баз данных с пространственным расширением H2GIS по TCP."
+  },
+  "id": "h2gis_server",
+  "label": "H2GIS Server",
+  "port": "9092",
+  "provider": "h2gis",
+  "url": "jdbc:h2:tcp://{host}[:{port}]/{database}"
+ },
+ {
+  "artifacts": [
+   "com.sap.cloud.db.jdbc:ngdbc:RELEASE"
+  ],
+  "class": "com.sap.db.jdbc.Driver",
+  "description": {
+   "en": "SAP JDBC driver for HANA relational databases.",
+   "ru": "JDBC-драйвер SAP для реляционных баз данных HANA."
+  },
+  "id": "sap_hana",
+  "label": "HANA",
+  "port": "30015",
+  "provider": "hana",
+  "url": "jdbc:sap://{host}[:{port}]"
+ },
+ {
+  "class": "org.apache.hive.jdbc.HiveDriver",
+  "description": {
+   "en": "Legacy Hive JDBC driver for Apache Hive 2 data warehouses.",
+   "ru": "Устаревший JDBC-драйвер Hive для хранилищ данных Apache Hive 2."
+  },
+  "id": "apache_hive2",
+  "label": "Apache Hive 2",
+  "port": "10000",
+  "provider": "hive",
+  "url": "jdbc:hive2://{host}[:{port}][/{database}]"
+ },
+ {
+  "artifacts": [
+   "org.apache.hive:hive-jdbc:standalone:RELEASE[4.0.1]"
+  ],
+  "class": "org.apache.hive.jdbc.HiveDriver",
+  "description": {
+   "en": "Apache Hive JDBC driver for Hive 4 and later SQL data warehouses.",
+   "ru": "JDBC-драйвер Apache Hive для SQL-хранилищ данных Hive 4 и более поздних версий."
+  },
+  "id": "apache_hive4",
+  "label": "Apache Hive 4+",
+  "port": "10000",
+  "provider": "hive",
+  "url": "jdbc:hive2://{host}[:{port}][/{database}]"
+ },
+ {
+  "artifacts": [
+   "org.apache.iotdb:iotdb-jdbc:2.0.5"
+  ],
+  "class": "org.apache.iotdb.jdbc.IoTDBDriver",
+  "description": {
+   "en": "Apache IoTDB JDBC driver for operational time-series databases.",
+   "ru": "JDBC-драйвер Apache IoTDB для оперативных баз данных временных рядов."
+  },
+  "id": "iotdb",
+  "label": "Apache IoTDB",
+  "port": "6667",
+  "provider": "iotdb",
+  "url": "jdbc:iotdb://{host}:{port}/?sql_dialect={sqlDialect}",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "org.apache.iotdb:iotdb-jdbc:2.0.5"
+  ],
+  "class": "org.apache.iotdb.jdbc.IoTDBDriver",
+  "description": {
+   "en": "Apache IoTDB JDBC driver for TimechoDB operational time-series databases.",
+   "ru": "JDBC-драйвер Apache IoTDB для оперативных баз данных временных рядов TimechoDB."
+  },
+  "id": "timechoDB",
+  "label": "TimechoDB",
+  "port": "6667",
+  "provider": "iotdb",
+  "url": "jdbc:iotdb://{host}:{port}/?sql_dialect={sqlDialect}",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "org.firebirdsql.jdbc:jaybird:RELEASE[5.0.4.java11]"
+  ],
+  "class": "org.firebirdsql.jdbc.FBDriver",
+  "description": {
+   "en": "Jaybird JDBC driver for Firebird relational database servers.",
+   "ru": "JDBC-драйвер Jaybird для серверов реляционных баз данных Firebird."
+  },
+  "id": "jaybird",
+  "label": "Firebird",
+  "port": "3050",
+  "properties": {
+   "encoding": "UTF8"
+  },
+  "provider": "jaybird",
+  "url": "jdbc:firebirdsql://{host}:{port}/{file}",
+  "user": "SYSDBA"
+ },
+ {
+  "artifacts": [
+   "org.firebirdsql.jdbc:jaybird:RELEASE[5.0.4.java11]",
+   "net.java.dev.jna:jna:RELEASE[5.14.0]"
+  ],
+  "class": "org.firebirdsql.jdbc.FBDriver",
+  "description": {
+   "en": "Embedded Jaybird JDBC driver for local Firebird relational databases.",
+   "ru": "Встроенный JDBC-драйвер Jaybird для локальных реляционных баз данных Firebird."
+  },
+  "id": "jaybird_embedded",
+  "label": "Firebird Embedded",
+  "properties": {
+   "encoding": "UTF8"
+  },
+  "provider": "jaybird",
+  "url": "jdbc:firebirdsql:embedded:{file}",
+  "user": "SYSDBA"
+ },
+ {
+  "artifacts": [
+   "cn.com.kingbase:kingbase8:RELEASE[9.0.1]"
+  ],
+  "class": "com.kingbase8.Driver",
+  "database": "test",
+  "description": {
+   "en": "Kingbase JDBC driver for relational databases.",
+   "ru": "JDBC-драйвер Kingbase для реляционных баз данных."
+  },
+  "dialect": "kingbase",
+  "id": "kingbase-jdbc",
+  "label": "Kingbase",
+  "port": "54321",
+  "properties": {
+   "connectTimeout": "20",
+   "escapeSyntaxCallMode": "callIfNoReturn",
+   "loginTimeout": "20"
+  },
+  "provider": "kingbase",
+  "url": "jdbc:kingbase8://{host}[:{port}]/[{database}]",
+  "user": "system"
+ },
+ {
+  "artifacts": [
+   "com.mysql:mysql-connector-j:RELEASE[9.7.0]"
+  ],
+  "class": "com.mysql.cj.jdbc.Driver",
+  "description": {
+   "en": "MySQL Connector/J JDBC driver for Manticore Search over its MySQL-compatible SQL interface.",
+   "ru": "JDBC-драйвер MySQL Connector/J для Manticore Search через его SQL-интерфейс, совместимый с MySQL."
+  },
+  "id": "manticore",
+  "label": "Manticore Search",
+  "port": "9306",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "characterEncoding": "utf8",
+   "connectTimeout": "20000",
+   "maxAllowedPacket": "512000",
+   "serverTimezone": "UTC",
+   "useSSL": "false"
+  },
+  "provider": "manticore",
+  "url": "jdbc:mysql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "com.mimer.jdbc:mimjdbc:RELEASE"
+  ],
+  "class": "com.mimer.jdbc.Driver",
+  "description": {
+   "en": "Mimer JDBC driver for Mimer SQL relational database servers.",
+   "ru": "JDBC-драйвер Mimer для серверов реляционных баз данных Mimer SQL."
+  },
+  "id": "mimer",
+  "label": "Mimer SQL",
+  "port": "1360",
+  "provider": "mimer",
+  "url": "jdbc:mimer://{host}:{port}/{database}"
+ },
+ {
+  "class": "com.microsoft.sqlserver.jdbc.SQLServerDriver",
+  "description": {
+   "en": "Deprecated Microsoft SQL Server JDBC connector for Azure SQL cloud relational databases.",
+   "ru": "Не рекомендуемый к использованию JDBC-коннектор Microsoft SQL Server для облачных реляционных баз данных Azure SQL."
+  },
+  "id": "mssql_jdbc_azure",
+  "label": "Azure SQL Server (Deprecated)",
+  "port": "1433",
+  "provider": "mssql",
+  "url": "jdbc:sqlserver://{host};databaseName={database}"
+ },
+ {
+  "class": "net.sourceforge.jtds.jdbc.Driver",
+  "description": {
+   "en": "Deprecated jTDS JDBC connector for SQL Server relational databases over the TDS protocol.",
+   "ru": "Не рекомендуемый к использованию JDBC-коннектор jTDS для реляционных баз данных SQL Server по протоколу TDS."
+  },
+  "id": "mssql_jdbc_jtds",
+  "label": "jTDS driver (Deprecated)",
+  "port": "1433",
+  "provider": "mssql",
+  "url": "jdbc:jtds:sqlserver://{host}[:{port}][/{database}]"
+ },
+ {
+  "class": "com.microsoft.sqlserver.jdbc.SQLServerDriver",
+  "database": "master",
+  "description": {
+   "en": "Legacy Microsoft JDBC connector for SQL Server relational databases.",
+   "ru": "Устаревший JDBC-коннектор Microsoft для реляционных баз данных SQL Server."
+  },
+  "id": "mssql_jdbc_legacy",
+  "label": "SQL Server (Old driver, MS)",
+  "port": "1433",
+  "provider": "mssql",
+  "url": "jdbc:sqlserver://{host}[:{port}][;databaseName={database}]"
+ },
+ {
+  "class": "com.microsoft.sqlserver.jdbc.SQLServerDriver",
+  "description": {
+   "en": "Deprecated Microsoft JDBC connector for SQL Server relational databases.",
+   "ru": "Не рекомендуемый к использованию JDBC-коннектор Microsoft для реляционных баз данных SQL Server."
+  },
+  "id": "mssql_jdbc_ms",
+  "label": "SQL Server (Deprecated)",
+  "port": "1433",
+  "provider": "mssql",
+  "url": "jdbc:sqlserver://{host}[:{port}][;databaseName={database}]"
+ },
+ {
+  "class": "com.microsoft.sqlserver.jdbc.SQLServerDriver",
+  "description": {
+   "en": "Deprecated Microsoft JDBC connector for SQL Server relational databases.",
+   "ru": "Не рекомендуемый к использованию JDBC-коннектор Microsoft для реляционных баз данных SQL Server."
+  },
+  "id": "mssql_jdbc_ms_new",
+  "label": "SQL Server (Deprecated)",
+  "port": "1433",
+  "provider": "mssql",
+  "url": "jdbc:sqlserver://{host}[:{port}][;databaseName={database}]"
+ },
+ {
+  "artifacts": [
+   "net.sourceforge.jtds:jtds:RELEASE"
+  ],
+  "class": "net.sourceforge.jtds.jdbc.Driver",
+  "database": "master",
+  "description": {
+   "en": "Legacy jTDS JDBC driver for Microsoft SQL Server relational databases over the TDS protocol.",
+   "ru": "Устаревший JDBC-драйвер jTDS для реляционных баз данных Microsoft SQL Server по протоколу TDS."
+  },
+  "id": "mssql_jtds_legacy",
+  "label": "SQL Server (Old driver, jTDS)",
+  "port": "1433",
+  "provider": "mssql",
+  "url": "jdbc:jtds:sqlserver://{host}[:{port}][/{database}]"
+ },
+ {
+  "class": "com.sybase.jdbc4.jdbc.SybDriver",
+  "description": {
+   "en": "Sybase jConnect JDBC driver for SAP ASE relational databases over the TDS protocol.",
+   "ru": "JDBC-драйвер Sybase jConnect для реляционных баз данных SAP ASE по протоколу TDS."
+  },
+  "id": "sybase_jconn",
+  "label": "Sybase jConnect",
+  "port": "5000",
+  "properties": {
+   "loginTimeout": "20"
+  },
+  "provider": "mssql",
+  "url": "jdbc:sybase:Tds:{host}[:{port}][?ServiceName={database}]",
+  "user": "sa"
+ },
+ {
+  "artifacts": [
+   "net.sourceforge.jtds:jtds:RELEASE"
+  ],
+  "class": "net.sourceforge.jtds.jdbc.Driver",
+  "description": {
+   "en": "Legacy jTDS JDBC driver for SAP ASE relational databases over the TDS protocol.",
+   "ru": "Устаревший JDBC-драйвер jTDS для реляционных баз данных SAP ASE по протоколу TDS."
+  },
+  "id": "sybase_jtds",
+  "label": "Sybase jTDS",
+  "port": "5000",
+  "properties": {
+   "loginTimeout": "20"
+  },
+  "provider": "mssql",
+  "url": "jdbc:jtds:sybase://{host}[:{port}][/{database}]",
+  "user": "sa"
+ },
+ {
+  "class": "com.sybase.jdbc4.jdbc.SybDriver",
+  "description": {
+   "en": "SAP jConnect JDBC driver for SAP ASE relational databases over the TDS protocol.",
+   "ru": "JDBC-драйвер SAP jConnect для реляционных баз данных SAP ASE по протоколу TDS."
+  },
+  "id": "sypase_jconn",
+  "label": "SAP ASE jConnect",
+  "port": "5000",
+  "properties": {
+   "loginTimeout": "20"
+  },
+  "provider": "mssql",
+  "url": "jdbc:sybase:Tds:{host}[:{port}][?ServiceName={database}]",
+  "user": "sa"
+ },
+ {
+  "artifacts": [
+   "org.mariadb.jdbc:mariadb-java-client:RELEASE[3.5.11]"
+  ],
+  "class": "org.mariadb.jdbc.Driver",
+  "description": {
+   "en": "MariaDB Connector/J JDBC driver for MariaDB relational databases.",
+   "ru": "JDBC-драйвер MariaDB Connector/J для реляционных баз данных MariaDB."
+  },
+  "id": "mariaDB",
+  "label": "MariaDB",
+  "port": "3306",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "allowLoadLocalInfile": "false",
+   "allowLocalInfile": "false",
+   "allowUrlInLocalInfile": "false",
+   "autoDeserialize": "false"
+  },
+  "provider": "mysql",
+  "url": "jdbc:mariadb://{host}[:{port}]/[{database}]",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "mysql:mysql-connector-java:RELEASE[5.1.49]"
+  ],
+  "class": "com.mysql.jdbc.Driver",
+  "description": {
+   "en": "Legacy MySQL Connector/J 5.1 JDBC driver for MySQL 5.x relational databases.",
+   "ru": "Устаревший JDBC-драйвер MySQL Connector/J 5.1 для реляционных баз данных MySQL 5.x."
+  },
+  "id": "mysql5",
+  "label": "MySQL 5 (Legacy)",
+  "port": "3306",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH:mm:ss",
+   "@dbeaver-default-resultset.format.datetime.native": "true",
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "allowLoadLocalInfile": "false",
+   "allowLocalInfile": "false",
+   "allowUrlInLocalInfile": "false",
+   "autoDeserialize": "false",
+   "connectTimeout": "20000",
+   "enabledTLSProtocols": "TLSv1,TLSv1.1,TLSv1.2,TLSv1.3",
+   "rewriteBatchedStatements": "true"
+  },
+  "provider": "mysql",
+  "url": "jdbc:mysql://{host}[:{port}]/[{database}]",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "com.mysql:mysql-connector-j:RELEASE[8.2.0]"
+  ],
+  "class": "com.mysql.cj.jdbc.Driver",
+  "description": {
+   "en": "MySQL Connector/J JDBC driver for MySQL 8 and later relational databases.",
+   "ru": "JDBC-драйвер MySQL Connector/J для реляционных баз данных MySQL 8 и более поздних версий."
+  },
+  "id": "mysql8",
+  "label": "MySQL",
+  "port": "3306",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH:mm:ss",
+   "@dbeaver-default-resultset.format.datetime.native": "true",
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "allowLoadLocalInfile": "false",
+   "allowLocalInfile": "false",
+   "allowUrlInLocalInfile": "false",
+   "autoDeserialize": "false",
+   "connectTimeout": "20000",
+   "enabledTLSProtocols": "TLSv1,TLSv1.1,TLSv1.2,TLSv1.3",
+   "rewriteBatchedStatements": "true"
+  },
+  "provider": "mysql",
+  "url": "jdbc:mysql://{host}[:{port}]/[{database}]",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "com.mysql:mysql-connector-j:RELEASE[8.2.0]"
+  ],
+  "class": "com.mysql.jdbc.Driver",
+  "description": {
+   "en": "MySQL Connector/J JDBC driver for MySQL NDB Cluster, with load-balanced SQL access.",
+   "ru": "JDBC-драйвер MySQL Connector/J для MySQL NDB Cluster с балансировкой нагрузки при SQL-доступе."
+  },
+  "id": "mysql_ndb",
+  "label": "NDB Cluster",
+  "port": "3306",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH:mm:ss",
+   "@dbeaver-default-resultset.format.datetime.native": "true",
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "allowLoadLocalInfile": "false",
+   "allowLocalInfile": "false",
+   "allowUrlInLocalInfile": "false",
+   "autoDeserialize": "false",
+   "connectTimeout": "20000"
+  },
+  "provider": "mysql",
+  "url": "jdbc:mysql:loadbalance://{host}[:{port}]/[{database}]",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "com.oceanbase:oceanbase-client:RELEASE[2.4.18]"
+  ],
+  "class": "com.oceanbase.jdbc.Driver",
+  "description": {
+   "en": "OceanBase JDBC driver for distributed relational databases in MySQL compatibility mode.",
+   "ru": "JDBC-драйвер OceanBase для распределенных реляционных баз данных в режиме совместимости с MySQL."
+  },
+  "id": "alipay_oceanbase",
+  "label": "OceanBase",
+  "port": "2881",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "oceanbase",
+  "url": "jdbc:oceanbase://{host}[:{port}][/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.oceanbase:oceanbase-client:RELEASE[2.4.18]"
+  ],
+  "class": "com.oceanbase.jdbc.Driver",
+  "description": {
+   "en": "OceanBase JDBC driver for distributed relational databases in Oracle compatibility mode.",
+   "ru": "JDBC-драйвер OceanBase для распределенных реляционных баз данных в режиме совместимости с Oracle."
+  },
+  "id": "alipay_oceanbase_oracle",
+  "label": "OceanBase (Oracle)",
+  "port": "2881",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "oceanbase_oracle",
+  "url": "jdbc:oceanbase://{host}[:{port}][/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.ocient:ocient-jdbc4:RELEASE"
+  ],
+  "class": "com.ocient.jdbc.JDBCDriver",
+  "description": {
+   "en": "Ocient JDBC driver for large-scale analytical databases and data warehouses.",
+   "ru": "JDBC-драйвер Ocient для крупномасштабных аналитических баз данных и хранилищ данных."
+  },
+  "id": "ocient_jdbc",
+  "label": "Ocient",
+  "port": "4050",
+  "provider": "ocient",
+  "url": "jdbc:ocient://{host}:{port}/{database}"
+ },
+ {
+  "artifacts": [
+   "com.amazon.opendistroforelasticsearch.client:opendistro-sql-jdbc:1.1.0.0"
+  ],
+  "class": "com.amazon.opendistroforelasticsearch.jdbc.Driver",
+  "description": {
+   "en": "Legacy Open Distro for Elasticsearch JDBC driver for SQL access to search and analytics data.",
+   "ru": "Устаревший JDBC-драйвер Open Distro for Elasticsearch для SQL-доступа к поисковым и аналитическим данным."
+  },
+  "id": "open_distro_elastic_search_jdbc",
+  "label": "Open Distro Elasticsearch",
+  "port": "443",
+  "provider": "open-distro-elasticsearch",
+  "url": "jdbc:elasticsearch://https://{host}:{port}/"
+ },
+ {
+  "artifacts": [
+   "com.oracle.database.jdbc:ojdbc11:RELEASE[23.2.0.0]",
+   "com.oracle.database.nls:orai18n:RELEASE[23.2.0.0]",
+   "com.oracle.database.xml:xdb6:RELEASE[18.3.0.0]",
+   "com.oracle.database.xml:xmlparserv2:RELEASE[23.2.0.0]"
+  ],
+  "class": "oracle.jdbc.OracleDriver",
+  "database": "ORCL",
+  "description": {
+   "en": "Oracle Thin JDBC driver for Oracle relational databases.",
+   "ru": "JDBC-драйвер Oracle Thin для реляционных баз данных Oracle."
+  },
+  "id": "oracle_thin",
+  "label": "Oracle",
+  "port": "1521",
+  "properties": {
+   "loginTimeout": "20",
+   "oracle.jdbc.fanEnabled": "false",
+   "oracle.jdbc.jsonDefaultGetObjectType": "java.lang.String",
+   "useFetchSizeWithLongColumn": "true"
+  },
+  "provider": "oracle",
+  "url": "jdbc:oracle:thin:@{host}[:{port}]/{database}",
+  "user": "system"
+ },
+ {
+  "artifacts": [
+   "com.alibaba.polardbx:polardbx-connector-java:RELEASE[2.2.12]",
+   "dnsjava:dnsjava:RELEASE[3.6.1]"
+  ],
+  "class": "com.alibaba.polardbx.Driver",
+  "description": {
+   "en": "PolarDB-X JDBC driver for distributed relational databases with a MySQL-derived SQL dialect.",
+   "ru": "JDBC-драйвер PolarDB-X для распределенных реляционных баз данных с диалектом SQL на основе MySQL."
+  },
+  "id": "polardbx",
+  "label": "PolarDB-X",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH:mm:ss",
+   "@dbeaver-default-resultset.format.datetime.native": "true",
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "autoReconnect": "true",
+   "characterEncoding": "UTF-8",
+   "connectTimeout": "60000",
+   "enabledTLSProtocols": "TLSv1.2,TLSv1.3",
+   "failOverReadOnly": "false",
+   "ignoreVip": "false",
+   "initialTimeout": "2",
+   "loginTimeout": "30",
+   "maxReconnects": "3",
+   "rewriteBatchedStatements": "true",
+   "socketTimeout": "60000",
+   "useSSL": "false"
+  },
+  "provider": "polardbx",
+  "url": "jdbc:polardbx://{host}[:{port}][/{database}]"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "database": "system",
+  "description": {
+   "en": "PostgreSQL JDBC driver for CockroachDB distributed SQL databases over the PostgreSQL protocol.",
+   "ru": "JDBC-драйвер PostgreSQL для распределенных баз данных SQL CockroachDB по протоколу PostgreSQL."
+  },
+  "id": "postgres-cockroach-jdbc",
+  "label": "CockroachDB",
+  "port": "26257",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "database": "crate",
+  "description": {
+   "en": "PostgreSQL JDBC driver for CrateDB distributed SQL databases over the PostgreSQL protocol.",
+   "ru": "JDBC-драйвер PostgreSQL для распределенных баз данных SQL CrateDB по протоколу PostgreSQL."
+  },
+  "id": "postgres-cratedb-jdbc",
+  "label": "CrateDB",
+  "port": "5432",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]",
+  "user": "admin"
+ },
+ {
+  "class": "com.edb.Driver",
+  "database": "edb",
+  "description": {
+   "en": "EDB JDBC driver for PostgreSQL-based relational databases.",
+   "ru": "JDBC-драйвер EDB для реляционных баз данных на основе PostgreSQL."
+  },
+  "id": "postgres-edb-jdbc",
+  "label": "EDB",
+  "port": "5444",
+  "properties": {
+   "connectTimeout": "20",
+   "escapeSyntaxCallMode": "callIfNoReturn",
+   "loginTimeout": "20"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:edb://{host}[:{port}]/[{database}]",
+  "user": "edb"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]",
+   "com.google.cloud.sql:postgres-socket-factory:RELEASE"
+  ],
+  "class": "org.postgresql.Driver",
+  "description": {
+   "en": "PostgreSQL JDBC driver for Google Cloud SQL relational databases, with the Cloud SQL socket factory.",
+   "ru": "JDBC-драйвер PostgreSQL для реляционных баз данных Google Cloud SQL с фабрикой сокетов Cloud SQL."
+  },
+  "id": "postgres-gcloud-jdbc",
+  "label": "Google Cloud SQL - PostgreSQL",
+  "port": "5432",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20",
+   "socketFactory": "com.google.cloud.sql.postgres.SocketFactory"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:postgresql:///[{database}]?cloudSqlInstance={host}"
+ },
+ {
+  "class": "org.postgresql.Driver",
+  "database": "postgres",
+  "description": {
+   "en": "Legacy PostgreSQL JDBC connector for Greenplum distributed analytical databases.",
+   "ru": "Устаревший JDBC-коннектор PostgreSQL для распределенных аналитических баз данных Greenplum."
+  },
+  "dialect": "postgresql",
+  "id": "postgres-greenplum-jdbc",
+  "label": "Greenplum",
+  "port": "5432",
+  "provider": "postgresql",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]",
+  "user": "postgres"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "database": "postgres",
+  "description": {
+   "en": "PostgreSQL JDBC driver for PostgreSQL relational databases.",
+   "ru": "JDBC-драйвер PostgreSQL для реляционных баз данных PostgreSQL."
+  },
+  "dialect": "postgresql",
+  "id": "postgres-jdbc",
+  "label": "PostgreSQL",
+  "port": "5432",
+  "properties": {
+   "connectTimeout": "20",
+   "escapeSyntaxCallMode": "callIfNoReturn",
+   "loginTimeout": "20"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]",
+  "user": "postgres"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "database": "materialize",
+  "description": {
+   "en": "PostgreSQL JDBC driver for Materialize SQL analytics on real-time data and materialized views.",
+   "ru": "JDBC-драйвер PostgreSQL для SQL-аналитики данных реального времени и материализованных представлений в Materialize."
+  },
+  "id": "postgres-materialize-jdbc",
+  "label": "Materialize",
+  "port": "6875",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]",
+  "user": "materialize"
+ },
+ {
+  "artifacts": [
+   "com.amazon.redshift:redshift-jdbc42:RELEASE[2.2.6]",
+   "software.amazon.awssdk:ssooidc:RELEASE[2.31.2]",
+   "com.fasterxml.jackson.core:jackson-core:RELEASE[2.16.0]",
+   "com.fasterxml.jackson.core:jackson-databind:RELEASE[2.16.0]"
+  ],
+  "class": "com.amazon.redshift.Driver",
+  "database": "dev",
+  "description": {
+   "en": "AWS JDBC driver for Amazon Redshift cloud data warehouses and SQL analytics.",
+   "ru": "JDBC-драйвер AWS для облачных хранилищ данных Amazon Redshift и SQL-аналитики."
+  },
+  "dialect": "postgresql",
+  "id": "postgres-redshift-jdbc",
+  "label": "Redshift",
+  "port": "5439",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "connectTimeout": "20",
+   "loginTimeout": "20"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:redshift://{host}:{port}/{database}",
+  "user": "awsuser"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "database": "dev",
+  "description": {
+   "en": "PostgreSQL JDBC driver for RisingWave streaming SQL databases and materialized views.",
+   "ru": "JDBC-драйвер PostgreSQL для потоковых баз данных SQL RisingWave и материализованных представлений."
+  },
+  "id": "postgres-risingwave-jdbc",
+  "label": "RisingWave",
+  "port": "4566",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "database": "postgres",
+  "description": {
+   "en": "PostgreSQL JDBC driver for TimescaleDB time-series databases.",
+   "ru": "JDBC-драйвер PostgreSQL для баз данных временных рядов TimescaleDB."
+  },
+  "dialect": "postgresql",
+  "id": "postgres-timescale-jdbc",
+  "label": "TimescaleDB",
+  "port": "5432",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]",
+  "user": "postgres"
+ },
+ {
+  "artifacts": [
+   "org.postgresql:postgresql:RELEASE[42.7.15]"
+  ],
+  "class": "org.postgresql.Driver",
+  "database": "yugabyte",
+  "description": {
+   "en": "PostgreSQL JDBC driver for YugabyteDB distributed relational databases through the YSQL API.",
+   "ru": "JDBC-драйвер PostgreSQL для распределенных реляционных баз данных YugabyteDB через YSQL API."
+  },
+  "id": "postgres-yugabytedb-jdbc",
+  "label": "YugabyteDB",
+  "port": "5433",
+  "properties": {
+   "connectTimeout": "20",
+   "loginTimeout": "20"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]",
+  "user": "yugabyte"
+ },
+ {
+  "class": "org.postgresql.Driver",
+  "description": {
+   "en": "Legacy PostgreSQL JDBC connector for PostgreSQL relational databases.",
+   "ru": "Устаревший JDBC-коннектор PostgreSQL для реляционных баз данных PostgreSQL."
+  },
+  "dialect": "postgresql",
+  "id": "postgresql",
+  "label": "PostgreSQL (Old)",
+  "port": "5432",
+  "provider": "postgresql",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "io.yellowbrick:yellowbrick-jdbc:0.9.3"
+  ],
+  "class": "io.yellowbrick.jdbc.YellowbrickDriver",
+  "description": {
+   "en": "Yellowbrick JDBC driver for analytical databases with a PostgreSQL SQL dialect.",
+   "ru": "JDBC-драйвер Yellowbrick для аналитических баз данных с диалектом SQL PostgreSQL."
+  },
+  "dialect": "postgresql",
+  "id": "yellowbrick-jdbc",
+  "label": "Yellowbrick",
+  "port": "5432",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "connectTimeout": "20",
+   "loginTimeout": "20"
+  },
+  "provider": "postgresql",
+  "url": "jdbc:postgresql://{host}[:{port}]/[{database}]"
+ },
+ {
+  "artifacts": [
+   "net.snowflake:snowflake-jdbc:RELEASE[4.3.4]"
+  ],
+  "class": "net.snowflake.client.jdbc.SnowflakeDriver",
+  "description": {
+   "en": "Snowflake JDBC driver for cloud data warehouses and SQL analytics.",
+   "ru": "JDBC-драйвер Snowflake для облачных хранилищ данных и SQL-аналитики."
+  },
+  "id": "snowflake_jdbc",
+  "label": "Snowflake",
+  "port": "443",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "snowflake",
+  "url": "jdbc:snowflake://{host}[:{port}]/?[db={database}]"
+ },
+ {
+  "artifacts": [
+   "com.dbeaver.jdbc:com.dbeaver.jdbc.driver.libsql:RELEASE"
+  ],
+  "class": "com.dbeaver.jdbc.driver.libsql.LibSqlDriver",
+  "description": {
+   "en": "DBeaver JDBC driver for standalone LibSQL relational database servers and the Turso service.",
+   "ru": "JDBC-драйвер DBeaver для автономных серверов реляционных баз данных LibSQL и сервиса Turso."
+  },
+  "id": "libsql_jdbc",
+  "label": "LibSQL",
+  "provider": "sqlite",
+  "url": "jdbc:dbeaver:libsql:{server}[?db_name={database}]"
+ },
+ {
+  "artifacts": [
+   "org.xerial:sqlite-jdbc:RELEASE"
+  ],
+  "class": "org.sqlite.JDBC",
+  "description": {
+   "en": "Xerial JDBC driver for SQLite, an embedded relational database.",
+   "ru": "JDBC-драйвер Xerial для SQLite, встроенной реляционной базы данных."
+  },
+  "id": "sqlite_jdbc",
+  "label": "SQLite",
+  "provider": "sqlite",
+  "url": "jdbc:sqlite:{file}"
+ },
+ {
+  "artifacts": [
+   "com.microsoft.sqlserver:mssql-jdbc:RELEASE[13.4.0.jre11]"
+  ],
+  "class": "com.microsoft.sqlserver.jdbc.SQLServerDriver",
+  "database": "master",
+  "description": {
+   "en": "Microsoft JDBC Driver for SQL Server, for Azure SQL cloud relational databases.",
+   "ru": "Драйвер Microsoft JDBC для SQL Server для работы с облачными реляционными базами данных Azure SQL."
+  },
+  "id": "azure",
+  "label": "Azure SQL Server",
+  "port": "1433",
+  "provider": "sqlserver",
+  "url": "jdbc:sqlserver://{host};databaseName={database}"
+ },
+ {
+  "artifacts": [
+   "com.microsoft.sqlserver:mssql-jdbc:RELEASE[13.4.0.jre11]"
+  ],
+  "class": "com.microsoft.sqlserver.jdbc.SQLServerDriver",
+  "database": "master",
+  "description": {
+   "en": "Beta Babelfish connector with the Microsoft SQL Server JDBC driver and TDS protocol.",
+   "ru": "Бета-версия коннектора Babelfish с драйвером Microsoft JDBC для SQL Server и протоколом TDS."
+  },
+  "id": "babelfish",
+  "label": "Babelfish via TDS (beta)",
+  "port": "1433",
+  "provider": "sqlserver",
+  "url": "jdbc:sqlserver://{host};databaseName={database}"
+ },
+ {
+  "class": "net.sourceforge.jtds.jdbc.Driver",
+  "database": "master",
+  "description": {
+   "en": "Deprecated jTDS JDBC connector for SQL Server relational databases over the TDS protocol.",
+   "ru": "Не рекомендуемый к использованию JDBC-коннектор jTDS для реляционных баз данных SQL Server по протоколу TDS."
+  },
+  "id": "jtds",
+  "label": "jTDS driver",
+  "port": "1433",
+  "provider": "sqlserver",
+  "url": "jdbc:jtds:sqlserver://{host}[:{port}][/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.microsoft.sqlserver:mssql-jdbc:RELEASE[13.4.0.jre11]"
+  ],
+  "class": "com.microsoft.sqlserver.jdbc.SQLServerDriver",
+  "database": "master",
+  "description": {
+   "en": "Microsoft JDBC driver for SQL Server relational databases.",
+   "ru": "JDBC-драйвер Microsoft для реляционных баз данных SQL Server."
+  },
+  "id": "microsoft",
+  "label": "SQL Server",
+  "port": "1433",
+  "provider": "sqlserver",
+  "url": "jdbc:sqlserver://{host}[:{port}][;databaseName={database}]"
+ },
+ {
+  "artifacts": [
+   "com.starrocks:starrocks-connector-j:RELEASE[1.1.2]"
+  ],
+  "class": "com.starrocks.cj.jdbc.Driver",
+  "description": {
+   "en": "StarRocks JDBC driver for analytical SQL databases.",
+   "ru": "JDBC-драйвер StarRocks для аналитических баз данных SQL."
+  },
+  "id": "starrocks",
+  "label": "StarRocks",
+  "port": "9030",
+  "properties": {
+   "@dbeaver-default-database.meta.preloadTableAttributes": "false",
+   "connectTimeout": "20000"
+  },
+  "provider": "starrocks",
+  "url": "jdbc:starrocks://{host}[:{port}]/[{database}]",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "com/mysql:mysql-connector-j:RELEASE"
+  ],
+  "class": "com.mysql.cj.jdbc.Driver",
+  "description": {
+   "en": "MySQL Connector/J JDBC driver for TiDB distributed SQL databases over the MySQL protocol.",
+   "ru": "JDBC-драйвер MySQL Connector/J для распределенных баз данных SQL TiDB по протоколу MySQL."
+  },
+  "id": "tidb",
+  "label": "TiDB",
+  "port": "4000",
+  "properties": {
+   "@dbeaver-default-dataformat.type.timestamp.pattern": "yyyy-MM-dd HH:mm:ss",
+   "@dbeaver-default-resultset.format.datetime.native": "true",
+   "@dbeaver-default-resultset.maxrows.sql": "true",
+   "connectTimeout": "20000",
+   "enabledTLSProtocols": "TLSv1.2,TLSv1.3",
+   "loginTimeout": "20000",
+   "rewriteBatchedStatements": "true"
+  },
+  "provider": "tidb",
+  "url": "jdbc:mysql://{host}[:{port}]/[{database}]",
+  "user": "root"
+ },
+ {
+  "artifacts": [
+   "com.tidbcloud:lake-jdbc:RELEASE[0.4.6]"
+  ],
+  "class": "com.tidbcloud.jdbc.LakeDriver",
+  "database": "default",
+  "description": {
+   "en": "TiDB Cloud Lake JDBC driver for column-oriented cloud SQL analytics.",
+   "ru": "JDBC-драйвер TiDB Cloud Lake для колоночной облачной SQL-аналитики."
+  },
+  "id": "tidblake",
+  "label": "TiDBLake",
+  "port": "443",
+  "provider": "tidblake",
+  "url": "jdbc:lake://{host}:{port}[/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.timeplus:timeplus-native-jdbc:2.0.9"
+  ],
+  "class": "com.timeplus.jdbc.TimeplusDriver",
+  "description": {
+   "en": "Native TCP JDBC driver for Timeplus Enterprise, with streaming and batch SQL queries.",
+   "ru": "Нативный JDBC-драйвер для Timeplus Enterprise по TCP с потоковыми и пакетными SQL-запросами."
+  },
+  "id": "timeplus_native",
+  "label": "Timeplus",
+  "port": "8463",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "timeplus",
+  "url": "jdbc:timeplus://{host}:{port}[/{database}]"
+ },
+ {
+  "artifacts": [
+   "com.timeplus:proton-jdbc:0.7.1"
+  ],
+  "class": "com.timeplus.proton.jdbc.ProtonDriver",
+  "database": "default",
+  "description": {
+   "en": "HTTP JDBC driver for Timeplus Proton, with batch SQL queries.",
+   "ru": "HTTP JDBC-драйвер для Timeplus Proton с пакетными SQL-запросами."
+  },
+  "id": "timeplus_proton",
+  "label": "Timeplus Proton",
+  "port": "8123",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "timeplus",
+  "url": "jdbc:proton://{host}:{port}/{database}",
+  "user": "default"
+ },
+ {
+  "artifacts": [
+   "com.vertica.jdbc:vertica-jdbc:RELEASE"
+  ],
+  "class": "com.vertica.jdbc.Driver",
+  "description": {
+   "en": "Vertica JDBC driver for column-oriented analytical databases and data warehouses.",
+   "ru": "JDBC-драйвер Vertica для колоночных аналитических баз данных и хранилищ данных."
+  },
+  "id": "vertica-jdbc-8",
+  "label": "Vertica",
+  "port": "5433",
+  "properties": {
+   "@dbeaver-default-resultset.maxrows.sql": "true"
+  },
+  "provider": "vertica",
+  "url": "jdbc:vertica://{host}:{port}/[{database}]"
+ },
+ {
+  "class": "org.jkiss.wmi.service.WMIServiceNative",
+  "description": {
+   "en": "Native Windows Management Instrumentation driver for system management and monitoring data.",
+   "ru": "Нативный драйвер Windows Management Instrumentation для данных системного управления и мониторинга."
+  },
+  "id": "wmi",
+  "label": "WMI",
+  "provider": "wmi"
+ },
+ {
+  "artifacts": [
+   "com.yashandb:yashandb-jdbc:[LATEST]"
+  ],
+  "class": "com.yashandb.jdbc.Driver",
+  "description": {
+   "en": "YashanDB JDBC driver for relational databases.",
+   "ru": "JDBC-драйвер YashanDB для реляционных баз данных."
+  },
+  "id": "yashandb",
+  "label": "YashanDB",
+  "port": "1688",
+  "provider": "yashandb",
+  "url": "jdbc:yasdb://{host}:{port}/{database}",
+  "user": "SYS"
+ }
+]
