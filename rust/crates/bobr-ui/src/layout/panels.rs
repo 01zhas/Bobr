@@ -112,6 +112,12 @@ pub(crate) enum Request {
         project: String,
         id: String,
     },
+    /// The maintenance tools for objects of an open connection.
+    Tools {
+        project: String,
+        id: String,
+        objects: Vec<ObjectRef>,
+    },
     /// The saved tasks; a new one is made for this connection.
     Tasks {
         project: String,

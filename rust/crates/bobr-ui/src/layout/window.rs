@@ -153,6 +153,11 @@ impl MainWindow {
                         this.show_dashboard(&project, &id, None, window, cx)
                     }
                     Request::Tasks { project, id } => this.show_tasks(&project, &id, window, cx),
+                    Request::Tools {
+                        project,
+                        id,
+                        objects,
+                    } => this.show_tools(&project, &id, objects, window, cx),
                     Request::Debug(object) => this.show_debugger(object, window, cx),
                     Request::Sessions { project, id } => {
                         this.show_sessions(&project, &id, window, cx)
@@ -701,6 +706,28 @@ impl MainWindow {
     }
 
     /// One tab of saved tasks; a new task of a script is made for the connection it was opened on.
+    fn show_tools(
+        &mut self,
+        project: &str,
+        id: &str,
+        objects: Vec<ObjectRef>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = Self::open_postgresql(project, id, cx) else {
+            return;
+        };
+        // a task is one script on one session
+        let database = |object: &ObjectRef| match object.kind {
+            bobr_catalog::ObjectKind::Database => Some(object.name.clone()),
+            _ => object.database.clone(),
+        };
+        let first = objects.first().map(&database);
+        let one = objects.iter().all(|object| Some(database(object)) == first);
+        let keep = one.then(|| statement_saver(&active, first.flatten().as_deref(), cx));
+        objects::tools::show(active, objects, keep, window, cx);
+    }
+
     fn show_tasks(&mut self, project: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(active) = Self::open_postgresql(project, id, cx) else {
             return;

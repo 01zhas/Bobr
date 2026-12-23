@@ -271,6 +271,15 @@ pub fn statement(
     if let Some(relation) = &object.under {
         return child_statement(object, &relation.name, action, fields);
     }
+    // the tool without a target goes over the whole database of the session
+    if object.kind == Kind::Database && matches!(action, Action::Vacuum | Action::Analyze) {
+        let (command, known) = match action {
+            Action::Vacuum => ("VACUUM", VACUUM),
+            _ => ("ANALYZE", ANALYZE),
+        };
+        let asked = options(fields, known)?;
+        return Ok(tool(command, "", asked).trim_end().to_owned());
+    }
     let keyword = match (object.kind, type_name) {
         // covers functions, procedures and aggregates
         (Kind::Procedure | Kind::Aggregate, _) => "ROUTINE",

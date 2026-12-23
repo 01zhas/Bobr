@@ -9,6 +9,7 @@ mod diff;
 mod model;
 mod panel;
 pub mod pg;
+pub mod tools;
 mod view;
 
 use bobr_catalog::compare::Schema;

@@ -29,6 +29,7 @@ actions!(
         ShowDashboard,
         DebugFunction,
         ShowTasks,
+        ShowTools,
         BackupDatabase,
         RestoreDatabase,
         RenameRow,

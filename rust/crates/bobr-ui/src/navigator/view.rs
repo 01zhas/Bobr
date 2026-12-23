@@ -36,7 +36,7 @@ use super::{
     GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect,
     GenerateUpdate, ImportRows, MoveRow, NewFolder, NewObject, OpenProperties, OpenRow, RefreshRow,
     RenameRow, RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowDashboard, ShowDiagram,
-    ShowDiagrams, ShowSessions, ShowTasks, ToggleFavorite,
+    ShowDiagrams, ShowSessions, ShowTasks, ShowTools, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -631,6 +631,40 @@ impl TreePanel {
         panels::request(Request::Generate(what, objects), window, cx);
     }
 
+    /// The maintenance tools for the selected objects of one connection, or the one under the
+    /// cursor.
+    fn tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut connection = None;
+        let mut objects = Vec::new();
+        for node in self.rows.iter().map(|row| &row.node) {
+            let cursor = self.tree.cursor.as_ref() == Some(node);
+            if !self.tree.selected.contains(node) && !cursor {
+                continue;
+            }
+            let Node::Object { path, .. } = node else {
+                continue;
+            };
+            let (Some(found), Some(object)) = (node.connection(), object_of(path)) else {
+                continue;
+            };
+            let found = (found.0.to_owned(), found.1.to_owned());
+            if *connection.get_or_insert_with(|| found.clone()) == found {
+                objects.push(object);
+            }
+        }
+        match connection {
+            Some((project, id)) if !crate::objects::tools::actions(&objects).is_empty() => {
+                let request = Request::Tools {
+                    project,
+                    id,
+                    objects,
+                };
+                panels::request(request, window, cx);
+            }
+            _ => window.push_notification(tr("objects.tools.select"), cx),
+        }
+    }
+
     /// The diagram of the schema under the cursor, or of the selected tables of one schema.
     fn diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.rows.iter().map(|row| &row.node).filter(|node| {
@@ -1197,6 +1231,7 @@ fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -
         .menu(tr("navigator.debug"), Box::new(DebugFunction))
         .menu(tr("navigator.show_sessions"), Box::new(ShowSessions))
         .menu(tr("navigator.show_dashboard"), Box::new(ShowDashboard))
+        .menu(tr("navigator.tools"), Box::new(ShowTools))
         .menu(tr("navigator.tasks"), Box::new(ShowTasks))
         .menu(tr("navigator.backup"), Box::new(BackupDatabase))
         .menu(tr("navigator.restore"), Box::new(RestoreDatabase))
@@ -1312,6 +1347,7 @@ impl Render for TreePanel {
                     panels::request(Request::Tasks { project, id }, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &ShowTools, window, cx| this.tools(window, cx)))
             .on_action(cx.listener(|this, _: &ShowDashboard, window, cx| {
                 let node = this.tree.cursor.as_ref().and_then(Node::connection);
                 if let Some((project, id)) = node {
