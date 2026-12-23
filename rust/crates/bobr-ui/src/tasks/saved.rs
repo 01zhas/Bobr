@@ -14,11 +14,14 @@ use bobr_providers::pg::dump::{self, Format, Job};
 use bobr_sql::analysis::Grammar;
 use bobr_sql::script::{Host, Outcome, Risk, Runner, Settings, Status, Stop, Target, Variables};
 use bobr_sql::{Options, Splitter};
+use bobr_transfer::database::Target as _;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::TIMEOUT;
 use crate::connection::Active;
+use crate::transfer::Progress;
+use crate::transfer::export::{self, Kept, Scope, Written};
 
 /// Runs which the history keeps.
 const KEPT: usize = 100;
@@ -63,6 +66,8 @@ pub enum Action {
     Sql {
         sql: String,
     },
+    /// An export of all rows of a statement into files.
+    Export(Kept),
 }
 
 const FORMATS: [(Format, &str); 4] = [
@@ -127,7 +132,7 @@ impl Action {
                 path,
                 clean,
             },
-            Action::Script { .. } | Action::Sql { .. } => return Ok(None),
+            Action::Script { .. } | Action::Sql { .. } | Action::Export(_) => return Ok(None),
         }))
     }
 
@@ -139,6 +144,7 @@ impl Action {
             | Action::Restore { path, .. }
             | Action::Script { file: path } => path.display().to_string(),
             Action::Sql { sql } => sql.clone(),
+            Action::Export(kept) => kept.path.clone(),
         }
     }
 }
@@ -271,6 +277,9 @@ fn perform(
         return dump::run(&job, &server, needed, programs, cancel, line)
             .map_err(|error| error.to_string());
     }
+    if let Action::Export(kept) = &task.action {
+        return export_rows(task, kept, active, cancel, line);
+    }
     script(task, active, agreed, cancel, line)
 }
 
@@ -321,20 +330,9 @@ fn script(
         dialect,
         settings: Settings::default(),
     };
-    let database = (!task.database.is_empty()).then_some(task.database.as_str());
-    let session = Own {
-        active,
-        session: active.own_session(database)?,
-    };
+    let session = Own::open(task, active)?;
     let mut host = Lines {
-        statements: Connection {
-            worker: &active.worker,
-            session: session.session,
-            generation: active.generation,
-            operation: 0,
-            grammar: Grammar::from(dialect),
-            page_rows: 1000,
-        },
+        statements: session.statements(),
         agreed,
         cancel,
     };
@@ -365,21 +363,130 @@ fn script(
         );
     }
     if !active.behavior.auto_commit {
-        transaction(
-            &active.worker,
-            session.session,
-            Transaction::Commit,
-            Duration::from_secs(60),
-        )
-        .map_err(|_| "The commit failed".to_owned())?;
+        commit(active, session.session)?;
     }
     Ok(())
+}
+
+/// Reads the statement page by page on a session of its own and writes the files.
+fn export_rows(
+    task: &Task,
+    kept: &Kept,
+    active: &Active,
+    cancel: &AtomicBool,
+    line: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    let database = match task.database.as_str() {
+        "" => active.database(),
+        named => named.to_owned(),
+    };
+    let variables = [
+        ("datasource", active.name.clone()),
+        ("catalog", database),
+        ("project", active.project.clone()),
+    ];
+    let job = export::job_of(kept, Scope::Query, false, &variables)?;
+    let session = Own::open(task, active)?;
+    let mut connection = session.statements();
+    let canceled = || cancel.load(Ordering::Relaxed);
+    // the driver of PostgreSQL reads page by page only in a transaction
+    let auto_commit = active.behavior.auto_commit;
+    if auto_commit {
+        transaction_of(&mut connection, false)?;
+    }
+    let progress = Progress::default();
+    let mut tables = vec![(kept.name.clone(), kept.sql.clone(), job.path.clone())];
+    tables.extend(
+        job.also
+            .iter()
+            .map(|also| (also.table.clone(), also.sql.clone(), also.path.clone())),
+    );
+    let mut failed = None;
+    for (table, sql, path) in tables {
+        if canceled() {
+            break;
+        }
+        let written = export::Query::start(&mut connection, sql, &canceled)
+            .map_err(|error| error.to_string())
+            .and_then(|mut query| {
+                let mut next = job.clone();
+                next.path = path;
+                if let Written::Other { context, .. } = &mut next.format {
+                    context.table.clone_from(&table);
+                    context.json_columns = query.json.clone();
+                }
+                let written = export::written_by(&next, &mut query, &progress, &canceled);
+                query.close();
+                written
+            });
+        match written {
+            Ok(said) => line(&said),
+            // one table which fails does not stop the others
+            Err(why) => {
+                line(&format!("{table}: {why}"));
+                failed = Some(why);
+            }
+        }
+    }
+    // a function which the statement called may have written
+    if auto_commit {
+        transaction_of(&mut connection, true)?;
+    } else {
+        commit(active, session.session)?;
+    }
+    match failed {
+        _ if canceled() => Err("Canceled".to_owned()),
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
+}
+
+fn transaction_of(connection: &mut Connection<'_>, auto_commit: bool) -> Result<(), String> {
+    connection
+        .transaction(Transaction::AutoCommit(auto_commit))
+        .map_err(|fault| format!("{fault:?}"))
+}
+
+fn commit(active: &Active, session: Session) -> Result<(), String> {
+    transaction(
+        &active.worker,
+        session,
+        Transaction::Commit,
+        Duration::from_secs(60),
+    )
+    .map_err(|_| "The commit failed".to_owned())
 }
 
 /// A session which is closed with the value.
 struct Own<'a> {
     active: &'a Active,
     session: Session,
+}
+
+impl<'a> Own<'a> {
+    fn open(task: &Task, active: &'a Active) -> Result<Self, String> {
+        let database = (!task.database.is_empty()).then_some(task.database.as_str());
+        Ok(Self {
+            active,
+            session: active.own_session(database)?,
+        })
+    }
+
+    fn statements(&self) -> Connection<'a> {
+        let dialect = self
+            .active
+            .driver
+            .dialect
+            .unwrap_or(bobr_sql::Dialect::Basic);
+        Connection {
+            worker: &self.active.worker,
+            session: self.session,
+            generation: self.active.generation,
+            operation: 0,
+            grammar: Grammar::from(dialect),
+            page_rows: 1000,
+        }
+    }
 }
 
 impl Drop for Own<'_> {

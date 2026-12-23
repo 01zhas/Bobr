@@ -155,7 +155,7 @@ impl TasksView {
         self.reload(cx);
     }
 
-    /// A backup starts at once; a restore and a script ask first.
+    /// A backup and an export start at once; a restore and a script ask first.
     pub fn start(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
@@ -165,7 +165,9 @@ impl TasksView {
         };
         self.message = None;
         match task.action {
-            Action::Backup { .. } | Action::BackupAll { .. } => self.run(task, window, cx),
+            Action::Backup { .. } | Action::BackupAll { .. } | Action::Export(_) => {
+                self.run(task, window, cx)
+            }
             _ => self.asked = Some(task),
         }
         cx.notify();
@@ -251,6 +253,7 @@ fn kind(action: &Action) -> String {
         Action::Restore { .. } => "tasks.restore",
         Action::Script { .. } => "tasks.script",
         Action::Sql { .. } => "tasks.tool",
+        Action::Export(_) => "results.export",
     })
 }
 

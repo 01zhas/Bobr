@@ -3,6 +3,8 @@
 //! A job which needs the database holds the session of the connection, like a statement of a
 //! script, and the Cancel of the toolbar stops it as well.
 
+use std::sync::Arc;
+
 use bobr_data::Value;
 use bobr_data::changes::{Dialect, literal};
 use bobr_jdbc::execution::{Event, Transaction};
@@ -13,13 +15,14 @@ use bobr_sql::script::Outcome;
 use bobr_transfer::database::{self, Plan, Settings, Target};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Window, px};
+use gpui_kit::{App, Context, Entity, Window, px};
 
-use super::MainWindow;
 use super::console::Reserved;
+use super::{MainWindow, Shared};
 use crate::connection;
 use crate::i18n::tr;
 use crate::objects::ObjectRef;
+use crate::tasks::saved::{Action, Store, Task as SavedTask};
 use crate::transfer::export::{
     self, ExportForm, ExportFrom, ExportJob, ExportRequested, Scope, repeatable,
 };
@@ -182,6 +185,23 @@ fn copy_into(
     (report, Some((generation, connection.operation)))
 }
 
+/// Keeps exports as tasks of the connection.
+fn export_saver(active: &connection::Active, database: Option<&str>, cx: &App) -> export::Saver {
+    let store = Store::new(cx.global::<Shared>().data.root());
+    let (project, connection) = (active.project.clone(), active.id.clone());
+    let database = database.unwrap_or_default().to_owned();
+    Arc::new(move |name, kept| {
+        store.save(SavedTask {
+            name: name.to_owned(),
+            project: project.clone(),
+            connection: connection.clone(),
+            database: database.clone(),
+            programs: String::new(),
+            action: Action::Export(kept),
+        })
+    })
+}
+
 impl MainWindow {
     /// "Export data" of the tab of results.
     pub(super) fn export_rows(
@@ -326,8 +346,10 @@ impl MainWindow {
         if let Some(active) = open.find(|open| open.generation == generation) {
             let catalog = database.clone().unwrap_or_else(|| active.database());
             let (name, project) = (active.name.clone(), active.project.clone());
-            form.update(cx, |form, _| {
+            let saver = export_saver(active, database.as_deref(), cx);
+            form.update(cx, |form, cx| {
                 form.set_connection(&name, &catalog, &project);
+                form.set_saver(saver, cx);
             });
         }
         cx.subscribe_in(&form, window, move |this, form, event, window, cx| {

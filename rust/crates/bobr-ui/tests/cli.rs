@@ -204,6 +204,19 @@ fn a_script_of_a_file_and_of_the_input_is_written_as_csv() {
     let history = text(&fs::read(root.join("task-history.json")).unwrap());
     assert_eq!(history.matches("\"clean up\"").count(), 2, "{history}");
 
+    // an export task reads the statement again and writes the file, without being asked
+    let csv = root.join("numbers.csv");
+    let tasks = serde_json::json!([{"name": "numbers", "project": "General",
+        "connection": "p1", "action": {"kind": "export",
+            "sql": "SELECT i FROM generate_series(1, 2500) i", "schema": null,
+            "name": "numbers", "path": csv, "settings": {"format": "CSV"}}}]);
+    fs::write(root.join("tasks.json"), tasks.to_string()).unwrap();
+    let ran = run(&root, &["task", "numbers"], "");
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&fs::read(&csv).unwrap()).lines().count(), 2501);
+    // the file is not replaced without the choice in the task
+    assert_eq!(run(&root, &["task", "numbers"], "").status.code(), Some(1));
+
     let unreachable = data("closed", "1", &user);
     let refused = run(&unreachable, &["run", "-c", "local", "-e", "SELECT 1"], "");
     assert_eq!(refused.status.code(), Some(4));

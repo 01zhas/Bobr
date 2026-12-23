@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
 
 use bobr_core::{Error, ErrorCode};
 use bobr_data::{LobSource, Value};
@@ -23,6 +23,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, EventEmitter, Window, div};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::pragma::Pragma;
@@ -335,17 +336,22 @@ fn start_command(command: &str, file: &Path) -> Result<(), String> {
 
 /// Writes the rows of `source` and says what was written, or why nothing was.
 pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> String {
-    let mut format = match job.format.format() {
-        Ok(format) => format,
-        Err(error) => return error.to_string(),
-    };
+    let canceled = || progress.cancel.load(Ordering::Relaxed);
+    written_by(job, source, progress, &canceled).unwrap_or_else(|why| why)
+}
+
+/// [`write`] which tells a failure from a report.
+pub fn written_by(
+    job: &ExportJob,
+    source: &mut dyn Source,
+    progress: &Progress,
+    canceled: &dyn Fn() -> bool,
+) -> Result<String, String> {
+    let mut format = job.format.format().map_err(|error| error.to_string())?;
     let stem = job.path.file_stem().unwrap_or_default().to_string_lossy();
     let folder = job.path.with_file_name(format!("{stem}_files"));
-    let converted = Converted::new(source, &job.conversion, folder, job.files.replace);
-    let mut converted = match converted {
-        Ok(converted) => converted,
-        Err(error) => return error.to_string(),
-    };
+    let mut converted = Converted::new(source, &job.conversion, folder, job.files.replace)
+        .map_err(|error| error.to_string())?;
     let source = &mut converted;
     if job.clipboard {
         let mut out = Vec::new();
@@ -354,7 +360,7 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
             format.as_mut(),
             Destination::Stream(&mut out),
             &job.files,
-            &|| progress.cancel.load(Ordering::Relaxed),
+            canceled,
             &mut |rows| progress.rows.store(rows, Ordering::Relaxed),
         );
         return match written {
@@ -364,10 +370,10 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
                 *kept = Some(String::from_utf8_lossy(&out).into_owned());
-                format!("{} {}.", tr("transfer.copied"), report.rows)
+                Ok(format!("{} {}.", tr("transfer.copied"), report.rows))
             }
-            Err(failed) if failed.canceled => tr("transfer.export_canceled"),
-            Err(failed) => failed.error.to_string(),
+            Err(failed) if failed.canceled => Err(tr("transfer.export_canceled")),
+            Err(failed) => Err(failed.error.to_string()),
         };
     }
     let written = run(
@@ -375,7 +381,7 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
         format.as_mut(),
         Destination::File(job.path.clone()),
         &job.files,
-        &|| progress.cancel.load(Ordering::Relaxed),
+        canceled,
         &mut |rows| progress.rows.store(rows, Ordering::Relaxed),
     );
     match written {
@@ -404,10 +410,10 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
                     .unwrap_or_else(PoisonError::into_inner);
                 *kept = report.files.first().cloned();
             }
-            said
+            Ok(said)
         }
-        Err(failed) if failed.canceled => tr("transfer.export_canceled"),
-        Err(failed) => format!("{}: {}", job.path.display(), failed.error),
+        Err(failed) if failed.canceled => Err(tr("transfer.export_canceled")),
+        Err(failed) => Err(format!("{}: {}", job.path.display(), failed.error)),
     }
 }
 
@@ -572,6 +578,196 @@ fn extension(at: usize) -> &'static str {
     }
 }
 
+/// An export which can be started again: the statement and the settings of the dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub sql: String,
+    pub schema: Option<String>,
+    /// The name of the table, or of a result.
+    pub name: String,
+    /// The path of the file, with its variables.
+    pub path: String,
+    /// Other tables of the schema, separated by commas.
+    #[serde(default)]
+    pub also: String,
+    #[serde(default)]
+    pub overwrite: bool,
+    pub settings: serde_json::Value,
+}
+
+/// Keeps an export as a task with the name.
+pub type Saver = Arc<dyn Fn(&str, Kept) -> Result<(), String>>;
+
+fn format_of(settings: &serde_json::Value) -> usize {
+    (0..FORMATS)
+        .find(|&at| settings["format"] == format_name(at))
+        .unwrap_or(0)
+}
+
+fn text_of<'a>(settings: &'a serde_json::Value, name: &str) -> &'a str {
+    settings[name].as_str().unwrap_or_default()
+}
+
+fn options_of(settings: &serde_json::Value) -> ExportOptions {
+    let mut options = ExportOptions {
+        encoding: encoding(text_of(settings, "encoding")),
+        null_string: text_of(settings, "null").to_owned(),
+        ..ExportOptions::default()
+    };
+    if format_of(settings) == 1 {
+        options.delimiter = "\t".to_owned();
+    }
+    let value = |id: &str| settings["properties"][id].as_str();
+    if let Some(delimiter) = value("delimiter").filter(|d| !d.is_empty()) {
+        options.delimiter = delimiter.replace("\\t", "\t");
+    }
+    if let Some(quote) = value("quoteChar") {
+        options.quote = quote.to_owned();
+    }
+    options.quote_strategy = match value("quoteStrategy") {
+        Some("all") => QuoteStrategy::All,
+        Some("strings") => QuoteStrategy::Strings,
+        Some("allButNumbers") => QuoteStrategy::AllButNumbers,
+        Some("allIncludingNulls") => QuoteStrategy::AllIncludingNulls,
+        _ => QuoteStrategy::Disabled,
+    };
+    if value("windowsLineFeed") == Some("true") {
+        options.row_delimiter = "\r\n".to_owned();
+    }
+    options.escape_formulas = value("escapeFormulas") != Some("false");
+    if settings["header"] == false {
+        options.header = HeaderPosition::None;
+    }
+    options
+}
+
+fn format_with(settings: &serde_json::Value, schema: Option<&str>, name: &str) -> Written {
+    let Some(kind) = kind_of(format_of(settings)) else {
+        return Written::Csv(options_of(settings));
+    };
+    let properties = kind
+        .properties()
+        .iter()
+        .filter_map(|property| {
+            let value = settings["properties"][property.id].as_str()?;
+            Some((property.id.to_owned(), value.to_owned()))
+        })
+        .collect();
+    Written::Other {
+        kind,
+        properties,
+        context: formats::Context {
+            schema: schema.map(str::to_owned),
+            table: name.to_owned(),
+            json_columns: Vec::new(),
+            encoding: encoding(text_of(settings, "encoding")),
+        },
+    }
+}
+
+/// The export into files, or into the clipboard, which the settings ask for. `connection` has
+/// the variables of the name of the file.
+pub fn job_of(
+    kept: &Kept,
+    scope: Scope,
+    clipboard: bool,
+    connection: &[(&str, String)],
+) -> Result<ExportJob, String> {
+    let settings = &kept.settings;
+    let binary = kind_of(format_of(settings)).is_some_and(Kind::binary);
+    let clipboard = clipboard && !binary;
+    let mut written = format_with(settings, kept.schema.as_deref(), &kept.name);
+    if clipboard {
+        match &mut written {
+            Written::Csv(options) => options.encoding = bobr_transfer::csv::UTF_8,
+            Written::Other { context, .. } => context.encoding = bobr_transfer::csv::UTF_8,
+            Written::Table { .. } => {}
+        }
+    }
+    written.format().map_err(|error| error.to_string())?;
+    let property = |id: &str| {
+        let value = settings["properties"][id].as_str();
+        value.unwrap_or_default().to_owned()
+    };
+    let conversion = Conversion {
+        date: property("formatDate"),
+        time: property("formatTime"),
+        timestamp: property("formatTimestamp"),
+        decimal_separator: property("decimalSeparator"),
+        large_to_files: settings["large_to_files"] == true && !clipboard,
+    };
+    // a wrong pattern is told before anything runs
+    let mut none = Snapshot {
+        columns: Vec::new(),
+        rows: Vec::new().into_iter(),
+    };
+    Converted::new(&mut none, &conversion, PathBuf::new(), false)
+        .map_err(|error| error.to_string())?;
+    let split = text_of(settings, "split_mb").trim();
+    let split_bytes = match split.parse::<u64>() {
+        // a workbook is written at its end, so its size cannot be watched
+        _ if binary || clipboard => None,
+        Ok(megabytes) if megabytes > 0 => Some(megabytes.saturating_mul(1 << 20)),
+        _ if split.is_empty() => None,
+        _ => return Err(tr("transfer.bad_number")),
+    };
+    let files = Options {
+        split_bytes,
+        zip: settings["zip"] == true && !clipboard,
+        prefix: if settings["bom"] == true && !binary && !clipboard {
+            bom(encoding(text_of(settings, "encoding"))).to_vec()
+        } else {
+            Vec::new()
+        },
+        replace: kept.overwrite,
+    };
+    let path = PathBuf::from(&kept.path);
+    let now = jiff::ZonedDateTime::now();
+    let variables = |index: usize| {
+        let mut variables = connection.to_vec();
+        variables.push(("index", index.to_string()));
+        variables
+    };
+    let also: Vec<&str> = kept
+        .also
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .collect();
+    let also = match &kept.schema {
+        _ if also.is_empty() => Vec::new(),
+        // each table is read by a statement of its own, so the first one is read so too
+        Some(schema) if scope == Scope::Query && !clipboard && kept.path.contains("${table}") => {
+            also.iter()
+                .zip(2..)
+                .map(|(&table, index)| Also {
+                    table: table.to_owned(),
+                    sql: format!("SELECT * FROM {}.{}", quoted(schema), quoted(table)),
+                    path: expand(&path, Some(schema), table, &variables(index), &now),
+                })
+                .collect()
+        }
+        _ => return Err(tr("transfer.also_needs")),
+    };
+    Ok(ExportJob {
+        scope,
+        path: expand(
+            &path,
+            kept.schema.as_deref(),
+            &kept.name,
+            &variables(1),
+            &now,
+        ),
+        format: written,
+        files,
+        clipboard,
+        reveal: settings["reveal"] == true && !clipboard,
+        command: text_of(settings, "command").trim().to_owned(),
+        conversion,
+        also,
+    })
+}
+
 const STEPS: usize = 3;
 
 #[derive(Debug, Clone)]
@@ -611,6 +807,10 @@ pub struct ExportForm {
     /// The inputs of the free settings, by the id of the setting.
     inputs: BTreeMap<&'static str, Entity<InputState>>,
     template: Entity<InputState>,
+    /// The name under which the export is saved as a task, and what saves it.
+    task: Entity<InputState>,
+    saver: Option<Saver>,
+    message: Option<String>,
     header: bool,
     bom: bool,
     zip: bool,
@@ -689,6 +889,9 @@ impl ExportForm {
         let null = input(String::new());
         let split = input(String::new());
         let template = input(String::new());
+        let task = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.name")));
+        let mut input =
+            |value: String| cx.new(|cx| InputState::new(window, cx).default_value(value));
         let command = input(kept["command"].as_str().unwrap_or_default().to_owned());
         let into = match &from.schema {
             Some(schema) => format!("{schema}.{}", from.name),
@@ -728,6 +931,9 @@ impl ExportForm {
             values: BTreeMap::new(),
             inputs,
             template,
+            task,
+            saver: None,
+            message: None,
             header: true,
             bom: false,
             zip: false,
@@ -884,67 +1090,8 @@ impl ExportForm {
         }
     }
 
-    fn options(&self, cx: &gpui_kit::App) -> ExportOptions {
-        let mut options = ExportOptions {
-            encoding: encoding(ENCODINGS[self.encoding]),
-            null_string: self.null.read(cx).value().to_string(),
-            ..ExportOptions::default()
-        };
-        if self.format == 1 {
-            options.delimiter = "\t".to_owned();
-        }
-        let value = |id: &str| match self.inputs.get(id) {
-            Some(input) => Some(input.read(cx).value().to_string()),
-            None => self.values.get(id).cloned(),
-        };
-        if let Some(delimiter) = value("delimiter").filter(|d| !d.is_empty()) {
-            options.delimiter = delimiter.replace("\\t", "\t");
-        }
-        if let Some(quote) = value("quoteChar") {
-            options.quote = quote;
-        }
-        options.quote_strategy = match value("quoteStrategy").as_deref() {
-            Some("all") => QuoteStrategy::All,
-            Some("strings") => QuoteStrategy::Strings,
-            Some("allButNumbers") => QuoteStrategy::AllButNumbers,
-            Some("allIncludingNulls") => QuoteStrategy::AllIncludingNulls,
-            _ => QuoteStrategy::Disabled,
-        };
-        if value("windowsLineFeed").as_deref() == Some("true") {
-            options.row_delimiter = "\r\n".to_owned();
-        }
-        options.escape_formulas = value("escapeFormulas").as_deref() != Some("false");
-        if !self.header {
-            options.header = HeaderPosition::None;
-        }
-        options
-    }
-
     fn written(&self, cx: &gpui_kit::App) -> Written {
-        let Some(kind) = kind_of(self.format) else {
-            return Written::Csv(self.options(cx));
-        };
-        let properties = kind
-            .properties()
-            .iter()
-            .filter_map(|property| {
-                let value = match self.inputs.get(property.id) {
-                    Some(input) => input.read(cx).value().to_string(),
-                    None => self.values.get(property.id)?.clone(),
-                };
-                Some((property.id.to_owned(), value))
-            })
-            .collect();
-        Written::Other {
-            kind,
-            properties,
-            context: formats::Context {
-                schema: self.schema.clone(),
-                table: self.name.clone(),
-                json_columns: Vec::new(),
-                encoding: encoding(ENCODINGS[self.encoding]),
-            },
-        }
+        format_with(&self.settings(cx), self.schema.as_deref(), &self.name)
     }
 
     fn binary(&self) -> bool {
@@ -1044,13 +1191,6 @@ impl ExportForm {
         ];
     }
 
-    /// The variables of the file of the table number `index` of this export.
-    fn variables(&self, index: usize) -> Vec<(&'static str, String)> {
-        let mut variables = self.connection.clone();
-        variables.push(("index", index.to_string()));
-        variables
-    }
-
     /// Other tables of the schema, separated by commas.
     pub fn set_also(&mut self, tables: &str, window: &mut Window, cx: &mut Context<Self>) {
         let tables = tables.to_owned();
@@ -1062,20 +1202,6 @@ impl ExportForm {
     pub fn set_large_to_files(&mut self, on: bool, cx: &mut Context<Self>) {
         self.large_to_files = on;
         cx.notify();
-    }
-
-    fn conversion(&self, cx: &gpui_kit::App) -> Conversion {
-        let text = |id: &str| {
-            let input = self.inputs.get(id);
-            input.map_or_else(String::new, |input| input.read(cx).value().to_string())
-        };
-        Conversion {
-            date: text("formatDate"),
-            time: text("formatTime"),
-            timestamp: text("formatTimestamp"),
-            decimal_separator: text("decimalSeparator"),
-            large_to_files: false,
-        }
     }
 
     /// The text goes to the clipboard instead of a file.
@@ -1124,87 +1250,55 @@ impl ExportForm {
             }));
             return;
         }
-        let clipboard = self.clipboard && !self.binary();
-        let mut written = self.written(cx);
-        if clipboard {
-            match &mut written {
-                Written::Csv(options) => options.encoding = bobr_transfer::csv::UTF_8,
-                Written::Other { context, .. } => context.encoding = bobr_transfer::csv::UTF_8,
-                Written::Table { .. } => {}
+        let kept = self.kept(self.sql.clone().unwrap_or_default(), cx);
+        match job_of(&kept, self.scope, self.clipboard, &self.connection) {
+            Ok(job) => {
+                keep(&self.root, "export", kept.settings);
+                cx.emit(ExportRequested(job));
             }
+            Err(message) => self.finished(message, cx),
         }
-        if let Err(error) = written.format() {
-            return self.finished(error.to_string(), cx);
+    }
+
+    fn kept(&self, sql: String, cx: &gpui_kit::App) -> Kept {
+        Kept {
+            sql,
+            schema: self.schema.clone(),
+            name: self.name.clone(),
+            path: self.path.read(cx).value().to_string(),
+            also: self.also.read(cx).value().to_string(),
+            overwrite: self.overwrite,
+            settings: self.settings(cx),
         }
-        let mut conversion = self.conversion(cx);
-        conversion.large_to_files = self.large_to_files && !clipboard;
-        // a wrong pattern is told before anything runs
-        let mut none = Snapshot {
-            columns: Vec::new(),
-            rows: Vec::new().into_iter(),
+    }
+
+    pub fn set_saver(&mut self, saver: Saver, cx: &mut Context<Self>) {
+        self.saver = Some(saver);
+        cx.notify();
+    }
+
+    /// Whether the export reads a statement again into files, which a task can repeat.
+    fn can_be_task(&self) -> bool {
+        self.saver.is_some()
+            && self.sql.as_deref().is_some_and(repeatable)
+            && self.format != TABLE
+            && !(self.clipboard && !self.binary())
+    }
+
+    /// Keeps the export of all rows of the statement as a task with the name.
+    pub fn save_task(&mut self, name: &str, cx: &mut Context<Self>) {
+        let (Some(saver), Some(sql)) = (self.saver.clone(), self.sql.clone()) else {
+            return;
         };
-        if let Err(error) = Converted::new(&mut none, &conversion, PathBuf::new(), false) {
-            return self.finished(error.to_string(), cx);
+        if !self.can_be_task() {
+            return;
         }
-        let split = self.split.read(cx).value().trim().to_owned();
-        let split_bytes = match split.parse::<u64>() {
-            // a workbook is written at its end, so its size cannot be watched
-            _ if self.binary() || clipboard => None,
-            Ok(megabytes) if megabytes > 0 => Some(megabytes.saturating_mul(1 << 20)),
-            _ if split.is_empty() => None,
-            _ => return self.finished(tr("transfer.bad_number"), cx),
-        };
-        let files = Options {
-            split_bytes,
-            zip: self.zip && !clipboard,
-            prefix: if self.bom && !self.binary() && !clipboard {
-                bom(encoding(ENCODINGS[self.encoding])).to_vec()
-            } else {
-                Vec::new()
-            },
-            replace: self.overwrite,
-        };
-        let path = PathBuf::from(self.path.read(cx).value().as_ref());
-        let now = jiff::ZonedDateTime::now();
-        let also = self.also.read(cx).value().to_string();
-        let also: Vec<&str> = also
-            .split(',')
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .collect();
-        let also = match &self.schema {
-            _ if also.is_empty() => Vec::new(),
-            // each table is read by a statement of its own, so the first one is read so too
-            Some(schema)
-                if self.scope == Scope::Query
-                    && !clipboard
-                    && path.to_string_lossy().contains("${table}") =>
-            {
-                also.iter()
-                    .zip(2..)
-                    .map(|(&table, index)| Also {
-                        table: table.to_owned(),
-                        sql: format!("SELECT * FROM {}.{}", quoted(schema), quoted(table)),
-                        path: expand(&path, Some(schema), table, &self.variables(index), &now),
-                    })
-                    .collect()
-            }
-            _ => return self.finished(tr("transfer.also_needs"), cx),
-        };
-        let variables = self.variables(1);
-        let path = expand(&path, self.schema.as_deref(), &self.name, &variables, &now);
-        keep(&self.root, "export", self.settings(cx));
-        cx.emit(ExportRequested(ExportJob {
-            scope: self.scope,
-            path,
-            format: written,
-            files,
-            clipboard,
-            reveal: self.reveal && !clipboard,
-            command: self.command.read(cx).value().trim().to_owned(),
-            conversion,
-            also,
-        }));
+        let kept = self.kept(sql, cx);
+        // wrong settings are told now, not when the task runs
+        let saved = job_of(&kept, Scope::Query, false, &self.connection)
+            .and_then(|_| saver(name.trim(), kept));
+        self.message = Some(saved.err().unwrap_or_else(|| tr("tasks.saved")));
+        cx.notify();
     }
 
     /// The first lines of the file, of the rows which are loaded.
@@ -1477,6 +1571,18 @@ impl Render for ExportForm {
                         )
                     }))
                     .child(row(tr("transfer.template"), save))
+                    .children(self.can_be_task().then(|| {
+                        h_flex()
+                            .gap_2()
+                            .child(div().flex_1().child(Input::new(&self.task)))
+                            .child(Button::new("save-task").label(tr("tasks.save")).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    let name = this.task.read(cx).value().to_string();
+                                    this.save_task(&name, cx);
+                                }),
+                            ))
+                    }))
+                    .children(self.message.clone())
                     .child(div().text_xs().text_color(muted).child(summary))
             }
         };

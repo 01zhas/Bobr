@@ -158,6 +158,21 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 
+    // The export of all rows is saved as a task, which keeps the statement and the settings
+    emit(cx, &main, ResultsEvent::Export);
+    let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
+    cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| form.save_task("rows", cx));
+        gpui_kit::component::WindowExt::close_dialog(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let tasks = fs::read_to_string(root.join("tasks.json")).unwrap();
+    assert!(
+        tasks.contains("\"export\"") && tasks.contains("select * from src"),
+        "{tasks}"
+    );
+
     // To the clipboard instead of a file
     emit(cx, &main, ResultsEvent::Export);
     let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
