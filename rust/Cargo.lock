@@ -403,7 +403,9 @@ dependencies = [
  "bobr-data",
  "bobr-jdbc",
  "bobr-sql",
+ "roxmltree",
  "serde_json",
+ "sha1",
 ]
 
 [[package]]

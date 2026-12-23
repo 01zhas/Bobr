@@ -63,4 +63,10 @@
 
 ## Порядок версий (BOBR-226)
 
-`version::Version` сравнивает версии драйверов как `ComparableVersion` DBeaver: 4096 пар записаны настоящим классом (`tests/fixtures/maven-version/record.sh`). Загрузки из Maven и выбора версии в клиенте пока нет.
+`version::Version` сравнивает версии драйверов как `ComparableVersion` DBeaver: 4096 пар записаны настоящим классом (`tests/fixtures/maven-version/record.sh`). Выбора версии в клиенте пока нет.
+
+## Загрузка драйверов из Maven (BOBR-226)
+
+`maven::download` берёт jar из репозитория, сверяет с его файлом `.sha1` и кладёт в каталог драйверов; уже лежащий файл не перекачивается. `RELEASE` и `LATEST` разбираются по `maven-metadata.xml`, как в DBeaver. Сеть читает системный `curl` (только HTTPS, с сертификатами и proxy системы). Зависимости артефакта и диапазоны версий не разбираются. Окно клиента эту загрузку пока не вызывает, согласия с лицензией оно ещё не спрашивает.
+
+Проверка с сетью: `cargo test -p bobr-providers --test maven -- --include-ignored`.
