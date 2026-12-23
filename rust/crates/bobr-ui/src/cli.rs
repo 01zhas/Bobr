@@ -27,10 +27,12 @@ use bobr_transfer::{Column, Destination, Format, Options, run};
 use bobr_workspace::behavior::{Behavior, Event as Moment};
 
 use crate::connection::events::{self, Hooks};
+use crate::connection::network;
 use crate::connection::{self, Active, Java, Profile};
 use crate::layout::data::Data;
 use crate::tasks::saved::Store;
 use crate::transfer::export::Query;
+use crate::transfer::pragma;
 
 const HELP: &str = "\
 bobr-cli [--data <directory>] <command>
@@ -39,12 +41,19 @@ bobr-cli [--data <directory>] <command>
   connections          the saved connections: project, name, driver
   drivers              the drivers of the client
   run -c <connection>  runs a script on a saved connection
+  run --connect <spec> the same on a connection which is not saved
+  auth-models          the ways to log in
+  network-handlers     the ways to reach a server
+  completion <shell>   completion of the commands for bash or zsh
   task [<name>]        lists the saved tasks, or runs one; a restore and a script which
                        drops or changes much need --yes
 
 Options of run:
   -c, --connection <name or id>
   -p, --project <name>       when two projects have a connection of this name
+      --connect <spec>       driver=postgresql|host=..|port=..|database=..|user=..|url=..|
+                             prop.<name>=..; no password: the driver reads ~/.pgpass
+      --param <name>=<value> the value of a parameter or a variable of the script
   -f, --file <script.sql>    the script; without -f and -e it is read from the standard input
   -e, --execute <sql>        the script as an argument
   -o, --out <file>           results go to this file, the second one to <name>_2 and so on;
@@ -56,6 +65,9 @@ Options of run:
       --continue-on-error    the statements after a failed one still run
       --yes                  do not stop at a statement which drops or changes much
       --commit               commit at the end on a connection with manual commit
+
+`@export {\"type\": .., \"consumer\": .., \"processor\": ..}` writes the result of the next statement
+to outputFolder/outputFilePattern.
 
 The password of a connection is the one saved in the credential store of the system.
 Commands of connection events run when they were allowed in the window.
@@ -107,6 +119,8 @@ struct Run {
     continue_on_error: bool,
     yes: bool,
     commit: bool,
+    spec: Option<String>,
+    params: Vec<(String, String)>,
 }
 
 fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
@@ -145,8 +159,19 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
             "--continue-on-error" => run.continue_on_error = true,
             "--yes" => run.yes = true,
             "--commit" => run.commit = true,
+            "--connect" => run.spec = Some(string(value()?)?),
+            "--param" => {
+                let pair = string(value()?)?;
+                let (name, value) = pair
+                    .split_once('=')
+                    .ok_or_else(|| usage("--param takes name=value"))?;
+                run.params.push((name.to_owned(), value.to_owned()));
+            }
             _ if name.is_none() && !text.starts_with('-') => name = Some(text.clone()),
-            _ if name.as_deref() == Some("task") && wanted.is_none() && !text.starts_with('-') => {
+            _ if matches!(name.as_deref(), Some("task" | "completion"))
+                && wanted.is_none()
+                && !text.starts_with('-') =>
+            {
                 wanted = Some(text.clone())
             }
             // the argument is not repeated: it may be a password given in vain
@@ -173,6 +198,13 @@ fn command(mut args: impl Iterator<Item = OsString>) -> Result<(), Failed> {
                 .collect();
             print(&lines.join("\n"))
         }
+        "auth-models" => print("native\tuser name and password; without a password ~/.pgpass"),
+        "network-handlers" => print(&format!(
+            "{}\tSSH tunnel\n{}\tSOCKS proxy\nssl\tset by the sslmode property of the driver",
+            network::SSH,
+            network::SOCKS
+        )),
+        "completion" => print(&completion(wanted.as_deref())?),
         "run" => script(&open(root)?, &run),
         "task" => task(&open(root)?, wanted.as_deref(), run.yes),
         _ => Err(usage("unknown command, see bobr-cli help")),
@@ -198,6 +230,73 @@ fn open(root: Option<PathBuf>) -> Result<Data, Failed> {
         return Err(usage(format!("no data directory {}", root.display())));
     }
     Data::open(root).map_err(|error| usage(error.to_string()))
+}
+
+const COMMANDS: &str = "help connections drivers run task auth-models network-handlers completion";
+const OPTIONS: &str = "--data --connection --project --connect --file --execute --out --format \
+                       --set --param --replace --continue-on-error --yes --commit";
+
+fn completion(shell: Option<&str>) -> Result<String, Failed> {
+    let script = format!(
+        "_bobr_cli() {{\n  local word=${{COMP_WORDS[COMP_CWORD]}}\n  case $word in\n    \
+         -*) COMPREPLY=($(compgen -W '{OPTIONS}' -- \"$word\")) ;;\n    \
+         *) COMPREPLY=($(compgen -W '{COMMANDS}' -f -- \"$word\")) ;;\n  esac\n}}\n\
+         complete -F _bobr_cli bobr-cli"
+    );
+    match shell {
+        Some("bash") => Ok(script),
+        Some("zsh") => Ok(format!(
+            "autoload -U +X bashcompinit && bashcompinit\n{script}"
+        )),
+        _ => Err(usage("completion takes bash or zsh")),
+    }
+}
+
+/// The connection of `--connect`, which is not saved.
+fn described(spec: &str) -> Result<Profile, Failed> {
+    let mut driver = None;
+    let mut configuration = serde_json::Map::new();
+    let mut properties = serde_json::Map::new();
+    // the parts are not repeated in a message: one of them may be a password given in vain
+    for part in spec.split('|').filter(|part| !part.is_empty()) {
+        let (key, value) = part
+            .split_once('=')
+            .ok_or_else(|| usage("--connect takes name=value parts, separated by |"))?;
+        match key {
+            "driver" => driver = Some(value),
+            "host" | "port" | "server" | "database" | "user" | "url" => {
+                configuration.insert(key.to_owned(), value.into());
+            }
+            "password" => {
+                return Err(usage(
+                    "a password is not taken from the command line; the driver reads ~/.pgpass",
+                ));
+            }
+            _ => match key.strip_prefix("prop.") {
+                Some(name) if !name.eq_ignore_ascii_case("password") => {
+                    properties.insert(name.to_owned(), value.into());
+                }
+                _ => return Err(usage("--connect has a part which is not known")),
+            },
+        }
+    }
+    let url = configuration.get("url").and_then(|url| url.as_str());
+    if url.is_some_and(|url| url.contains("password=")) {
+        return Err(usage("the address must not hold a password"));
+    }
+    let driver = driver.ok_or_else(|| usage("--connect needs driver=.."))?;
+    let driver = match driver.eq_ignore_ascii_case("postgresql") {
+        true => connection::model::POSTGRESQL,
+        false => driver,
+    };
+    configuration.insert("properties".to_owned(), properties.into());
+    // read as a saved connection is, so that it behaves as a new one
+    let state = serde_json::json!({"projects": {"": {"profiles": {"": {
+        "name": "command line", "driver": driver, "configuration": configuration,
+    }}}}});
+    connection::profiles(&state)
+        .pop()
+        .ok_or_else(|| usage("--connect was not read"))
 }
 
 fn choose(profiles: Vec<Profile>, run: &Run) -> Result<Profile, Failed> {
@@ -230,14 +329,13 @@ enum Form {
 }
 
 impl Form {
-    fn read(run: &Run) -> Result<Self, Failed> {
-        let name = run.format.as_deref().unwrap_or("csv");
+    fn read(name: &str, set: &BTreeMap<String, String>) -> Result<Self, Failed> {
         if name == "csv" || name == "tsv" {
             let mut options = ExportOptions::default();
             if name == "tsv" {
                 options.delimiter = "\t".to_owned();
             }
-            for (key, value) in &run.set {
+            for (key, value) in set {
                 if key != "delimiter" {
                     return Err(usage("csv and tsv have only the setting delimiter"));
                 }
@@ -262,12 +360,16 @@ impl Form {
         .ok_or_else(|| usage(format!("no format {name}")))
     }
 
-    fn format(&self, run: &Run, json: Vec<usize>) -> Result<Box<dyn Format>, bobr_core::Error> {
+    fn format(
+        &self,
+        set: &BTreeMap<String, String>,
+        json: Vec<usize>,
+    ) -> Result<Box<dyn Format>, bobr_core::Error> {
         Ok(match self {
             Form::Csv(options) => Box::new(CsvExport::new(options.clone())?),
             Form::Other(kind) => formats::create(
                 *kind,
-                &run.set,
+                set,
                 Context {
                     schema: None,
                     table: "result".to_owned(),
@@ -293,6 +395,65 @@ fn numbered(path: &Path, number: u32) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Where `@export` of the script sends the result of the next statement.
+struct Export {
+    form: Form,
+    set: BTreeMap<String, String>,
+    /// Without one the result goes where the others go.
+    path: Option<PathBuf>,
+}
+
+/// What the command line can do of an `@export`; anything else stops the script, so that a file
+/// which is not what was asked for is never written.
+fn export(parameter: &str) -> Result<Export, String> {
+    let pragma = pragma::parse(parameter)?;
+    let settings = &pragma.settings;
+    let text = |key: &str| settings[key].as_str().unwrap_or_default();
+    let (name, extension) = match text("format") {
+        "PHP" => ("sourcecode".to_owned(), "php"),
+        "Markdown" => ("markdown".to_owned(), "md"),
+        "DbUnit" => ("dbunit".to_owned(), "xml"),
+        format => {
+            let name = format.to_ascii_lowercase();
+            (name, "")
+        }
+    };
+    let extension = match extension {
+        "" => name.clone(),
+        other => other.to_owned(),
+    };
+    let unsupported = pragma.clipboard
+        || settings["zip"] == true
+        || settings["bom"] == true
+        || settings["header"] == false
+        || !text("null").is_empty()
+        || !text("split_mb").is_empty()
+        || !matches!(text("encoding"), "" | "UTF-8");
+    let variables = [&pragma.folder, &pragma.pattern]
+        .into_iter()
+        .flatten()
+        .any(|part| part.contains("${"));
+    if unsupported || variables {
+        return Err(
+            "@export: bobr-cli has no compression, splitting, clipboard, byte order mark, \
+             other encodings or variables in file names"
+                .to_owned(),
+        );
+    }
+    let set: BTreeMap<String, String> = settings["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, value)| Some((id.clone(), value.as_str()?.to_owned())))
+        .collect();
+    let form = Form::read(&name, &set).map_err(|failed| failed.1)?;
+    let path = (pragma.folder.is_some() || pragma.pattern.is_some()).then(|| {
+        let file = pragma.pattern.as_deref().unwrap_or("export");
+        Path::new(pragma.folder.as_deref().unwrap_or(".")).join(format!("{file}.{extension}"))
+    });
+    Ok(Export { form, set, path })
+}
+
 /// The command line as the host of the script runner.
 struct Terminal<'a> {
     statements: Connection<'a>,
@@ -302,6 +463,7 @@ struct Terminal<'a> {
     results: u32,
     /// Why a result was not written; the script stops there.
     output: Option<String>,
+    export: Option<Export>,
 }
 
 impl Host for Terminal<'_> {
@@ -309,7 +471,16 @@ impl Host for Terminal<'_> {
         self.run.yes
     }
 
+    fn command(&mut self, name: &str, parameter: &str) -> Result<(), String> {
+        if !name.eq_ignore_ascii_case("export") {
+            return Err(format!("Command '{name}' not supported"));
+        }
+        self.export = Some(export(parameter)?);
+        Ok(())
+    }
+
     fn execute(&mut self, sql: &str) -> Outcome {
+        let export = self.export.take();
         let mut columns = Vec::new();
         let mut json = Vec::new();
         let mut rows = Vec::new();
@@ -340,14 +511,22 @@ impl Host for Terminal<'_> {
         }
         self.results += 1;
         let mut source = Query::resume(sql.to_owned(), columns, rows, open, &canceled);
-        let written = self.form.format(self.run, json).and_then(|mut format| {
+        let (form, set, path) = match &export {
+            Some(Export { form, set, path }) => (form, set, path.clone()),
+            None => (&self.form, &self.run.set, None),
+        };
+        let path = path.or_else(|| {
+            let out = self.run.out.as_deref();
+            out.map(|path| numbered(path, self.results))
+        });
+        let written = form.format(set, json).and_then(|mut format| {
             let options = Options {
                 replace: self.run.replace,
                 ..Default::default()
             };
             let mut stdout = std::io::stdout().lock();
-            let destination = match &self.run.out {
-                Some(path) => Destination::File(numbered(path, self.results)),
+            let destination = match path {
+                Some(path) => Destination::File(path),
                 None => Destination::Stream(&mut stdout),
             };
             run(
@@ -381,10 +560,17 @@ impl Host for Terminal<'_> {
 }
 
 fn script(data: &Data, run: &Run) -> Result<(), Failed> {
-    let mut profile = choose(data.profiles(), run)?;
-    let form = Form::read(run)?;
+    let mut profile = match &run.spec {
+        Some(_) if run.connection.is_some() => {
+            return Err(usage("give --connection or --connect, not both"));
+        }
+        Some(spec) => described(spec)?,
+        None => choose(data.profiles(), run)?,
+    };
+    let name = run.format.as_deref().unwrap_or("csv");
+    let form = Form::read(name, &run.set)?;
     // a wrong setting is told before anything is run
-    form.format(run, Vec::new())
+    form.format(&run.set, Vec::new())
         .map_err(|error| usage(error.to_string()))?;
     let text = match (&run.sql, &run.file) {
         (Some(_), Some(_)) => return Err(usage("give --execute or --file, not both")),
@@ -531,13 +717,13 @@ fn execute(
         interrupted,
         results: 0,
         output: None,
+        export: None,
     };
-    let report = runner.run(
-        text,
-        &Target::Script,
-        &mut Variables::default(),
-        &mut terminal,
-    );
+    let mut variables = Variables::default();
+    for (name, value) in &run.params {
+        variables.set(name, value);
+    }
+    let report = runner.run(text, &Target::Script, &mut variables, &mut terminal);
 
     let mut failed = None;
     for step in &report.steps {

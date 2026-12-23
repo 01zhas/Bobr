@@ -67,6 +67,20 @@ fn what_needs_no_database() {
         code(&["run", "-c", "local", "--format", "pdf", "-e", "SELECT 1"]),
         Some(2)
     );
+    for refused in [
+        "driver=postgresql|password=hidden-word",
+        "driver=postgresql|prop.password=hidden-word",
+        "driver=postgresql|url=jdbc:postgresql://h/d?password=hidden-word",
+        "driver=postgresql|hidden-word",
+    ] {
+        let refused = run(&root, &["run", "--connect", refused, "-e", "SELECT 1"], "");
+        assert_eq!(refused.status.code(), Some(2));
+        assert!(!text(&refused.stderr).contains("hidden-word"));
+    }
+    assert!(text(&run(&root, &["completion", "bash"], "").stdout).contains("auth-models"));
+    assert_eq!(code(&["completion"]), Some(2));
+    assert!(text(&run(&root, &["network-handlers"], "").stdout).contains("ssh_tunnel"));
+
     // a password which is given anyway is not said back
     let refused = run(&root, &["run", "-c", "local", "--password=hidden-word"], "");
     assert_eq!(refused.status.code(), Some(2));
@@ -122,6 +136,43 @@ fn a_script_of_a_file_and_of_the_input_is_written_as_csv() {
     assert!(large.status.success(), "{}", text(&large.stderr));
     assert!(text(&large.stdout).contains(&"я".repeat(100000)));
     assert!(text(&large.stdout).len() > 340_000);
+
+    // a connection which is not saved, and a value for a parameter
+    let spec =
+        format!("driver=postgresql|host=127.0.0.1|port={port}|database=postgres|user={user}");
+    let given = run(
+        &root,
+        &[
+            "run",
+            "--connect",
+            &spec,
+            "--param",
+            "n=7",
+            "-e",
+            "SELECT :n AS x",
+        ],
+        "",
+    );
+    assert!(given.status.success(), "{}", text(&given.stderr));
+    assert_eq!(text(&given.stdout), "\"x\"\n7\n");
+
+    // `@export` sends the next result to its own file and format, the others stay
+    let folder = root.join("exported");
+    fs::create_dir(&folder).unwrap();
+    let export = format!(
+        "@export {{\"type\": \"json\", \"consumer\": {{\"outputFolder\": {}, \
+         \"outputFilePattern\": \"one\"}}}}\nSELECT 1 AS a;\nSELECT 2 AS b;",
+        serde_json::json!(folder)
+    );
+    let exported = run(&root, &["run", "-c", "local"], &export);
+    assert!(exported.status.success(), "{}", text(&exported.stderr));
+    assert_eq!(text(&exported.stdout), "\"b\"\n2\n");
+    assert!(text(&fs::read(folder.join("one.json")).unwrap()).contains("\"a\""));
+    let zipped =
+        "@export {\"type\": \"csv\", \"consumer\": {\"compressResults\": true}}\nSELECT 1;";
+    let refused = run(&root, &["run", "-c", "local"], zipped);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(text(&refused.stdout).is_empty());
 
     let failed = run(&root, &["run", "-c", "local"], "SELECT 1;\nSELECT nothing;");
     assert_eq!(failed.status.code(), Some(1));
