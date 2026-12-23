@@ -6,6 +6,8 @@ mod driver;
 pub mod generic;
 pub mod maven;
 pub mod pg;
+pub mod pom;
+pub mod range;
 mod url;
 pub mod version;
 

@@ -1,7 +1,7 @@
 //! Driver files from a Maven repository: which version, from where, and whether the file is the
 //! one which the repository published. Ported from `MavenArtifactReference`, `MavenArtifact`,
-//! `DriverLibraryMavenArtifact` and `VersionUtils`. Dependencies of an artifact and version ranges
-//! are not resolved.
+//! `DriverLibraryMavenArtifact` and `VersionUtils`. Dependencies of an artifact are resolved by
+//! [`crate::pom`].
 
 use std::cmp::Ordering;
 use std::fs;
@@ -9,19 +9,23 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bobr_core::{Error, ErrorCode};
+use regex::Regex;
 use sha1::{Digest, Sha1};
+
+use crate::range::Range;
+use crate::version::Version;
 
 pub const CENTRAL: &str = "https://repo1.maven.org/maven2/";
 /// The largest file which is downloaded.
 const LIMIT: &str = "209715200";
 
 /// `maven:/group:artifact[:classifier]:version[preferred]`, the prefix being optional.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Artifact {
     pub group: String,
     pub artifact: String,
     pub classifier: Option<String>,
-    /// A version, `RELEASE` or `LATEST`.
+    /// A version, `RELEASE`, `LATEST`, a range or a `{pattern}`.
     pub version: String,
 }
 
@@ -46,15 +50,37 @@ impl Artifact {
             classifier: classifier.map(str::to_owned),
             version: preferred.unwrap_or(version).to_owned(),
         };
-        let parts = [&artifact.group, &artifact.artifact, &artifact.version];
+        let parts = [&artifact.group, &artifact.artifact];
         if !parts
             .into_iter()
             .chain(&artifact.classifier)
             .all(|part| plain(part))
+            || !(needs_metadata(&artifact.version) || plain(&artifact.version))
         {
             return Err(bad("Not a Maven artifact"));
         }
         Ok(artifact)
+    }
+
+    /// The version of the repository which the asked one stands for.
+    pub fn concrete_version(
+        &self,
+        repository: &str,
+        mut fetch: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+    ) -> Result<String, Error> {
+        let version = if needs_metadata(&self.version) {
+            let metadata = fetch(&self.metadata_url(repository))?;
+            Metadata::parse(&String::from_utf8_lossy(&metadata))?
+                .resolve(&self.version)
+                .ok_or_else(|| bad("The repository has no version of the driver"))?
+        } else {
+            self.version.clone()
+        };
+        if plain(&version) {
+            Ok(version)
+        } else {
+            Err(bad("Not a Maven version"))
+        }
     }
 
     fn base(&self, repository: &str) -> String {
@@ -83,7 +109,7 @@ impl Artifact {
 }
 
 /// Parts become names of files and pieces of addresses.
-fn plain(part: &str) -> bool {
+pub(crate) fn plain(part: &str) -> bool {
     !part.is_empty()
         && !part.contains("..")
         && part
@@ -124,15 +150,48 @@ impl Metadata {
         Ok(metadata)
     }
 
-    /// The version which `asked` stands for.
+    /// The version which `asked` stands for: as `MavenArtifact.resolveVersion`, the newest one
+    /// when nothing matches. `None` for a pattern or a range which cannot be read.
     pub fn resolve(&self, asked: &str) -> Option<String> {
         let named = match asked {
             "RELEASE" => self.release.clone().filter(|version| !is_beta(version)),
             "LATEST" => self.latest.clone(),
-            version => return Some(version.to_owned()),
+            asked if !needs_metadata(asked) => return Some(asked.to_owned()),
+            asked => match asked.strip_prefix('{').and_then(|a| a.strip_suffix('}')) {
+                Some(pattern) => {
+                    let pattern = Regex::new(&format!("^(?:{pattern})$")).ok()?;
+                    let mut matching = self.versions.clone();
+                    matching.retain(|version| pattern.is_match(version));
+                    newest(&matching)
+                }
+                None if asked.starts_with(['[', '(']) => {
+                    let range = Range::parse(asked)?;
+                    self.versions
+                        .iter()
+                        .rev() // of equal versions the first one is taken
+                        .filter(|version| range.contains(version))
+                        .max_by_key(|version| Version::parse(version))
+                        .cloned()
+                }
+                None => {
+                    let range = Range::parse(asked)?;
+                    match range.recommended {
+                        Some(version) => Some(version),
+                        None => Some(range.restrictions.first()?.lower.as_ref()?.0.clone()),
+                    }
+                }
+            },
         };
         named.or_else(|| newest(&self.versions))
     }
+}
+
+/// Whether the version is chosen from the list of the repository.
+fn needs_metadata(version: &str) -> bool {
+    matches!(version, "RELEASE" | "LATEST")
+        || version.starts_with(['[', '(', '{'])
+        || version.ends_with([']', ')', '}'])
+        || version.contains(',')
 }
 
 fn is_beta(version: &str) -> bool {
@@ -181,16 +240,7 @@ pub fn download(
     directory: &Path,
     mut fetch: impl FnMut(&str) -> Result<Vec<u8>, Error>,
 ) -> Result<PathBuf, Error> {
-    let version = match artifact.version.as_str() {
-        "RELEASE" | "LATEST" => {
-            let metadata = fetch(&artifact.metadata_url(repository))?;
-            Metadata::parse(&String::from_utf8_lossy(&metadata))?
-                .resolve(&artifact.version)
-                .filter(|version| plain(version))
-                .ok_or_else(|| bad("The repository has no version of the driver"))?
-        }
-        version => version.to_owned(),
-    };
+    let version = artifact.concrete_version(repository, &mut fetch)?;
     let file = directory.join(artifact.file_name(&version));
     if file.is_file() {
         return Ok(file);
@@ -236,6 +286,6 @@ pub fn curl(url: &str) -> Result<Vec<u8>, Error> {
     Ok(output.stdout)
 }
 
-fn bad(message: &str) -> Error {
+pub(crate) fn bad(message: &str) -> Error {
     Error::new(ErrorCode::InvalidArgument, message)
 }

@@ -13,5 +13,6 @@ bobr-data = { path = "../bobr-data" }
 bobr-jdbc = { path = "../bobr-jdbc" }
 bobr-sql = { path = "../bobr-sql" }
 roxmltree = "0.21.3"
+regex = "1.13.2"
 serde_json = "1"
 sha1 = "0.11.0"
