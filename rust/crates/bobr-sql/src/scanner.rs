@@ -335,11 +335,14 @@ pub(crate) struct Scanner<'a> {
     pos: isize,
     end: isize,
     token_start: isize,
-    delimiters: Vec<Vec<u16>>,
+    pub delimiters: Vec<Vec<u16>>,
     /// Set while a whole script is split: only then does `DELIMITER` change the delimiter.
     pub eval: bool,
     /// Offset of the last literal or comment that ran into the end of input without closing.
     pub unterminated: Option<usize>,
+    /// Set once a read found no more input: what was split from then on depends on where the
+    /// text ends.
+    pub hit_end: bool,
 }
 
 impl<'a> Scanner<'a> {
@@ -353,6 +356,7 @@ impl<'a> Scanner<'a> {
             delimiters: rules.delimiters.clone(),
             eval: false,
             unterminated: None,
+            hit_end: false,
         }
     }
 
@@ -375,6 +379,7 @@ impl<'a> Scanner<'a> {
         let code = if self.pos >= 0 && self.pos < self.end {
             i32::from(self.text[self.pos as usize])
         } else {
+            self.hit_end |= self.pos >= self.end;
             EOF
         };
         self.pos += 1;

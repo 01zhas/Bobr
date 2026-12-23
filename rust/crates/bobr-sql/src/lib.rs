@@ -14,9 +14,11 @@ pub mod script;
 pub mod semantics;
 mod smart;
 mod splitter;
+mod stream;
 
 /// The tree types of [`analysis::Analysis::tree`].
 pub use sqlparser::ast;
+pub use stream::Stream;
 
 use profile::{Profile, profiles};
 use scanner::{Rules, Scanner, units};
@@ -204,6 +206,7 @@ impl Splitter {
             offset: 0,
             done: script.units.is_empty(),
             candidate: None,
+            before: Vec::new(),
         }
     }
 
@@ -288,6 +291,8 @@ pub struct Statements<'a> {
     done: bool,
     /// Read while looking for continuations of the element before it.
     candidate: Option<Element>,
+    /// The delimiters before `candidate` was read, which may have been `DELIMITER`.
+    before: Vec<Vec<u16>>,
 }
 
 impl Statements<'_> {
@@ -298,6 +303,10 @@ impl Statements<'_> {
         }
         let rules = &self.splitter.rules;
         let end = self.splitting.text.len();
+        // Only a continuation is read ahead.
+        if self.splitter.options.smart {
+            self.before.clone_from(&self.splitting.delimiters);
+        }
         let found = splitter::parse_query(
             &mut self.splitting,
             rules,
