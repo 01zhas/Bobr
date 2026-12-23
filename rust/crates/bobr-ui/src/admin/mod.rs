@@ -1,4 +1,5 @@
-//! The sessions and locks of a server, as the session manager and the lock manager of DBeaver.
+//! The sessions and locks of a server, as the session manager and the lock manager of DBeaver,
+//! and the jobs of pgAgent.
 //! The lists are read again every few seconds while the tab is drawn. A session is stopped only
 //! after the user has confirmed it, and only if it is still the one which was shown.
 
@@ -9,6 +10,7 @@ use std::time::Duration;
 
 use bobr_core::Error;
 use bobr_jdbc::supervisor::{Session, Supervisor};
+use bobr_providers::pg::agent::{self, AgentJob, JobChange};
 use bobr_providers::pg::{self, Lock, ServerSession, Stop};
 
 pub(crate) use view::register;
@@ -21,6 +23,15 @@ pub trait Source: Send + Sync + 'static {
     fn load(&self) -> Result<(Vec<ServerSession>, Vec<Lock>), Error>;
 
     fn stop(&self, how: Stop, target: &ServerSession) -> Result<(), Error>;
+
+    /// The jobs of pgAgent.
+    fn jobs(&self) -> Result<Vec<AgentJob>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn change(&self, _: &JobChange) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 /// PostgreSQL, read on a session which nothing else uses, so that a long statement of an editor
@@ -45,5 +56,13 @@ impl Source for PgAdmin {
 
     fn stop(&self, how: Stop, target: &ServerSession) -> Result<(), Error> {
         pg::stop(&self.worker, self.session, how, target, TIMEOUT)
+    }
+
+    fn jobs(&self) -> Result<Vec<AgentJob>, Error> {
+        agent::jobs(&self.worker, self.session, TIMEOUT)
+    }
+
+    fn change(&self, change: &JobChange) -> Result<(), Error> {
+        agent::change(&self.worker, self.session, change, TIMEOUT)
     }
 }

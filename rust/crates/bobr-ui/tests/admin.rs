@@ -151,3 +151,80 @@ fn a_tab_which_is_no_longer_drawn_stops_reading(cx: &mut TestAppContext) {
     assert_eq!(*source.loads.lock().unwrap(), loads);
     assert!(view.read_with(cx, |view, _| !view.polls()));
 }
+
+#[gpui_kit::test]
+fn a_job_is_made_of_its_form_and_deleted_only_when_confirmed(cx: &mut TestAppContext) {
+    use bobr_providers::pg::agent::{AgentJob, JobChange, NewJob};
+    use bobr_ui::admin::Page;
+
+    #[derive(Default)]
+    struct Agent(Mutex<Vec<JobChange>>);
+    impl Source for Agent {
+        fn load(&self) -> Result<(Vec<ServerSession>, Vec<Lock>), Error> {
+            Ok((Vec::new(), Vec::new()))
+        }
+        fn stop(&self, _: Stop, _: &ServerSession) -> Result<(), Error> {
+            Ok(())
+        }
+        fn jobs(&self) -> Result<Vec<AgentJob>, Error> {
+            Ok(vec![AgentJob {
+                id: 7,
+                name: "nightly".into(),
+                enabled: true,
+                ..AgentJob::default()
+            }])
+        }
+        fn change(&self, change: &JobChange) -> Result<(), Error> {
+            self.0.lock().unwrap().push(change.clone());
+            Ok(())
+        }
+    }
+
+    cx.update(bobr_ui::init);
+    let source = Arc::new(Agent::default());
+    let mut view = None;
+    let window = cx.open_window(size(px(1200.), px(600.)), |window, cx| {
+        let admin = cx.new(|cx| AdminView::new(source.clone(), None, window, cx));
+        view = Some(admin.clone());
+        gpui_kit::base::Root::new(admin, window, cx)
+    });
+    let view = view.unwrap();
+    view.update(cx, |view, cx| view.show(Page::Jobs, cx));
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |view, _| view.jobs().len()), 1);
+    view.update(cx, |view, cx| {
+        view.select_job(0, cx);
+        view.ask_delete(cx);
+    });
+    assert!(source.0.lock().unwrap().is_empty());
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.confirm_delete(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_form(window, cx);
+            for (at, text) in ["weekly", "sales", "select 1", "03:30"].iter().enumerate() {
+                view.fill_form(at, text, window, cx);
+            }
+            view.create_job(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        *source.0.lock().unwrap(),
+        [
+            JobChange::Delete(7),
+            JobChange::Create(NewJob {
+                name: "weekly".into(),
+                database: "sales".into(),
+                sql: "select 1".into(),
+                daily: Some((3, 30)),
+            }),
+        ]
+    );
+}

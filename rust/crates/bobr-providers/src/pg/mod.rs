@@ -2,6 +2,7 @@
 //! and the connection form. Needs PostgreSQL 12 or later.
 
 mod admin;
+pub mod agent;
 mod ddl;
 pub mod dump;
 mod form;

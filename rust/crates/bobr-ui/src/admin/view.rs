@@ -3,9 +3,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use bobr_providers::pg::agent::{AgentJob, JobChange, NewJob};
 use bobr_providers::pg::{Lock, ServerSession, Stop};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, panel_handle, register_panel};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
@@ -36,6 +38,8 @@ pub(crate) fn register(cx: &mut App) {
 pub enum Page {
     Sessions,
     Locks,
+    /// The jobs of pgAgent.
+    Jobs,
 }
 
 /// A table of texts.
@@ -92,6 +96,66 @@ const LOCK_COLUMNS: &[(&str, f32)] = &[
     ("admin.column.blocked_by", 100.),
 ];
 
+const JOB_COLUMNS: &[(&str, f32)] = &[
+    ("admin.column.job", 180.),
+    ("admin.column.enabled", 90.),
+    ("admin.column.status", 90.),
+    ("admin.column.last_run", 200.),
+    ("admin.column.next_run", 200.),
+    ("admin.column.schedules", 240.),
+    ("admin.column.steps", 480.),
+];
+
+/// The catalog keys of the fields of a new job.
+const JOB_FIELDS: [&str; 4] = [
+    "admin.field.job",
+    "admin.field.database",
+    "admin.field.sql",
+    "admin.field.daily",
+];
+
+fn job_row(job: &AgentJob) -> Vec<String> {
+    let enabled = if job.enabled {
+        tr("admin.yes")
+    } else {
+        String::new()
+    };
+    let status = match job.status.as_str() {
+        "s" => tr("admin.status.succeeded"),
+        "f" => tr("admin.status.failed"),
+        "r" => tr("admin.status.running"),
+        other => other.to_owned(),
+    };
+    let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    vec![
+        job.name.clone(),
+        enabled,
+        status,
+        job.last_run.clone(),
+        job.next_run.clone(),
+        job.schedules.clone(),
+        line(&job.steps),
+    ]
+}
+
+/// What the fields of a new job say; the time is `HH:MM` or empty.
+fn new_job(values: &[String]) -> Option<NewJob> {
+    let value = |at: usize| values.get(at).map_or("", |text| text.trim()).to_owned();
+    let daily = match value(3).as_str() {
+        "" => None,
+        time => {
+            let (hour, minute) = time.split_once(':')?;
+            Some((hour.parse().ok()?, minute.parse().ok()?))
+        }
+    };
+    Some(NewJob {
+        name: value(0),
+        database: value(1),
+        sql: value(2),
+        daily,
+    })
+}
+
 fn session_row(found: &ServerSession) -> Vec<String> {
     [
         &found.pid,
@@ -135,6 +199,12 @@ fn identity(session: &ServerSession) -> (&str, &str) {
     (&session.pid, &session.started)
 }
 
+/// One read of the server.
+enum Found {
+    Sessions(Vec<ServerSession>, Vec<Lock>),
+    Jobs(Vec<AgentJob>),
+}
+
 pub struct AdminView {
     /// The generation of the connection; `None` for a source of a test.
     generation: Option<u64>,
@@ -145,6 +215,14 @@ pub struct AdminView {
     locks: Vec<Lock>,
     session_table: Entity<TableState<Rows>>,
     lock_table: Entity<TableState<Rows>>,
+    jobs: Vec<AgentJob>,
+    job_table: Entity<TableState<Rows>>,
+    /// The job under the cursor.
+    job: Option<i32>,
+    /// The fields of a new job, while its form is open.
+    job_form: Option<Vec<Entity<InputState>>>,
+    /// A job which waits for the user to confirm that it is to be deleted.
+    deleting: Option<AgentJob>,
     selected: Option<(String, String)>,
     /// A stop which waits for the user to confirm it.
     asked: Option<(Stop, ServerSession)>,
@@ -172,14 +250,19 @@ impl AdminView {
         };
         let session_table = table(SESSION_COLUMNS, window, cx);
         let lock_table = table(LOCK_COLUMNS, window, cx);
-        let mut subscriptions =
-            vec![
-                cx.subscribe(&session_table, |this, _, event: &TableEvent, cx| {
-                    if let TableEvent::SelectRow(row) = event {
-                        this.select(*row, cx);
-                    }
-                }),
-            ];
+        let job_table = table(JOB_COLUMNS, window, cx);
+        let mut subscriptions = vec![
+            cx.subscribe(&session_table, |this, _, event: &TableEvent, cx| {
+                if let TableEvent::SelectRow(row) = event {
+                    this.select(*row, cx);
+                }
+            }),
+            cx.subscribe(&job_table, |this, _, event: &TableEvent, cx| {
+                if let TableEvent::SelectRow(row) = event {
+                    this.select_job(*row, cx);
+                }
+            }),
+        ];
         if let Some(generation) = generation {
             let connections = connection::global(cx);
             subscriptions.push(cx.subscribe(
@@ -199,6 +282,11 @@ impl AdminView {
             locks: Vec::new(),
             session_table,
             lock_table,
+            jobs: Vec::new(),
+            job_table,
+            job: None,
+            job_form: None,
+            deleting: None,
             selected: None,
             asked: None,
             message: None,
@@ -238,7 +326,138 @@ impl AdminView {
 
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
+        self.message = None;
+        // the lists of the new page are not waited for
+        self.poll(cx);
         cx.notify();
+    }
+
+    pub fn jobs(&self) -> &[AgentJob] {
+        &self.jobs
+    }
+
+    pub fn selected_job(&self) -> Option<&AgentJob> {
+        self.jobs.iter().find(|job| Some(job.id) == self.job)
+    }
+
+    pub fn select_job(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.job = self.jobs.get(row).map(|job| job.id);
+        cx.notify();
+    }
+
+    fn fill_jobs(&mut self, jobs: Vec<AgentJob>, cx: &mut Context<Self>) {
+        let rows = jobs.iter().map(job_row).collect();
+        self.jobs = jobs;
+        if self.selected_job().is_none() {
+            self.job = None;
+        }
+        let at = self.jobs.iter().position(|job| Some(job.id) == self.job);
+        self.job_table.update(cx, |table, cx| {
+            table.delegate_mut().rows = rows;
+            match at {
+                Some(at) => table.set_selected_row(at, cx),
+                None => table.clear_selection(cx),
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Enables or disables the selected job.
+    pub fn enable_job(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(job) = self.selected_job() {
+            let change = JobChange::Enable(job.id, !job.enabled);
+            self.change(change, window, cx);
+        }
+    }
+
+    /// Asks the agent to run the selected job as soon as it can.
+    pub fn run_job(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(job) = self.selected_job() {
+            let change = JobChange::RunNow(job.id);
+            self.change(change, window, cx);
+        }
+    }
+
+    /// Asks the user whether the selected job is to be deleted.
+    pub fn ask_delete(&mut self, cx: &mut Context<Self>) {
+        self.deleting = self.selected_job().cloned();
+        cx.notify();
+    }
+
+    pub fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(job) = self.deleting.take() {
+            self.change(JobChange::Delete(job.id), window, cx);
+        }
+    }
+
+    /// Opens or closes the form of a new job.
+    pub fn toggle_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.job_form = match self.job_form {
+            Some(_) => None,
+            None => Some(
+                JOB_FIELDS
+                    .iter()
+                    .map(|key| cx.new(|cx| InputState::new(window, cx).placeholder(tr(key))))
+                    .collect(),
+            ),
+        };
+        cx.notify();
+    }
+
+    pub fn fill_form(
+        &mut self,
+        field: usize,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(input) = self.job_form.as_ref().and_then(|form| form.get(field)) {
+            input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        }
+    }
+
+    /// Makes the job of the form.
+    pub fn create_job(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = &self.job_form else { return };
+        let values: Vec<String> = form
+            .iter()
+            .map(|field| field.read(cx).value().to_string())
+            .collect();
+        match new_job(&values) {
+            Some(job) => self.change(JobChange::Create(job), window, cx),
+            None => {
+                self.message = Some(tr("admin.bad_time"));
+                cx.notify();
+            }
+        }
+    }
+
+    fn change(&mut self, change: JobChange, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(source), false) = (self.source.clone(), self.stopping) else {
+            return;
+        };
+        self.stopping = true;
+        self.message = None;
+        cx.notify();
+        let made = matches!(change, JobChange::Create(_));
+        let run = cx.background_spawn(async move { source.change(&change) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = run.await;
+            _ = this.update(cx, |this, cx| {
+                this.stopping = false;
+                if this.source.is_some() {
+                    this.poll(cx);
+                    match result {
+                        Ok(()) if made => this.job_form = None,
+                        Ok(()) => {}
+                        Err(error) => this.message = Some(error.to_string()),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn select(&mut self, row: usize, cx: &mut Context<Self>) {
@@ -254,7 +473,10 @@ impl AdminView {
         self.polling = None;
         self.asked = None;
         self.selected = None;
+        self.deleting = None;
+        self.job_form = None;
         self.fill(Vec::new(), Vec::new(), cx);
+        self.fill_jobs(Vec::new(), cx);
         self.message = Some(tr("objects.disconnected"));
         cx.notify();
     }
@@ -293,14 +515,24 @@ impl AdminView {
         let Some(source) = self.source.clone() else {
             return;
         };
+        let jobs = self.page == Page::Jobs;
         self.polling = Some(cx.spawn(async move |this, cx| {
             loop {
                 let from = source.clone();
-                let found = cx.background_spawn(async move { from.load() }).await;
+                let found = cx
+                    .background_spawn(async move {
+                        if jobs {
+                            from.jobs().map(Found::Jobs)
+                        } else {
+                            from.load().map(|(s, l)| Found::Sessions(s, l))
+                        }
+                    })
+                    .await;
                 let drawn = this.update(cx, |this, cx| {
                     this.seen = false;
                     match found {
-                        Ok((sessions, locks)) => this.fill(sessions, locks, cx),
+                        Ok(Found::Sessions(sessions, locks)) => this.fill(sessions, locks, cx),
+                        Ok(Found::Jobs(jobs)) => this.fill_jobs(jobs, cx),
                         Err(error) => this.message = Some(error.to_string()),
                     }
                     cx.notify();
@@ -423,19 +655,23 @@ impl Render for AdminView {
             .selected_index(match self.page {
                 Page::Sessions => 0,
                 Page::Locks => 1,
+                Page::Jobs => 2,
             })
             .on_click(cx.listener(|this, at: &usize, _, cx| {
-                this.show(
-                    if *at == 0 {
-                        Page::Sessions
-                    } else {
-                        Page::Locks
-                    },
-                    cx,
-                );
+                let page = [Page::Sessions, Page::Locks, Page::Jobs];
+                if let Some(page) = page.get(*at) {
+                    this.show(*page, cx);
+                }
             }))
             .child(Tab::new().label(tr("navigator.sessions")))
-            .child(Tab::new().label(tr("navigator.locks")));
+            .child(Tab::new().label(tr("navigator.locks")))
+            .child(Tab::new().label(tr("admin.jobs")));
+        let job = self.selected_job();
+        let unpicked = job.is_none() || self.stopping;
+        let enable = match job {
+            Some(job) if job.enabled => "admin.disable",
+            _ => "admin.enable",
+        };
         let toolbar = h_flex()
             .px_2()
             .gap_1()
@@ -455,12 +691,82 @@ impl Render for AdminView {
                         .disabled(idle)
                         .on_click(cx.listener(|this, _, _, cx| this.ask(Stop::Terminate, cx))),
                 )
+            })
+            .when(self.page == Page::Jobs, |bar| {
+                bar.child(
+                    button("new-job", "admin.new_job")
+                        .disabled(self.source.is_none())
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_form(window, cx))),
+                )
+                .child(
+                    button("enable-job", enable)
+                        .disabled(unpicked)
+                        .on_click(cx.listener(|this, _, window, cx| this.enable_job(window, cx))),
+                )
+                .child(
+                    button("run-job", "admin.run_now")
+                        .disabled(unpicked)
+                        .on_click(cx.listener(|this, _, window, cx| this.run_job(window, cx))),
+                )
+                .child(
+                    button("delete-job", "menu.delete")
+                        .disabled(unpicked)
+                        .on_click(cx.listener(|this, _, _, cx| this.ask_delete(cx))),
+                )
             });
         let asked = self.asked.clone();
         let table = match self.page {
             Page::Sessions => &self.session_table,
             Page::Locks => &self.lock_table,
+            Page::Jobs => &self.job_table,
         };
+        let jobs = self.page == Page::Jobs;
+        let form = self.job_form.as_ref().filter(|_| jobs).map(|fields| {
+            h_flex()
+                .p_2()
+                .gap_2()
+                .children(
+                    fields
+                        .iter()
+                        .map(|field| div().w(px(220.)).child(Input::new(field).small())),
+                )
+                .child(
+                    Button::new("create-job")
+                        .small()
+                        .primary()
+                        .disabled(self.stopping)
+                        .label(tr("objects.execute"))
+                        .on_click(cx.listener(|this, _, window, cx| this.create_job(window, cx))),
+                )
+        });
+        let deleting = self.deleting.as_ref().filter(|_| jobs).map(|job| {
+            h_flex()
+                .p_2()
+                .gap_2()
+                .child(div().text_color(cx.theme().danger).child(format!(
+                    "{} {}",
+                    tr("admin.ask_delete"),
+                    job.name
+                )))
+                .child(
+                    Button::new("confirm-delete")
+                        .small()
+                        .primary()
+                        .label(tr("admin.confirm"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.confirm_delete(window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("abort-delete")
+                        .small()
+                        .label(tr("button.cancel"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.deleting = None;
+                            cx.notify();
+                        })),
+                )
+        });
         v_flex()
             .size_full()
             .child(pages)
@@ -468,6 +774,8 @@ impl Render for AdminView {
             .when_some(asked, |view, (how, target)| {
                 view.child(self.question(how, &target, cx))
             })
+            .children(form)
+            .children(deleting)
             .when_some(self.message.clone(), |view, message| {
                 view.child(div().px_2().child(message))
             })

@@ -972,3 +972,70 @@ fn backs_up_and_restores_into_a_new_database() {
         run(&worker, main, &format!("drop database {name} with (force)"));
     }
 }
+
+#[test]
+#[ignore = "needs the worker and a PostgreSQL server with pgAgent"]
+fn makes_lists_and_deletes_a_job_of_pgagent() {
+    use bobr_providers::pg::agent::{self, JobChange, NewJob};
+    let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+        return;
+    };
+    let (host, rest) = url
+        .strip_prefix("jdbc:postgresql://")
+        .and_then(|rest| rest.split_once(':'))
+        .expect("an address with a port");
+    let (port, database) = rest.split_once('/').expect("a database");
+    let user = env("BOBR_JDBC_PG_USER");
+    let worker = Supervisor::new(Launch {
+        java: "java".into(),
+        classpath: env("BOBR_JDBC_WORKER_CLASSES").into(),
+        options: vec!["-Xmx256m".to_owned()],
+        start_timeout: TIMEOUT,
+    });
+    let session = connect(
+        &worker,
+        &[
+            ("host", host),
+            ("port", port),
+            ("database", database),
+            ("user", &user),
+        ],
+    )
+    .expect("connected");
+    // a server without the extension files cannot be checked
+    if query(&worker, session, "create extension if not exists pgagent").is_err() {
+        eprintln!("pgAgent is not on the server; nothing checked");
+        return;
+    }
+    let change = |change: JobChange| agent::change(&worker, session, &change, TIMEOUT).unwrap();
+    let list = || agent::jobs(&worker, session, TIMEOUT).unwrap();
+    change(JobChange::Create(NewJob {
+        name: "bobr's job".into(),
+        database: database.into(),
+        sql: "select 'a;b'".into(),
+        daily: Some((3, 30)),
+    }));
+    change(JobChange::Create(NewJob {
+        name: "by hand".into(),
+        database: database.into(),
+        sql: "select 1".into(),
+        daily: None,
+    }));
+    let jobs = list();
+    assert_eq!(jobs.len(), 2);
+    let job = &jobs[0];
+    assert_eq!((job.name.as_str(), job.enabled), ("bobr's job", true));
+    assert!(job.schedules.ends_with("h=3 m=30"), "{}", job.schedules);
+    assert!(job.steps.ends_with("select 'a;b'"), "{}", job.steps);
+    assert!(!job.next_run.is_empty());
+    assert!(jobs[1].schedules.is_empty());
+    change(JobChange::Enable(job.id, false));
+    assert!(!list()[0].enabled);
+    change(JobChange::Enable(job.id, true));
+    change(JobChange::RunNow(job.id));
+    for job in jobs {
+        change(JobChange::Delete(job.id));
+    }
+    assert!(list().is_empty());
+    run(&worker, session, "drop extension pgagent cascade");
+}

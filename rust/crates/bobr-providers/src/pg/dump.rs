@@ -158,9 +158,9 @@ impl Job {
 
     pub fn path(&self) -> &Path {
         match self {
-            Job::Backup { path, .. }
-            | Job::BackupAll { path, .. }
-            | Job::Restore { path, .. } => path,
+            Job::Backup { path, .. } | Job::BackupAll { path, .. } | Job::Restore { path, .. } => {
+                path
+            }
         }
     }
 
