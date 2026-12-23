@@ -235,3 +235,4 @@ transfer.property.splitByColNum: "Sheet per value of column number"
 transfer.property.dateFormat: "Date format"
 transfer.property.useDefaultSpreadsheetNames: "Default sheet names"
 transfer.property.sheetNamePattern: "Sheet name pattern"
+app.name: Bobr

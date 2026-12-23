@@ -234,3 +234,4 @@ transfer.property.splitByColNum: "Лист на значение колонки 
 transfer.property.dateFormat: "Формат даты"
 transfer.property.useDefaultSpreadsheetNames: "Стандартные имена листов"
 transfer.property.sheetNamePattern: "Шаблон имени листа"
+app.name: Bobr

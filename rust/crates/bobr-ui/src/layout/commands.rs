@@ -59,13 +59,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
         cx.bind_keys([
             KeyBinding::new("f3", NewScript, context),
             // The keys of `org.jkiss.dbeaver.ui.editors.sql`
-            KeyBinding::new("ctrl-enter", Execute, context),
+            KeyBinding::new(primary!("enter"), Execute, context),
             KeyBinding::new("alt-x", ExecuteScript, context),
-            KeyBinding::new("ctrl-.", CancelQuery, context),
-            KeyBinding::new("ctrl-\\", ExecuteNewTab, context),
-            KeyBinding::new("ctrl-shift-e", ExplainPlan, context),
+            KeyBinding::new(primary!("."), CancelQuery, context),
+            KeyBinding::new(primary!("\\"), ExecuteNewTab, context),
+            KeyBinding::new(primary!("shift-e"), ExplainPlan, context),
             KeyBinding::new("ctrl-alt-h", QueryHistory, context),
-            KeyBinding::new("ctrl-6", ToggleResults, context),
+            KeyBinding::new(primary!("6"), ToggleResults, context),
             KeyBinding::new("f7", ToggleValue, context),
             KeyBinding::new(primary!("]"), NewScript, context),
             KeyBinding::new(primary!("o"), OpenFile, context),
@@ -166,21 +166,28 @@ pub(crate) fn set_menus(cx: &mut App) {
     // To File, Edit, Database, Window, Help
     catalog.swap(1, 2);
     catalog.swap(2, 3);
-    let menus = catalog
-        .into_iter()
-        .map(|(title, entries)| {
-            let items = entries.into_iter().map(|entry| match entry {
-                Some(entry) => MenuItem::Action {
-                    name: tr(entry.key).into(),
-                    action: entry.action,
-                    os_action: None,
-                    checked: false,
-                    disabled: false,
-                },
-                None => MenuItem::separator(),
-            });
-            Menu::new(tr(title)).items(items).owned()
-        })
-        .collect();
+    // macOS has its menu at the top of the screen, and names the first one after the program
+    if cfg!(target_os = "macos") {
+        let program = vec![entry("command.quit", Quit)];
+        let mut system = vec![("app.name", program)];
+        system.extend(catalog);
+        cx.set_menus(system.into_iter().map(menu).collect::<Vec<_>>());
+        return;
+    }
+    let menus = catalog.into_iter().map(|m| menu(m).owned()).collect();
     GlobalState::global_mut(cx).set_app_menus(menus);
+}
+
+fn menu((title, entries): (&'static str, Vec<Option<Entry>>)) -> Menu {
+    let items = entries.into_iter().map(|entry| match entry {
+        Some(entry) => MenuItem::Action {
+            name: tr(entry.key).into(),
+            action: entry.action,
+            os_action: None,
+            checked: false,
+            disabled: false,
+        },
+        None => MenuItem::separator(),
+    });
+    Menu::new(tr(title)).items(items)
 }

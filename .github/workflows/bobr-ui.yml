@@ -1,4 +1,5 @@
-# Checks the interface crate of the new client. Linux only: Windows and macOS wait for the last stage (BOBR-187).
+# Checks the interface crate of the new client on Linux and macOS, and packages the macOS application.
+# Windows waits for stage 3.
 # It has its own workspace, so bobr-rust.yml does not cover it. Details: rust/crates/bobr-ui/README.md
 name: Bobr UI Check
 
@@ -14,11 +15,15 @@ on:
       - rust/crates/bobr-jdbc/**
       - rust/crates/bobr-providers/**
       - rust/crates/bobr-sql/**
+      - rust/crates/bobr-credentials/**
+      - rust/crates/bobr-network/**
+      - jdbc-worker/**
+      - tools/bobr/macos/**
       - rust-toolchain.toml
       - plugins/org.jkiss.dbeaver.model/icons/**
       - plugins/org.jkiss.dbeaver.ui/icons/**
   push:
-    branches: [devel]
+    branches: [devel, claude/project-thread-egz6i3]
     paths: *paths
 
 permissions:
@@ -50,3 +55,82 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple Silicon and Intel
+        runner: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: dbeaver
+          persist-credentials: false
+      # @NotNull and @Nullable of the JDBC worker
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: dbeaver/dbeaver-common
+          path: dbeaver-common
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Check, test and build the client
+        working-directory: dbeaver/rust/crates/bobr-ui
+        run: |
+          rustup toolchain install
+          rustc --version --verbose
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+      - name: Check the crates below the client, with the Keychain
+        working-directory: dbeaver/rust
+        run: |
+          cargo test --locked
+          cargo test --locked -p bobr-credentials -- --ignored
+      - name: Package the application
+        working-directory: dbeaver
+        run: tools/bobr/macos/package.sh "$RUNNER_TEMP/out"
+      - name: Start PostgreSQL
+        run: |
+          brew install postgresql@16
+          pg="$(brew --prefix postgresql@16)/bin"
+          "$pg/initdb" -D "$RUNNER_TEMP/pg" -U postgres --auth=trust --encoding=UTF8
+          "$pg/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -h 127.0.0.1" -l "$RUNNER_TEMP/pg.log" start
+      - name: Connect to PostgreSQL with the Java, worker and driver of the application
+        working-directory: dbeaver/rust/crates/bobr-ui
+        env:
+          BOBR_PG_PORT: 55432
+          BOBR_PG_USER: postgres
+        run: |
+          resources="$RUNNER_TEMP/out/Bobr.app/Contents/Resources"
+          export JAVA_HOME="$resources/jre"
+          export BOBR_JDBC_WORKER="$resources/jdbc-worker.jar" BOBR_JDBC_DRIVERS="$resources/drivers"
+          cargo test --locked --test console --test connection -- --include-ignored
+      - name: Open the application as the Finder does and take a picture of its window
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          ditto -x -k "$RUNNER_TEMP"/out/*.zip "$RUNNER_TEMP/unpacked"
+          open -n "$RUNNER_TEMP/unpacked/bobr-demo/Bobr.app" --args --data "$RUNNER_TEMP/data"
+          sleep 25
+          screencapture -x "$RUNNER_TEMP/out/window.png"
+          pid=$(pgrep -x bobr)
+          ls "$RUNNER_TEMP/data/drivers"
+          echo "${{ matrix.runner }}: bobr RSS $(ps -o rss= -p "$pid") KiB after start" | tee -a "$GITHUB_STEP_SUMMARY"
+          kill "$pid"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: bobr-${{ matrix.runner }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/out/*.zip
+            ${{ runner.temp }}/out/window.png

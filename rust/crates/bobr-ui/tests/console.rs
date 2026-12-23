@@ -30,7 +30,7 @@ fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &str) {
 
 /// Replaces the text of the active editor and runs it as a script.
 fn script(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
-    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_keystrokes(window, "secondary-a");
     cx.simulate_input(window, text);
     cx.run_until_parked();
     dispatch(cx, window, commands::ExecuteScript);
@@ -216,7 +216,7 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     assert_eq!(cursor, wrong.find("nothing").unwrap());
 
     // The plan of a statement, which is not run
-    cx.simulate_keystrokes(window, "ctrl-a");
+    cx.simulate_keystrokes(window, "secondary-a");
     cx.simulate_input(window, "delete from t");
     dispatch(cx, window, commands::ExplainPlan);
     assert!(

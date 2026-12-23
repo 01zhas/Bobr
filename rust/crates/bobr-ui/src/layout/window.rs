@@ -1197,7 +1197,9 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::new_connection))
             .on_action(cx.listener(Self::import_workspace))
             .children(super::titlebar::client(window, close))
-            .child(div().h_7().w_full().child(self.menu_bar.clone()))
+            .when(!cfg!(target_os = "macos"), |this| {
+                this.child(div().h_7().w_full().child(self.menu_bar.clone()))
+            })
             .child(toolbar(
                 &self.session_shown(cx),
                 Self::connections(cx),
