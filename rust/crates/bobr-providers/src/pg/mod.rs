@@ -19,6 +19,6 @@ pub use ddl::ddl;
 pub use form::{Field, FieldKind, form, settings};
 pub use navigator::{KINDS, children, load, within};
 pub use plan::{Node, Plan, explain, parse as parse_plan};
-pub use sql::{literal, quote_identifier, search_path, set_search_path};
+pub use sql::{find_object, literal, quote_identifier, search_path, set_search_path};
 
 pub const ID: &str = "postgresql";

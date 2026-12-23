@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bobr_providers::pg;
 use bobr_sql::format::External;
 use bobr_workspace::{Buffer, Stamp, write_atomic};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -46,6 +47,7 @@ pub const LOG: &str = "log";
 /// How high the results of a script open.
 const RESULTS_HEIGHT: Pixels = px(280.);
 const RESULTS_WIDTH: Pixels = px(480.);
+const LOOKUP: Duration = Duration::from_secs(30);
 pub const EDITOR: &str = "editor";
 
 /// The settings of the formatter.
@@ -425,11 +427,13 @@ impl EditorPanel {
             cx.subscribe(&connections, |this, _, _: &ConnectionEvent, cx| {
                 this.connected(cx)
             }),
-            cx.subscribe(&editor, |_, _, event, cx| {
-                if let SqlEditorEvent::FormatRefused(refused) = event {
+            cx.subscribe_in(&editor, window, |this, _, event, window, cx| match event {
+                SqlEditorEvent::FormatRefused(refused) => {
                     let message = refused.message.clone();
                     cx.global_mut::<Shared>().log.push(message);
                 }
+                SqlEditorEvent::OpenObject(name) => this.go_to(name.clone(), window, cx),
+                _ => {}
             }),
             cx.on_focus_in(&focus, window, |_, _, cx| {
                 let this = cx.weak_entity();
@@ -586,6 +590,35 @@ impl EditorPanel {
                     let language = metadata::language(active, schema, cx);
                     editor.update(cx, |editor, cx| editor.set_language(language, cx));
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Shows the window of the object which the script names at the cursor.
+    fn go_to(&mut self, name: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = self
+            .own(cx)
+            .filter(|active| active.driver.provider == pg::ID)
+        else {
+            return;
+        };
+        let written = name.join(".");
+        let found = cx.background_spawn(async move {
+            pg::find_object(&active.worker, active.session, &name, LOOKUP)
+        });
+        cx.spawn_in(window, async move |_, cx| {
+            let found = found.await;
+            _ = cx.update(|window, cx| {
+                let message = match found {
+                    Ok(Some((kind, schema, name))) => {
+                        let object = ObjectRef::new(kind, schema, name);
+                        return request(Request::Object(object), window, cx);
+                    }
+                    Ok(None) => format!("{}: {written}", tr("console.no_object")),
+                    Err(error) => error.to_string(),
+                };
+                cx.global_mut::<Shared>().log.push(message);
             });
         })
         .detach();

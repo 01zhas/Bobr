@@ -275,7 +275,7 @@ fn the_name_at_the_cursor_is_opened(cx: &mut TestAppContext) {
         open.editor.update(cx, |e, cx| e.set_cursor(20, cx));
     });
     press(cx, &open, "f4");
-    assert_eq!(*names.lock().expect("names"), [["s1", "rhub_orders"]]);
+    assert_eq!(*names.lock().expect("names"), [["s1", "\"rhub_orders\""]]);
 }
 
 /// `cargo test --release --test editor_language -- --ignored --nocapture`

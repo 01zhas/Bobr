@@ -293,29 +293,77 @@ fn follows_name(text: &Rope, offset: usize) -> bool {
         .is_some_and(|c| is_name(c) || c == '.')
 }
 
-/// The parts of the name at `offset`, such as `schema.table.column`, without their quotes.
-/// Quoted names with spaces or dots inside are not recognised.
+/// The parts of the name at `offset`, such as `schema.table.column`, up to the one at the offset.
+/// Each is as written, quotes included, so that the database reads it as it would in a statement.
 pub(super) fn name_at(text: &Rope, offset: usize) -> Vec<String> {
-    let part = |c: char| is_name(c) || matches!(c, '.' | '"' | '`' | '[' | ']');
-    let before: usize = text
-        .chars_at(offset)
-        .reversed()
-        .take_while(|c| part(*c))
-        .map(char::len_utf8)
-        .sum();
-    let after: usize = text
-        .chars_at(offset)
-        .take_while(|c| part(*c) && *c != '.')
-        .map(char::len_utf8)
-        .sum();
-    text.slice(offset - before..offset + after)
-        .to_string()
-        .split('.')
-        .map(|p| p.trim_matches(['"', '`', '[', ']']).to_owned())
-        .filter(|p| !p.is_empty())
-        .collect()
+    let row = text.offset_to_point(offset).row;
+    let start = text.line_start_offset(row);
+    let line = text.slice(start..text.line_end_offset(row)).to_string();
+    names_at(&line, offset - start)
+}
+
+fn names_at(line: &str, offset: usize) -> Vec<String> {
+    let mut chars = line.char_indices().peekable();
+    let mut parts: Vec<String> = Vec::new();
+    let mut found = Vec::new();
+    // whether the last thing read was a dot after a part, so that the next one goes on the name
+    let mut dotted = false;
+    while let Some((from, c)) = chars.next() {
+        let mut to = from + c.len_utf8();
+        if c == '.' && !parts.is_empty() && !dotted {
+            dotted = true;
+            continue;
+        }
+        if c == '"' {
+            let mut closed = false;
+            while let Some((at, c)) = chars.next() {
+                to = at + c.len_utf8();
+                // a doubled quote stands for one inside the name
+                if c == '"' && chars.next_if(|(_, c)| *c == '"').is_none() {
+                    closed = true;
+                    break;
+                }
+            }
+            if !closed {
+                break;
+            }
+        } else if is_name(c) && !c.is_numeric() {
+            while let Some((at, c)) = chars.next_if(|(_, c)| is_name(*c) || *c == '$') {
+                to = at + c.len_utf8();
+            }
+        } else {
+            (parts, dotted) = (Vec::new(), false);
+            continue;
+        }
+        if !dotted {
+            parts.clear();
+        }
+        parts.push(line[from..to].to_owned());
+        dotted = false;
+        if found.is_empty() && (from..=to).contains(&offset) {
+            found.clone_from(&parts);
+        }
+    }
+    found
 }
 
 pub(super) fn provider(provider: Provider) -> Rc<dyn CompletionProvider> {
     Rc::new(provider)
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::names_at;
+
+    #[test]
+    fn a_name_is_read_with_its_quotes() {
+        let line = "select o.id from \"My schema\".\"a.\"\"b\" o, s.t where x = 1";
+        let at = |word: &str| names_at(line, line.find(word).expect("in the line"));
+        assert_eq!(at("id"), ["o", "id"]);
+        assert_eq!(at("o.id"), ["o"]);
+        assert_eq!(at("schema"), ["\"My schema\""]);
+        assert_eq!(at("b\" o"), ["\"My schema\"", "\"a.\"\"b\""]);
+        assert_eq!(at("t where"), ["s", "t"]);
+        assert!(at("= 1").is_empty() && at("1").is_empty());
+    }
 }

@@ -13,6 +13,7 @@ use bobr_ui::grid::Place;
 use bobr_ui::layout::{self, MainWindow, Source, commands, data::Data};
 use bobr_ui::results::{self, panels::Area};
 use gpui_kit::Focusable as _;
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{Action, AnyWindowHandle, Entity, TestAppContext, px, size};
@@ -148,6 +149,54 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
         })
         .unwrap()
     };
+    // F4 opens what the name under the cursor means, a table here
+    script(
+        cx,
+        window,
+        "create schema if not exists \"F4 test\";\n\
+                        create table if not exists \"F4 test\".\"a.b\"(id int)",
+    );
+    cx.simulate_keystrokes(window, "secondary-a");
+    cx.simulate_input(window, "select * from \"F4 test\".\"a.b\"");
+    press(cx, window, "escape");
+    press(cx, window, "left");
+    press(cx, window, "f4");
+    let opened = cx.update(|cx| main.read(cx).shown_objects(cx).pop());
+    let opened = opened.expect("the window of the table");
+    assert_eq!(
+        (opened.schema.as_str(), opened.name.as_str()),
+        ("F4 test", "a.b")
+    );
+
+    // and the other kinds of what a name can mean
+    let active = cx
+        .update(|cx| connection::active(cx))
+        .expect("a connection");
+    let found = |parts: &[&str]| {
+        let parts: Vec<String> = parts.iter().map(|part| (*part).to_owned()).collect();
+        bobr_providers::pg::find_object(&active.worker, active.session, &parts, TIMEOUT)
+            .expect("an answer")
+            .map(|(kind, schema, name)| format!("{kind:?} {schema}.{name}"))
+    };
+    let is = |parts: &[&str], expected: &str| {
+        assert_eq!(found(parts).as_deref(), Some(expected), "{parts:?}");
+    };
+    is(&["\"F4 test\""], "Schema .F4 test");
+    is(&["\"F4 test\"", "\"a.b\"", "id"], "Table F4 test.a.b");
+    is(&["pg_catalog", "PG_CLASS"], "Table pg_catalog.pg_class");
+    is(&["pg_views"], "View pg_catalog.pg_views");
+    is(&["version"], "Procedure pg_catalog.version");
+    is(&["sum"], "Aggregate pg_catalog.sum");
+    assert_eq!(found(&["no_such_thing"]), None);
+    assert_eq!(found(&["o", "id"]), None);
+
+    // back to the script, whose tab the window of the object took the place of
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| main.open(Source::New(1), window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+
     press(cx, window, "alt-t");
     assert!(in_result(cx));
     press(cx, window, "alt-t");

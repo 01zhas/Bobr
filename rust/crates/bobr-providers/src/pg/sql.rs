@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use bobr_catalog::ObjectKind;
 use bobr_core::{Error, ErrorCode};
 use bobr_jdbc::supervisor::{Session, Supervisor};
 
@@ -44,6 +45,64 @@ pub fn search_path(
         .iter()
         .filter_map(|row| rows::text(row.first()?))
         .collect())
+}
+
+/// The object which a name written in a statement means to the session: a relation, a function
+/// or a schema. `parts` are as written, up to the one which was asked about.
+pub fn find_object(
+    worker: &Supervisor,
+    session: Session,
+    parts: &[String],
+    timeout: Duration,
+) -> Result<Option<(ObjectKind, String, String)>, Error> {
+    // A name may end with a column, and no server takes a name with a database before it
+    let end = parts.len();
+    let windows = [
+        (end.saturating_sub(2), end),
+        (end.saturating_sub(3), end.saturating_sub(1)),
+    ];
+    for (from, to) in windows {
+        if from == to {
+            continue;
+        }
+        let name = literal(&parts[from..to].join("."));
+        let sql = format!(
+            "select c.relkind::text, n.nspname, c.relname from pg_catalog.pg_class c \
+             join pg_catalog.pg_namespace n on n.oid = c.relnamespace \
+             where c.oid = pg_catalog.to_regclass({name}) \
+             union all select case p.prokind when 'a' then 'a' else 'F' end, n.nspname, \
+             p.proname from pg_catalog.pg_proc p \
+             join pg_catalog.pg_namespace n on n.oid = p.pronamespace, \
+             pg_catalog.parse_ident({name}) i where p.proname = i[pg_catalog.array_length(i, 1)] \
+             and case pg_catalog.array_length(i, 1) when 1 then \
+             pg_catalog.pg_function_is_visible(p.oid) else n.nspname = i[1] end \
+             union all select 's', '', nspname from pg_catalog.pg_namespace \
+             where oid = pg_catalog.to_regnamespace(case \
+             pg_catalog.array_length(pg_catalog.parse_ident({name}), 1) when 1 then {name} end) \
+             limit 1"
+        );
+        let found = run(worker, session, sql, timeout)?;
+        let Some(row) = found.rows.first() else {
+            continue;
+        };
+        let text = |at: usize| row.get(at).and_then(rows::text);
+        let (Some(kind), Some(schema), Some(name)) = (text(0), text(1), text(2)) else {
+            continue;
+        };
+        let kind = match kind.as_str() {
+            "r" | "p" => ObjectKind::Table,
+            "f" => ObjectKind::ForeignTable,
+            "v" | "m" => ObjectKind::View,
+            "S" => ObjectKind::Sequence,
+            "F" => ObjectKind::Procedure,
+            "a" => ObjectKind::Aggregate,
+            "s" => ObjectKind::Schema,
+            // indexes and composite types have no window of their own here
+            _ => continue,
+        };
+        return Ok(Some((kind, schema, name)));
+    }
+    Ok(None)
 }
 
 pub fn set_search_path(

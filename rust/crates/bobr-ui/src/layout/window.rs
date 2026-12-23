@@ -931,6 +931,14 @@ impl MainWindow {
         });
     }
 
+    /// The database objects whose properties windows are open.
+    pub fn shown_objects(&self, cx: &App) -> Vec<ObjectRef> {
+        let panels = self.objects.iter().filter_map(WeakEntity::upgrade);
+        panels
+            .filter_map(|panel| Some(panel.read(cx).view()?.read(cx).object().clone()))
+            .collect()
+    }
+
     /// Shows the properties window of a database object, opening one if there is none.
     pub fn open_object(
         &mut self,
