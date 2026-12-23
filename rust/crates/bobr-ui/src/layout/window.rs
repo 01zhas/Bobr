@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,7 +32,10 @@ use super::status::status_line;
 use super::toolbar::{Session, toolbar};
 use super::value::ValuePanel;
 use crate::admin::{AdminPanel, PgAdmin};
-use crate::dashboard::{Choice as Dashboards, view::DashboardPanel};
+use crate::dashboard::{
+    Sets as Dashboards,
+    view::{DashboardPanel, Place},
+};
 use crate::debug::{DebugPanel, PgDebug};
 use crate::erd;
 use crate::git::GitView;
@@ -141,7 +144,7 @@ impl MainWindow {
                         this.show_tool(&project, &id, database, kind, window, cx)
                     }
                     Request::Dashboard { project, id } => {
-                        this.show_dashboard(&project, &id, window, cx)
+                        this.show_dashboard(&project, &id, None, window, cx)
                     }
                     Request::Debug(object) => this.show_debugger(object, window, cx),
                     Request::Sessions { project, id } => {
@@ -442,6 +445,22 @@ impl MainWindow {
 
     /// Shows the editor of `source`, opening one if there is none.
     pub fn open(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        // a saved set of dashboards is a file of the project which is no text to edit
+        if let Source::Script { project, path } = &source
+            && Path::new(path)
+                .extension()
+                .is_some_and(|e| e == crate::dashboard::EXTENSION)
+        {
+            let file = Self::data(cx)
+                .root()
+                .join("workspace/projects")
+                .join(project)
+                .join(path);
+            return match crate::dashboard::view::read_file(&file) {
+                Ok((id, _)) => self.show_dashboard(project, &id, Some(file), window, cx),
+                Err(error) => self.report(format!("{path}: {error}"), window, cx),
+            };
+        }
         let open = Self::editors(cx)
             .into_iter()
             .find(|editor| editor.read(cx).source == source);
@@ -464,19 +483,37 @@ impl MainWindow {
         &mut self,
         project: &str,
         id: &str,
+        file: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(active) = Self::open_postgresql(project, id, cx) else {
+            // a saved set names its connection, which the user has not opened
+            if file.is_some() {
+                self.report(tr("objects.disconnected"), window, cx);
+            }
             return;
         };
         let generation = active.generation;
+        let place = match file {
+            Some(file) => Place::File(file),
+            None => Place::Connection(format!("{project}/{id}")),
+        };
+        let folder = Self::data(cx)
+            .root()
+            .join("workspace/projects")
+            .join(project)
+            .join("Dashboards");
+        let id = id.to_owned();
         self.dashboards.retain(|panel| panel.upgrade().is_some());
         let open = self
             .dashboards
             .iter()
             .filter_map(WeakEntity::upgrade)
-            .find(|panel| panel.read(cx).generation() == Some(generation));
+            .find(|panel| {
+                let panel = panel.read(cx);
+                panel.generation() == Some(generation) && *panel.place() == place
+            });
         if let Some(panel) = open {
             self.select_panel(panel_handle(panel), window, cx);
             return;
@@ -497,7 +534,11 @@ impl MainWindow {
                             .rows(sql.to_owned())
                             .map_err(|error| error.to_string())
                     });
-                    let panel = cx.new(|cx| DashboardPanel::new(load, generation, cx));
+                    let panel = cx.new(|cx| {
+                        let mut panel = DashboardPanel::new(load, generation, place, cx);
+                        panel.saves_to(folder, id);
+                        panel
+                    });
                     this.dashboards.push(panel.downgrade());
                     let view = panel_handle(panel);
                     this.area.update(cx, |area, cx| {
