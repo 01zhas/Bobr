@@ -423,3 +423,99 @@ fn the_value_panel_gets_the_cell_under_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(shown(cx, place(1, 0)), Some((false, b"1".to_vec())));
     assert_eq!(shown(cx, place(0, 2)), Some((true, Vec::new())));
 }
+
+mod arrange {
+    use bobr_data::{Table, Value};
+    use bobr_ui::grid::{Grid, Place};
+
+    fn grid() -> Grid {
+        let mut table = Table::new(3, usize::MAX);
+        let row = |a: i64, b: &str| vec![Value::Int(a), Value::Text(b.to_owned()), Value::Null];
+        assert!(
+            table
+                .append(vec![row(1, "x"), row(2, "y"), row(3, "z")])
+                .is_ok()
+        );
+        Grid::new(table, ["a", "b", "c"].map(str::to_owned).to_vec())
+    }
+
+    fn at(grid: &Grid, row: usize, column: usize) -> Option<String> {
+        let (id, column) = grid.cell(Place { row, column })?;
+        let value = grid.table.row(id)?.swap_remove(column);
+        value.text().map(|text| text.to_string())
+    }
+
+    #[test]
+    fn whole_rows_and_columns() {
+        let mut grid = grid();
+        grid.select(Place { row: 1, column: 1 });
+        grid.select_rows();
+        assert_eq!(grid.selected_cells().len(), 3);
+        assert_eq!(grid.row_numbers(), "2");
+        grid.select(Place { row: 1, column: 1 });
+        grid.select_columns();
+        assert_eq!(grid.selected_cells().len(), 3);
+        assert_eq!(grid.column_names(), "b");
+        assert_eq!(grid.row_numbers(), "1\n2\n3");
+    }
+
+    #[test]
+    fn columns_move_hide_and_pin() {
+        let mut grid = grid();
+        grid.select(Place { row: 0, column: 0 });
+        grid.move_column(true);
+        assert_eq!(grid.columns.visible(), [1, 0, 2]);
+        grid.pin_columns(true);
+        assert_eq!(grid.columns.pinned(), 2);
+        grid.hide_empty();
+        assert_eq!(grid.columns.visible(), [1, 0]);
+        grid.hide_columns();
+        assert_eq!(grid.columns.visible(), [1]);
+        // the last one stays
+        grid.select(Place { row: 0, column: 0 });
+        grid.hide_columns();
+        assert_eq!(grid.columns.visible(), [1]);
+        grid.columns.show_all();
+        assert_eq!(grid.columns.visible(), [1, 0, 2]);
+        assert_eq!(grid.text_width(1, 10), 1);
+    }
+
+    #[test]
+    fn rows_above_and_values_of_neighbors() {
+        let mut grid = grid();
+        grid.select(Place { row: 1, column: 1 });
+        assert!(grid.add_row_before(true).is_ok());
+        assert_eq!(grid.rows(), 4);
+        assert_eq!(at(&grid, 1, 1), Some("y".to_owned()));
+        assert_eq!(at(&grid, 2, 1), Some("y".to_owned()));
+        grid.undo();
+        assert_eq!(grid.rows(), 3);
+
+        grid.select(Place { row: 1, column: 1 });
+        grid.copy_from_neighbor(false);
+        assert_eq!(at(&grid, 1, 1), Some("x".to_owned()));
+        grid.copy_from_neighbor(true);
+        assert_eq!(at(&grid, 1, 1), Some("z".to_owned()));
+    }
+
+    #[test]
+    fn paste_fills_from_the_selection_as_one_step() {
+        let mut grid = grid();
+        grid.select(Place { row: 1, column: 0 });
+        assert!(grid.paste("10\tten\r\n20\ttwenty\n30\tlost\n").is_ok());
+        assert_eq!(at(&grid, 1, 0), Some("10".to_owned()));
+        assert_eq!(at(&grid, 2, 1), Some("twenty".to_owned()));
+        assert_eq!(grid.rows(), 3);
+        grid.undo();
+        assert_eq!(at(&grid, 2, 1), Some("z".to_owned()));
+        assert_eq!(at(&grid, 1, 0), Some("2".to_owned()));
+        // one value fills the selection
+        grid.select(Place { row: 0, column: 1 });
+        grid.extend(Place { row: 2, column: 1 });
+        assert!(grid.paste("same").is_ok());
+        assert_eq!(at(&grid, 2, 1), Some("same".to_owned()));
+        // text which is no number is refused
+        grid.select(Place { row: 0, column: 0 });
+        assert!(grid.paste("no").is_err());
+    }
+}

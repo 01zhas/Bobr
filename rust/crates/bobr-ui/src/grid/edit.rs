@@ -152,13 +152,28 @@ impl Grid {
     /// Adds a row under the cursor, empty or a copy of the row there, and selects it.
     pub fn add_row(&mut self, duplicate: bool) -> Result<(), Error> {
         let cursor = self.selection.as_ref().map(|s| s.cursor);
-        let columns = self.columns.names.len();
-        let source = cursor
+        let values = cursor
             .filter(|_| duplicate)
             .and_then(|c| self.table.row(*self.table.order().get(c.row)?));
-        let values = source.map_or_else(
+        let position = cursor.map_or(0, |c| c.row + 1);
+        self.insert_row(position, values)?;
+        self.select(Place {
+            row: position.min(self.rows().saturating_sub(1)),
+            column: cursor.map_or(0, |c| c.column),
+        });
+        Ok(())
+    }
+
+    /// Puts a new row at `position`; without values it is empty.
+    pub(super) fn insert_row(
+        &mut self,
+        position: usize,
+        values: Option<Vec<Value>>,
+    ) -> Result<(), Error> {
+        let columns = self.columns.names.len();
+        // Large values stay with their row
+        let values = values.map_or_else(
             || vec![Value::Null; columns],
-            // Large values stay with their row
             |row| {
                 let kept = |v| match v {
                     Value::Lob(_) => Value::Null,
@@ -167,14 +182,31 @@ impl Grid {
                 row.into_iter().map(kept).collect()
             },
         );
-        let position = cursor.map_or(0, |c| c.row + 1).min(self.rows());
-        let row = self.table.add(position, values)?;
+        let row = self.table.add(position.min(self.rows()), values)?;
         self.undo.push(Step::Added(row));
-        self.select(Place {
-            row: position,
-            column: cursor.map_or(0, |c| c.column),
-        });
         Ok(())
+    }
+
+    /// Puts several values into cells as one step which can be taken back. Cells which cannot
+    /// be changed stay.
+    pub(super) fn set_values(&mut self, values: Vec<(RowId, usize, Value)>) {
+        let start = self.undo.len();
+        for (row, column, value) in values {
+            if !self.table.is_removed(row)
+                && let Ok(step) = self.change(row, column, value)
+            {
+                self.undo.extend(step);
+            }
+        }
+        self.group_steps(start);
+    }
+
+    /// Makes the steps from `start` on one action of the user.
+    pub(super) fn group_steps(&mut self, start: usize) {
+        if self.undo.len() > start + 1 {
+            let steps = self.undo.split_off(start);
+            self.undo.push(Step::Group(steps));
+        }
     }
 
     /// Marks the selected rows as removed; new ones go away at once.

@@ -4,6 +4,7 @@
 //! The view changes only the loaded rows. Whatever needs the database is asked of the owner with
 //! a [`ResultsEvent`].
 
+pub mod modes;
 pub mod panels;
 mod settings;
 mod transform;
@@ -201,6 +202,7 @@ pub struct ResultsView {
     panels: HashMap<&'static str, AnyView>,
     side: HashMap<&'static str, SideQuery>,
     split: Entity<ResizableState>,
+    modes: modes::Modes,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -265,6 +267,7 @@ impl ResultsView {
             panels: HashMap::new(),
             side: HashMap::new(),
             split,
+            modes: Default::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -1119,7 +1122,11 @@ impl Render for ResultsView {
             .child(filters)
             .children(self.hints_view(cx))
             .children(self.settings_view(cx))
+            .children(self.bar_view(cx))
             .child(match &self.grid {
+                _ if self.modes.presentation != modes::Presentation::Grid => self
+                    .mode_view(cx)
+                    .unwrap_or_else(|| div().into_any_element()),
                 Some(grid) => {
                     let view = cx.weak_entity();
                     div()
@@ -1129,7 +1136,8 @@ impl Render for ResultsView {
                         .child(grid.clone())
                         .context_menu(move |menu, window, cx| {
                             let menu = generate_menu(menu, view.clone(), window, cx);
-                            transform::menu(menu, view.clone(), window, cx)
+                            let menu = transform::menu(menu, view.clone(), window, cx);
+                            modes::menu(menu, view.clone(), window, cx)
                         })
                         .into_any_element()
                 }
@@ -1149,9 +1157,12 @@ impl Render for ResultsView {
                 .into_any_element(),
             None => table.into_any_element(),
         };
-        h_flex()
+        Self::mode_actions(h_flex(), cx)
             .id(PANEL)
-            .track_focus(&self.focus)
+            .when(
+                self.modes.presentation == modes::Presentation::Grid,
+                |panel| panel.track_focus(&self.focus),
+            )
             .size_full()
             .items_stretch()
             .child(div().flex_1().min_w_0().child(body))

@@ -11,7 +11,7 @@ use bobr_ui::layout::value::ValuePanel;
 use bobr_ui::results::panels::{Area, Rows};
 use bobr_ui::results::{ResultsEvent, ResultsView, condition, hints, value_condition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, Entity, Focusable as _, TestAppContext, px, size};
 
 #[test]
 fn conditions_of_columns() {
@@ -350,4 +350,77 @@ fn a_result_which_is_not_all_loaded_is_ordered_by_the_database(cx: &mut TestAppC
         assert_eq!(results.read(cx).order_by(), "");
     })
     .unwrap();
+}
+
+fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &str) {
+    cx.simulate_keystrokes(window, keys);
+    cx.run_until_parked();
+}
+
+fn cursor(cx: &mut TestAppContext, grid: &Entity<GridView>) -> (usize, usize) {
+    cx.update(|cx| {
+        let grid = &grid.read(cx).state.read(cx).delegate().grid;
+        let cursor = grid.selection.as_ref().expect("a selection").cursor;
+        (cursor.row, cursor.column)
+    })
+}
+
+#[gpui_kit::test]
+fn record_and_text_views_by_their_keys(cx: &mut TestAppContext) {
+    use bobr_ui::results::modes::Presentation;
+    let (window, results, _) = open(cx);
+    let grid = show(cx, window, &results);
+    cx.update_window(window, |_, window, cx| {
+        grid.update(cx, |view, cx| {
+            view.state
+                .update(cx, |state, cx| state.focus_handle(cx).focus(window, cx));
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let shown = |cx: &mut TestAppContext| cx.update(|cx| results.read(cx).presentation());
+
+    press(cx, window, "tab");
+    assert!(shown(cx) == Presentation::Record);
+    assert_eq!(cursor(cx, &grid), (0, 0));
+    press(cx, window, "down right");
+    assert_eq!(cursor(cx, &grid), (1, 1));
+    press(cx, window, "tab");
+    assert!(shown(cx) == Presentation::Grid);
+    press(cx, window, "ctrl-`");
+    assert!(shown(cx) == Presentation::Text);
+    press(cx, window, "ctrl-`");
+    assert!(shown(cx) == Presentation::Grid);
+}
+
+#[gpui_kit::test]
+fn going_finding_and_copying_as(cx: &mut TestAppContext) {
+    use bobr_transfer::formats::Kind;
+    use bobr_ui::results::modes::{Ask, copy_as, destination};
+    let (window, results, _) = open(cx);
+    let grid = show(cx, window, &results);
+    cx.update(|cx| {
+        let data = &grid.read(cx).state.read(cx).delegate().grid;
+        let place = |ask, text| destination(data, ask, text).map(|p| (p.row, p.column));
+        assert_eq!(place(Ask::Row, "2"), Some((1, 0)));
+        assert_eq!(place(Ask::Row, "99"), Some((1, 0)));
+        assert_eq!(place(Ask::Row, "x"), None);
+        assert_eq!(place(Ask::Column, "TEX"), Some((0, 1)));
+        assert_eq!(place(Ask::Column, "none"), None);
+        assert_eq!(place(Ask::Find, "one"), Some((1, 1)));
+        let json = copy_as(data, Kind::Json).expect("json");
+        assert!(
+            json.contains("\"two\"") && json.contains("\"one\""),
+            "{json}"
+        );
+    });
+    cx.update_window(window, |_, window, cx| {
+        results.update(cx, |view, cx| {
+            view.ask_for(Ask::Find, window, cx);
+            view.answer_bar("one", window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cursor(cx, &grid), (1, 1));
 }

@@ -4,6 +4,7 @@
 //! runs a query. When the user scrolls to the end of a result which has more rows, it says
 //! [`GridEvent::NeedRows`].
 
+mod arrange;
 mod edit;
 mod format;
 mod model;
@@ -57,7 +58,26 @@ actions!(
         DeleteRows,
         ResetCells,
         Undo,
-        Revert
+        Revert,
+        AddRowBefore,
+        DuplicateRowBefore,
+        CopyFromAbove,
+        CopyFromBelow,
+        Paste,
+        SelectRows,
+        SelectColumns,
+        MoveColumnLeft,
+        MoveColumnRight,
+        HideColumns,
+        ShowColumns,
+        HideEmptyColumns,
+        PinColumns,
+        UnpinColumns,
+        FitColumns,
+        CopyColumnNames,
+        CopyRowNumbers,
+        ZoomIn,
+        ZoomOut
     ]
 );
 
@@ -66,6 +86,14 @@ const CONTEXT: &str = "Grid";
 const PAGE_ROWS: isize = 20;
 const COLUMN_WIDTH: f32 = 120.;
 const DIGIT_WIDTH: f32 = 8.;
+/// The text of a cell without zoom.
+const FONT_SIZE: f32 = 14.;
+/// One step of zooming, and how far it goes either way.
+const ZOOM_STEP: f32 = 0.1;
+const ZOOM_LIMITS: (f32, f32) = (0.7, 2.0);
+/// Rows which are read to fit the width of a column, and the widest it becomes.
+const FIT_ROWS: usize = 1000;
+const FIT_WIDTH: f32 = 600.;
 
 /// Binds the keys of the grid. They go before those of the table of GPUI Kit, which would
 /// select whole rows.
@@ -100,6 +128,20 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", ResetCells, context),
         KeyBinding::new(primary!("z"), Undo, context),
         KeyBinding::new(primary!("r"), Revert, context),
+        KeyBinding::new("shift-alt-insert", AddRowBefore, context),
+        KeyBinding::new(primary!("shift-alt-insert"), DuplicateRowBefore, context),
+        KeyBinding::new(primary!("d"), CopyFromAbove, context),
+        KeyBinding::new(primary!("alt-d"), CopyFromBelow, context),
+        KeyBinding::new(primary!("v"), Paste, context),
+        KeyBinding::new(primary!("alt-r"), SelectRows, context),
+        KeyBinding::new(primary!("alt-c"), SelectColumns, context),
+        KeyBinding::new("alt-shift-left", MoveColumnLeft, context),
+        KeyBinding::new("alt-shift-right", MoveColumnRight, context),
+        KeyBinding::new("alt-shift-h", HideColumns, context),
+        KeyBinding::new("alt-shift-t", ShowColumns, context),
+        KeyBinding::new("alt-shift-c", CopyColumnNames, context),
+        KeyBinding::new("alt-0", ZoomIn, context),
+        KeyBinding::new("alt-9", ZoomOut, context),
         KeyBinding::new("escape", CancelEdit, Some("Grid > DataTable > Input")),
     ]);
 }
@@ -179,6 +221,8 @@ pub struct GridDelegate {
     striped: (u64, Vec<bool>),
     /// Grows with each change of rows or columns.
     pub revision: u64,
+    /// How much larger or smaller than usual the cells are.
+    pub zoom: f32,
     /// Cells built so far, to check that only those in the window are.
     pub built: usize,
     need_rows: bool,
@@ -246,6 +290,7 @@ impl TableDelegate for GridDelegate {
         };
         let name = self.grid.columns.names[column].clone();
         let width = self.widths.get(column).copied().unwrap_or(px(COLUMN_WIDTH));
+        let width = width * self.zoom;
         let sort = match self.sorted {
             Some((by, false)) if by == column => ColumnSort::Ascending,
             Some((by, true)) if by == column => ColumnSort::Descending,
@@ -313,6 +358,7 @@ impl TableDelegate for GridDelegate {
             labels.get(&key).cloned()
         });
         cell.px_2()
+            .text_size(px(FONT_SIZE * self.zoom))
             .flex()
             .gap_2()
             .items_center()
@@ -439,6 +485,7 @@ impl GridView {
             colors: Vec::new(),
             stripes: None,
             striped: (0, Vec::new()),
+            zoom: 1.,
             built: 0,
             revision: 0,
             need_rows: false,
@@ -457,7 +504,7 @@ impl GridView {
                     delegate.widths.resize(columns, px(COLUMN_WIDTH));
                     for (col_ix, width) in widths.iter().enumerate() {
                         if let Some(column) = delegate.column_at(col_ix) {
-                            delegate.widths[column] = *width;
+                            delegate.widths[column] = *width / delegate.zoom;
                         }
                     }
                 });
@@ -500,7 +547,13 @@ impl GridView {
         });
     }
 
-    fn step(&mut self, rows: isize, columns: isize, extend: bool, cx: &mut Context<Self>) {
+    pub(crate) fn step(
+        &mut self,
+        rows: isize,
+        columns: isize,
+        extend: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.state.update(cx, |state, cx| {
             let grid = &mut state.delegate_mut().grid;
             let place = grid.neighbor(rows, columns);
@@ -572,6 +625,55 @@ impl GridView {
         let set = self.update(cx, |delegate| delegate.grid.set_text(row, column, text));
         if let Err(error) = set {
             cx.emit(GridEvent::EditRefused(error.to_string()));
+        }
+    }
+
+    /// Changes what is shown: columns and selection, not values.
+    pub fn arrange(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Grid)) {
+        self.update(cx, |delegate| {
+            delegate.editor = None;
+            change(&mut delegate.grid);
+        });
+    }
+
+    pub fn fit_columns(&mut self, cx: &mut Context<Self>) {
+        self.update(cx, |delegate| {
+            let grid = &delegate.grid;
+            delegate
+                .widths
+                .resize(grid.columns.names.len(), px(COLUMN_WIDTH));
+            for column in grid.columns.visible() {
+                let chars = grid.text_width(column, FIT_ROWS) as f32;
+                delegate.widths[column] = px((chars * DIGIT_WIDTH + 24.).min(FIT_WIDTH));
+            }
+        });
+    }
+
+    fn zoom(&mut self, by: f32, cx: &mut Context<Self>) {
+        self.update(cx, |delegate| {
+            delegate.zoom = (delegate.zoom + by).clamp(ZOOM_LIMITS.0, ZOOM_LIMITS.1);
+        });
+    }
+
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let mut refused = None;
+        self.change(cx, |grid| refused = grid.paste(&text).err());
+        if let Some(error) = refused {
+            cx.emit(GridEvent::EditRefused(error.to_string()));
+        }
+    }
+
+    /// Puts text which names what is selected on the clipboard.
+    fn copy_names(&mut self, text: impl FnOnce(&Grid) -> String, cx: &mut Context<Self>) {
+        if Policy::of(cx).copy {
+            return;
+        }
+        let text = text(&self.state.read(cx).delegate().grid);
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
@@ -653,6 +755,53 @@ impl Render for GridView {
         }))
         .on_action(cx.listener(|this, _: &Undo, _, cx| this.change(cx, Grid::undo)))
         .on_action(cx.listener(|this, _: &Revert, _, cx| this.change(cx, Grid::revert)))
+        .on_action(cx.listener(|this, _: &AddRowBefore, _, cx| {
+            this.change(cx, |grid| drop(grid.add_row_before(false)));
+        }))
+        .on_action(cx.listener(|this, _: &DuplicateRowBefore, _, cx| {
+            this.change(cx, |grid| drop(grid.add_row_before(true)));
+        }))
+        .on_action(cx.listener(|this, _: &CopyFromAbove, _, cx| {
+            this.change(cx, |grid| grid.copy_from_neighbor(false));
+        }))
+        .on_action(cx.listener(|this, _: &CopyFromBelow, _, cx| {
+            this.change(cx, |grid| grid.copy_from_neighbor(true));
+        }))
+        .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+        .on_action(cx.listener(|this, _: &SelectRows, _, cx| this.arrange(cx, Grid::select_rows)))
+        .on_action(cx.listener(|this, _: &SelectColumns, _, cx| {
+            this.arrange(cx, Grid::select_columns);
+        }))
+        .on_action(cx.listener(|this, _: &MoveColumnLeft, _, cx| {
+            this.arrange(cx, |grid| grid.move_column(false));
+        }))
+        .on_action(cx.listener(|this, _: &MoveColumnRight, _, cx| {
+            this.arrange(cx, |grid| grid.move_column(true));
+        }))
+        .on_action(cx.listener(|this, _: &HideColumns, _, cx| {
+            this.arrange(cx, Grid::hide_columns);
+        }))
+        .on_action(cx.listener(|this, _: &ShowColumns, _, cx| {
+            this.arrange(cx, |grid| grid.columns.show_all());
+        }))
+        .on_action(cx.listener(|this, _: &HideEmptyColumns, _, cx| {
+            this.arrange(cx, Grid::hide_empty);
+        }))
+        .on_action(cx.listener(|this, _: &PinColumns, _, cx| {
+            this.arrange(cx, |grid| grid.pin_columns(true));
+        }))
+        .on_action(cx.listener(|this, _: &UnpinColumns, _, cx| {
+            this.arrange(cx, |grid| grid.pin_columns(false));
+        }))
+        .on_action(cx.listener(|this, _: &FitColumns, _, cx| this.fit_columns(cx)))
+        .on_action(cx.listener(|this, _: &CopyColumnNames, _, cx| {
+            this.copy_names(Grid::column_names, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CopyRowNumbers, _, cx| {
+            this.copy_names(Grid::row_numbers, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(ZOOM_STEP, cx)))
+        .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(-ZOOM_STEP, cx)))
         .child(DataTable::new(&self.state).stripe(true))
     }
 }

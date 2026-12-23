@@ -36,5 +36,6 @@ pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     theme::init(cx);
     grid::init(cx);
+    results::modes::init(cx);
     editor::view::bind_keys(cx);
 }
