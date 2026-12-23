@@ -144,6 +144,10 @@ pub struct ImportForm {
     null: Entity<InputState>,
     every: Entity<InputState>,
     delimiter: usize,
+    quote: Entity<InputState>,
+    escape: Entity<InputState>,
+    empty_null: bool,
+    trim: bool,
     encoding: usize,
     header: bool,
     skip: bool,
@@ -174,6 +178,9 @@ impl ImportForm {
         let path = input("");
         let null = input(kept["null"].as_str().unwrap_or_default());
         let every = input(kept["commit_every"].as_str().unwrap_or_default());
+        let quote = input(kept["quote"].as_str().unwrap_or("\""));
+        // none by default: what the export writes comes back as it was
+        let escape = input(kept["escape"].as_str().unwrap_or_default());
         let delimiter = kept["delimiter"].as_str().unwrap_or(",");
         let name = kept["encoding"].as_str().unwrap_or_default();
         Self {
@@ -183,6 +190,10 @@ impl ImportForm {
             path,
             null,
             every,
+            quote,
+            escape,
+            empty_null: kept["empty_null"].as_bool().unwrap_or(false),
+            trim: kept["trim"].as_bool().unwrap_or(false),
             delimiter: DELIMITERS
                 .iter()
                 .position(|d| d.1 == delimiter)
@@ -234,8 +245,10 @@ impl ImportForm {
             header: self.header,
             null_string: self.null.read(cx).value().to_string(),
             encoding: encoding(ENCODINGS[self.encoding]),
-            // what the export writes comes back as it was
-            escape: String::new(),
+            quote: self.quote.read(cx).value().to_string(),
+            escape: self.escape.read(cx).value().to_string(),
+            empty_string_null: self.empty_null,
+            trim: self.trim,
             ..ImportOptions::default()
         }
     }
@@ -357,6 +370,10 @@ impl ImportForm {
                 "null": job.csv.null_string,
                 "encoding": ENCODINGS[self.encoding],
                 "skip": self.skip,
+                "quote": job.csv.quote,
+                "escape": job.csv.escape,
+                "empty_null": self.empty_null,
+                "trim": self.trim,
                 "commit_every": every,
             }),
         );
@@ -490,6 +507,24 @@ impl Render for ImportForm {
                 this.header = *checked;
                 this.read(cx);
             }));
+        let flag = |id: &'static str, key: &str, on: bool, of: fn(&mut Self) -> &mut bool| {
+            Checkbox::new(id)
+                .label(tr(key))
+                .checked(on)
+                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                    *of(this) = *checked;
+                    this.read(cx);
+                }))
+        };
+        let empty_null = flag(
+            "empty-null",
+            "transfer.empty_null",
+            self.empty_null,
+            |t: &mut Self| &mut t.empty_null,
+        );
+        let trim = flag("trim", "transfer.trim", self.trim, |t: &mut Self| {
+            &mut t.trim
+        });
         let target = format!(
             "{} {}.{}",
             tr("transfer.target"),
@@ -503,7 +538,14 @@ impl Render for ImportForm {
                 .child(row(tr("transfer.delimiter"), delimiter))
                 .child(row(tr("transfer.encoding"), encoding))
                 .child(row(tr("transfer.null"), Input::new(&self.null)))
-                .child(header),
+                .child(row(
+                    tr("transfer.property.quoteChar"),
+                    Input::new(&self.quote),
+                ))
+                .child(row(tr("transfer.escape"), Input::new(&self.escape)))
+                .child(header)
+                .child(empty_null)
+                .child(trim),
             1 => form.children(self.mapping(cx)),
             _ => form
                 .child(row(tr("transfer.on_error"), on_error))

@@ -13,8 +13,8 @@ use bobr_jdbc::script::{Connection, next_page};
 use bobr_sql::analysis::{Grammar, parse};
 use bobr_sql::ast::{SetExpr, Statement};
 use bobr_sql::script::Outcome;
-use bobr_transfer::csv::{CsvExport, ExportOptions, HeaderPosition, bom};
-use bobr_transfer::formats::{self, Kind};
+use bobr_transfer::csv::{CsvExport, ExportOptions, HeaderPosition, QuoteStrategy, bom};
+use bobr_transfer::formats::{self, Kind, Property};
 use bobr_transfer::{Column, Destination, Format, Options, Source, run};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -354,6 +354,47 @@ fn expand(path: &Path, schema: Option<&str>, table: &str, now: &jiff::ZonedDateT
     path.with_file_name(name)
 }
 
+/// The settings of CSV and TSV, by the ids of CE. An empty delimiter is that of the format.
+const CSV: [Property; 5] = [
+    Property {
+        id: "delimiter",
+        default: "",
+        values: &[],
+    },
+    Property {
+        id: "quoteChar",
+        default: "\"",
+        values: &[],
+    },
+    Property {
+        id: "quoteStrategy",
+        default: "disabled",
+        values: &[
+            "disabled",
+            "all",
+            "strings",
+            "allButNumbers",
+            "allIncludingNulls",
+        ],
+    },
+    Property {
+        id: "windowsLineFeed",
+        default: "false",
+        values: &["true", "false"],
+    },
+    Property {
+        id: "escapeFormulas",
+        default: "true",
+        values: &["true", "false"],
+    },
+];
+
+/// All settings of all formats, those of CSV first.
+fn all_properties() -> impl Iterator<Item = &'static Property> {
+    CSV.iter()
+        .chain(Kind::ALL.iter().flat_map(|kind| kind.properties()))
+}
+
 /// `table` or `schema.table` as the two names.
 pub fn split_name(table: &str) -> (Option<&str>, &str) {
     match table.split_once('.') {
@@ -514,7 +555,7 @@ impl ExportForm {
         };
         let table = input(into);
         let mut inputs = BTreeMap::new();
-        for property in Kind::ALL.iter().flat_map(|kind| kind.properties()) {
+        for property in all_properties() {
             if property.values.is_empty() {
                 inputs
                     .entry(property.id)
@@ -573,7 +614,7 @@ impl ExportForm {
             input.update(cx, |input, cx| input.set_value(value, window, cx));
         }
         self.values.clear();
-        for property in Kind::ALL.iter().flat_map(|kind| kind.properties()) {
+        for property in all_properties() {
             let value = kept["properties"][property.id].as_str();
             match self.inputs.get(property.id) {
                 Some(input) => {
@@ -683,6 +724,27 @@ impl ExportForm {
         if self.format == 1 {
             options.delimiter = "\t".to_owned();
         }
+        let value = |id: &str| match self.inputs.get(id) {
+            Some(input) => Some(input.read(cx).value().to_string()),
+            None => self.values.get(id).cloned(),
+        };
+        if let Some(delimiter) = value("delimiter").filter(|d| !d.is_empty()) {
+            options.delimiter = delimiter.replace("\\t", "\t");
+        }
+        if let Some(quote) = value("quoteChar") {
+            options.quote = quote;
+        }
+        options.quote_strategy = match value("quoteStrategy").as_deref() {
+            Some("all") => QuoteStrategy::All,
+            Some("strings") => QuoteStrategy::Strings,
+            Some("allButNumbers") => QuoteStrategy::AllButNumbers,
+            Some("allIncludingNulls") => QuoteStrategy::AllIncludingNulls,
+            _ => QuoteStrategy::Disabled,
+        };
+        if value("windowsLineFeed").as_deref() == Some("true") {
+            options.row_delimiter = "\r\n".to_owned();
+        }
+        options.escape_formulas = value("escapeFormulas").as_deref() != Some("false");
         if !self.header {
             options.header = HeaderPosition::None;
         }
@@ -769,6 +831,22 @@ impl ExportForm {
         let statement = bobr_transfer::database::create_table(schema, name, &taken)
             .map_err(|error| error.to_string())?;
         Ok((statement, taken))
+    }
+
+    /// Sets a setting of the format by its id.
+    pub fn set_property(
+        &mut self,
+        id: &str,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = value.to_owned();
+        match self.inputs.get(id) {
+            Some(input) => input.update(cx, |input, cx| input.set_value(value, window, cx)),
+            None => _ = self.values.insert(id.to_owned(), value),
+        }
+        cx.notify();
     }
 
     /// The text goes to the clipboard instead of a file.
@@ -912,6 +990,11 @@ impl Render for ExportForm {
             }
             State::Editing => {}
         }
+        // made before `flag`, which keeps `cx` borrowed
+        let csv = match kind_of(self.format) {
+            Some(_) => Vec::new(),
+            None => self.properties(&CSV, cx),
+        };
         let this = cx.entity();
         let flag = |id: gpui_kit::SharedString, key: &str, on: bool, set: fn(&mut Self, bool)| {
             Checkbox::new(id)
@@ -1024,8 +1107,9 @@ impl Render for ExportForm {
                     .max_h(gpui_kit::px(320.))
                     .overflow_y_scroll();
                 let settings = match kind_of(self.format) {
-                    Some(kind) => settings.children(self.properties(kind, cx)),
+                    Some(kind) => settings.children(self.properties(kind.properties(), cx)),
                     None => settings
+                        .children(csv)
                         .child(row(tr("transfer.null"), Input::new(&self.null)))
                         .child(flag(
                             "header".into(),
@@ -1119,9 +1203,13 @@ impl Render for ExportForm {
 
 impl ExportForm {
     /// One control for every setting of the format.
-    fn properties(&self, kind: Kind, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+    fn properties(
+        &self,
+        properties: &'static [Property],
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui_kit::AnyElement> {
         let this = cx.entity();
-        kind.properties()
+        properties
             .iter()
             .map(|property| {
                 let id = property.id;
