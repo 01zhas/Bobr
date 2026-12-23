@@ -168,16 +168,18 @@ Rules for both lanes:
 
 ### Stages
 
-Olzhas split the plan on 2026-12-22: the first demo of the new client supports PostgreSQL (stage 1). Its demo is built. On 2026-12-23 Olzhas opened stage 2: «Продолжай этап 2. Другие базы, Ui 1 в 1 и Windows отложи на 2 этап».
+Olzhas split the plan on 2026-12-22: the first demo of the new client supports PostgreSQL (stage 1). Its demo is built. On 2026-12-23 Olzhas opened stage 2 and, correcting an earlier message, put three directions in stage 3: «Я ошибся Продолжай этап 2. Другие базы, Ui 1 в 1 и Windows отложи на 3 этап».
 
-- Stage 1 is every Linear issue with the label `Этап 1`, stage 2 every issue with the label `Этап 2`. Read the labels live; do not keep a copy of the lists.
-- Stage 2 is the other databases, the one-to-one match of the look with DBeaver, Windows, and what these directly need. macOS waits for the last milestone.
-- Order of work: first defects of the stage 1 demo and free stage 1 issues; then free stage 2 issues, first those that bring a `partial` module of `tools/bobr/coverage/map.tsv` to a full port; then the issues with neither label, in the same way. Inside each step take by Linear milestone, priority and number. Take an issue of your lane, or one of the other lane that blocks an issue of your lane. An issue that Olzhas names is still taken.
-- A defect of the stage 1 demo gets the label `Этап 1`. A new issue gets `Этап 2` if it belongs to one of the three directions or a stage 2 issue cannot be finished without it. An old DBeaver defect waits unless it blocks a port or breaks a demo.
-- The one-to-one look is a stage 2 function. Pixel matching and screenshot comparison are acceptance criteria only in the stage 2 look issues (BOBR-195); elsewhere the UI only has to look roughly like DBeaver: the same parts in the same places with the same actions.
-- Linux stays first. Windows is built and checked in the stage 2 issues that cover it; BOBR-187 brings the Windows UI checks of `bobr-ui.yml` back. Other issues are checked on Linux, and once a Windows check runs again, a failure caused by your change is yours to fix. Checks and fixes for macOS are not acceptance criteria until the last milestone. Do not remove existing code for macOS or Windows.
+- The stage of an issue is its Linear label: `Этап 1`, `Этап 2` or `Этап 3`. Read the labels live; do not keep a copy of the lists.
+- Stage 2 is all the other work before the release, built and checked on Linux with PostgreSQL.
+- Stage 3 is the other databases, the one-to-one match of the look with DBeaver, Windows, macOS, and the issues that depend on these.
+- The 1.0 release and the removal of Eclipse (BOBR-142 to 147) depend on stage 3, come after it and have no stage label.
+- Order of work: first defects of the stage 1 demo and free stage 1 issues; then free stage 2 issues, first those that bring a `partial` module of `tools/bobr/coverage/map.tsv` further towards a full port, then by Linear milestone, priority and number. Take an issue of your lane, or one of the other lane that blocks an issue of your lane. Do not take a stage 3 issue until Olzhas opens stage 3 or names that issue.
+- A defect of the stage 1 demo gets the label `Этап 1`. A new issue gets `Этап 2`, or `Этап 3` if it belongs to stage 3. An old DBeaver defect gets no stage label and waits unless it blocks a port or breaks a demo.
+- Until stage 3 the UI only has to look roughly like DBeaver: the same parts in the same places with the same actions. Pixel matching and screenshot comparison are not acceptance criteria, also where an older issue text asks for them; BOBR-195 does that in stage 3.
+- Until stage 3 everything is built and checked on Linux only, and checks or fixes for Windows and macOS are not acceptance criteria. Do not remove existing code for those systems. BOBR-187 brings their UI checks back, `bobr-ui.yml` included.
 - Olzhas decided on 2026-12-22 that the native client runs JDBC in a separate local JVM process (BOBR-68, decision 15 in `docs/bobr/migration.md`), so BOBR-82 and 98 no longer wait for that decision.
-- A progress report to Olzhas gives stage 2 first: issues done (`Done` or `In Review`) of the `Этап 2` issues, and modules ported of the stage 2 modules; then the same numbers of stage 1 while any of it is open. A stage module is a `bundle` row of `tools/bobr/coverage/map.tsv` that names an issue with the stage label. Give their total and how many are ported. For stage 2 a module is needed whole when all its issues, apart from BOBR-142 and 143, are labelled `Этап 1` or `Этап 2`; otherwise it needs only part of it. Give both counts too.
+- A progress report to Olzhas gives stage 2 first: issues done (`Done` or `In Review`) of the `Этап 2` issues, and modules ported of the stage 2 modules; then the same numbers of stage 1 while any of it is open. A stage module is a `bundle` row of `tools/bobr/coverage/map.tsv` that names an issue with the stage label. Give their total and how many are ported. For stage 2 a module is needed whole when all its issues, apart from BOBR-142 and 143, are labelled `Этап 1` or `Этап 2`; otherwise stage 2 needs only part of it. Give both counts too.
 
 ### Parallel agents
 
