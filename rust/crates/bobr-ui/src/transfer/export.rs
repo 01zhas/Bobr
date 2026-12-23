@@ -413,7 +413,13 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
 
 /// The variables of CE in the name of the file: `${table}`, `${timestamp}` and so on. Only the
 /// name is expanded, not the folders.
-fn expand(path: &Path, schema: Option<&str>, table: &str, now: &jiff::ZonedDateTime) -> PathBuf {
+fn expand(
+    path: &Path,
+    schema: Option<&str>,
+    table: &str,
+    variables: &[(&str, String)],
+    now: &jiff::ZonedDateTime,
+) -> PathBuf {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return path.to_owned();
     };
@@ -434,6 +440,9 @@ fn expand(path: &Path, schema: Option<&str>, table: &str, now: &jiff::ZonedDateT
     let safe = |value: &str| value.replace(['/', '\\'], "_");
     name = name.replace("${table}", &safe(table));
     name = name.replace("${schema}", &safe(schema.unwrap_or_default()));
+    for (variable, value) in variables {
+        name = name.replace(&format!("${{{variable}}}"), &safe(value));
+    }
     path.with_file_name(name)
 }
 
@@ -590,6 +599,8 @@ pub struct ExportForm {
     renames: Entity<InputState>,
     /// Other tables of the schema which are exported in the same run, by name.
     also: Entity<InputState>,
+    /// `datasource`, `catalog` and `project` of the connection, for the name of the file.
+    connection: Vec<(&'static str, String)>,
     load: Load,
     step: usize,
     /// The schema and name of the exported table, for the formats which write them.
@@ -709,6 +720,7 @@ impl ExportForm {
             create: false,
             renames,
             also,
+            connection: Vec::new(),
             load: Load::default(),
             step: 0,
             schema: from.schema,
@@ -1023,6 +1035,22 @@ impl ExportForm {
         cx.notify();
     }
 
+    /// What `${datasource}`, `${catalog}` and `${project}` of the file name stand for.
+    pub fn set_connection(&mut self, datasource: &str, catalog: &str, project: &str) {
+        self.connection = vec![
+            ("datasource", datasource.to_owned()),
+            ("catalog", catalog.to_owned()),
+            ("project", project.to_owned()),
+        ];
+    }
+
+    /// The variables of the file of the table number `index` of this export.
+    fn variables(&self, index: usize) -> Vec<(&'static str, String)> {
+        let mut variables = self.connection.clone();
+        variables.push(("index", index.to_string()));
+        variables
+    }
+
     /// Other tables of the schema, separated by commas.
     pub fn set_also(&mut self, tables: &str, window: &mut Window, cx: &mut Context<Self>) {
         let tables = tables.to_owned();
@@ -1153,16 +1181,18 @@ impl ExportForm {
                     && path.to_string_lossy().contains("${table}") =>
             {
                 also.iter()
-                    .map(|&table| Also {
+                    .zip(2..)
+                    .map(|(&table, index)| Also {
                         table: table.to_owned(),
                         sql: format!("SELECT * FROM {}.{}", quoted(schema), quoted(table)),
-                        path: expand(&path, Some(schema), table, &now),
+                        path: expand(&path, Some(schema), table, &self.variables(index), &now),
                     })
                     .collect()
             }
             _ => return self.finished(tr("transfer.also_needs"), cx),
         };
-        let path = expand(&path, self.schema.as_deref(), &self.name, &now);
+        let variables = self.variables(1);
+        let path = expand(&path, self.schema.as_deref(), &self.name, &variables, &now);
         keep(&self.root, "export", self.settings(cx));
         cx.emit(ExportRequested(ExportJob {
             scope: self.scope,
@@ -1543,7 +1573,7 @@ mod tests {
         let now: jiff::ZonedDateTime = "2026-01-02T03:04:05+00:00[UTC]".parse().unwrap();
         let path = Path::new("/a/${table}/${schema}.${table}_${timestamp}.csv");
         assert_eq!(
-            expand(path, Some("s"), "a/b", &now),
+            expand(path, Some("s"), "a/b", &[("index", "1".to_owned())], &now),
             Path::new("/a/${table}/s.a_b_202601020304.csv")
         );
     }

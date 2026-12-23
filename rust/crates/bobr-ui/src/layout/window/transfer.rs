@@ -322,6 +322,14 @@ impl MainWindow {
         let root = Self::data(cx).root().to_owned();
         let (grid, sql) = (from.grid.clone(), from.sql.clone());
         let form = cx.new(|cx| ExportForm::new(&root, from, window, cx));
+        let mut open = connection::global(cx).read(cx).all().iter();
+        if let Some(active) = open.find(|open| open.generation == generation) {
+            let catalog = database.clone().unwrap_or_else(|| active.database());
+            let (name, project) = (active.name.clone(), active.project.clone());
+            form.update(cx, |form, _| {
+                form.set_connection(&name, &catalog, &project);
+            });
+        }
         cx.subscribe_in(&form, window, move |this, form, event, window, cx| {
             let ExportRequested(job) = event;
             match (job.scope, &sql, &grid) {
