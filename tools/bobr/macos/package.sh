@@ -20,6 +20,7 @@ trap 'rm -rf "$work"' EXIT
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$resources/drivers" "$resources/licenses"
 cp "$root/rust/crates/bobr-ui/target/release/bobr" "$app/Contents/MacOS/bobr"
+cp "$root/rust/crates/bobr-ui/target/release/bobr-cli" "$app/Contents/MacOS/bobr-cli"
 
 code="${DBEAVER_COMMON:-$root/../dbeaver-common}/modules/org.jkiss.utils/src/main/java/org/jkiss/code"
 "$JAVA_HOME/bin/javac" --release 21 -d "$work/classes" "$code/NotNull.java" "$code/Nullable.java" \

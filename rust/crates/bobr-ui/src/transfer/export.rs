@@ -148,6 +148,24 @@ pub struct Query<'a> {
 }
 
 impl<'a> Query<'a> {
+    /// A statement which already ran up to its first page.
+    pub(crate) fn resume(
+        sql: String,
+        columns: Vec<Column>,
+        rows: Vec<Vec<Value>>,
+        open: Option<Execution>,
+        canceled: &'a dyn Fn() -> bool,
+    ) -> Self {
+        Self {
+            sql,
+            columns,
+            json: Vec::new(),
+            page: Some(rows),
+            open,
+            canceled,
+        }
+    }
+
     /// Runs the statement up to its first page.
     pub fn start(
         connection: &mut Connection<'_>,

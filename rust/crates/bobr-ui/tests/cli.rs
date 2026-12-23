@@ -1,0 +1,158 @@
+//! `bobr-cli` as a script of a shell runs it.
+//!
+//! The test with a database needs `JAVA_HOME`, `BOBR_JDBC_WORKER`, `BOBR_JDBC_DRIVERS`,
+//! `BOBR_PG_PORT` and `BOBR_PG_USER`, as `tests/transfer.rs` does.
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+fn cli(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bobr-cli"));
+    command
+        .arg("--data")
+        .arg(root)
+        .args(args)
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn run(root: &Path, args: &[&str], input: &str) -> Output {
+    let mut child = cli(root, args).spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+}
+
+fn data(name: &str, port: &str, user: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("bobr-cli-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("workspace")).unwrap();
+    let state = serde_json::json!({"version": 1, "projects": {"General": {"profiles": {
+        "p1": {"name": "local", "driver": "postgres-jdbc", "configuration": {
+            "host": "127.0.0.1", "port": port, "database": "postgres", "user": user,
+        }},
+    }}}});
+    fs::write(root.join("workspace/state.json"), state.to_string()).unwrap();
+    root
+}
+
+#[test]
+fn what_needs_no_database() {
+    let root = data("local", "1", "nobody");
+    let help = run(&root, &["help"], "");
+    assert!(help.status.success());
+    assert!(text(&help.stdout).contains("Exit codes"));
+    let listed = run(&root, &["connections"], "");
+    assert_eq!(text(&listed.stdout), "General\tlocal\tpostgres-jdbc\n");
+
+    let code = |args: &[&str]| run(&root, args, "").status.code();
+    assert_eq!(code(&["run", "-c", "other", "-e", "SELECT 1"]), Some(3));
+    assert_eq!(code(&["run", "-e", "SELECT 1"]), Some(2));
+    assert_eq!(
+        code(&["run", "-c", "local", "--format", "pdf", "-e", "SELECT 1"]),
+        Some(2)
+    );
+    // a password which is given anyway is not said back
+    let refused = run(&root, &["run", "-c", "local", "--password=hidden-word"], "");
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(!text(&refused.stderr).contains("hidden-word"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "needs PostgreSQL and the JDBC worker"]
+fn a_script_of_a_file_and_of_the_input_is_written_as_csv() {
+    let port = std::env::var("BOBR_PG_PORT").unwrap_or_else(|_| "5432".into());
+    let user = std::env::var("BOBR_PG_USER").expect("BOBR_PG_USER");
+    let root = data("live", &port, &user);
+    let script = "SELECT n AS id, 'a,' || n AS name FROM generate_series(1, 2) n;";
+    let reference = "\"id\",\"name\"\n1,\"a,1\"\n2,\"a,2\"\n";
+
+    let piped = run(&root, &["run", "-c", "local"], script);
+    assert!(piped.status.success(), "{}", text(&piped.stderr));
+    assert_eq!(text(&piped.stdout), reference);
+
+    let file = root.join("script.sql");
+    let out = root.join("out.csv");
+    fs::write(&file, format!("{script}\nSELECT 3 AS x;")).unwrap();
+    let (file, out_name) = (file.to_str().unwrap(), out.to_str().unwrap());
+    let args = ["run", "-c", "p1", "-f", file, "-o", out_name];
+    let written = run(&root, &args, "");
+    assert!(written.status.success(), "{}", text(&written.stderr));
+    assert_eq!(text(&fs::read(&out).unwrap()), reference);
+    assert_eq!(
+        text(&fs::read(root.join("out_2.csv")).unwrap()),
+        "\"x\"\n3\n"
+    );
+    // a file which exists stays as it is
+    assert_eq!(run(&root, &args, "").status.code(), Some(6));
+
+    // more rows than one page
+    let many = run(
+        &root,
+        &[
+            "run",
+            "-c",
+            "local",
+            "-e",
+            "SELECT generate_series(1, 2500)",
+        ],
+        "",
+    );
+    assert_eq!(text(&many.stdout).lines().count(), 2501);
+
+    let failed = run(&root, &["run", "-c", "local"], "SELECT 1;\nSELECT nothing;");
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(text(&failed.stderr).contains("line 2:"));
+
+    // nothing is sent of a script which drops, until it is asked for
+    let drop = "CREATE TEMP TABLE bobr_cli (x int);\nDROP TABLE bobr_cli;";
+    assert_eq!(
+        run(&root, &["run", "-c", "local"], drop).status.code(),
+        Some(5)
+    );
+    let agreed = run(&root, &["run", "-c", "local", "--yes"], drop);
+    assert!(agreed.status.success(), "{}", text(&agreed.stderr));
+
+    let unreachable = data("closed", "1", &user);
+    let refused = run(&unreachable, &["run", "-c", "local", "-e", "SELECT 1"], "");
+    assert_eq!(refused.status.code(), Some(4));
+
+    // an interrupt cancels the statement and ends the program
+    #[cfg(unix)]
+    {
+        let sleep = ["run", "-c", "local", "-e", "SELECT pg_sleep(60)"];
+        let child = cli(&root, &sleep).spawn().unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+        let started = Instant::now();
+        let id = child.id().to_string();
+        assert!(
+            Command::new("kill")
+                .args(["-INT", &id])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let ended = child.wait_with_output().unwrap();
+        assert_eq!(ended.status.code(), Some(130), "{}", text(&ended.stderr));
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(unreachable).unwrap();
+}

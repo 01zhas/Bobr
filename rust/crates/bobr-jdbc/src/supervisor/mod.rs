@@ -205,7 +205,12 @@ impl Supervisor {
 
     fn start(&self, number: u64) -> Result<Process, Error> {
         // stdout is the channel: what the JVM itself has to say goes to stderr
-        let mut child = Command::new(&self.launch.java)
+        let mut command = Command::new(&self.launch.java);
+        // Ctrl+C in a terminal is for the client, which cancels the statement and then ends the
+        // worker; the worker must not die of the same signal first
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command
             .args([
                 "-Xlog:disable",
                 "-Xlog:all=warning:stderr",

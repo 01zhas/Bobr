@@ -3,6 +3,7 @@
 rust_i18n::i18n!("locales", fallback = "en");
 
 pub mod admin;
+pub mod cli;
 pub mod components;
 pub mod connection;
 pub mod dashboard;
