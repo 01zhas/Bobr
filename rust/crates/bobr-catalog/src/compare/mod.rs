@@ -3,6 +3,7 @@
 //! Nothing here talks to a database: the preview cannot execute SQL. Expressions and definitions
 //! are kept as the database prints them and are compared as text.
 
+pub mod objects;
 mod plan;
 pub mod postgres;
 

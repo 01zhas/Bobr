@@ -26,3 +26,16 @@ BOBR_PG="host=/tmp port=5433 user=postgres" cargo test --locked -p bobr-catalog 
 ## Замеры
 
 `cargo run --release -p bobr-catalog --example compare_bench`: разбор двух снимков, план и скрипт, таблицы по 10 колонок с двумя ограничениями и индексом, Linux x86_64. 100 таблиц 1,4 мс, 1000 таблиц 14 мс, 10 000 таблиц 198 мс; пик памяти стенда при 10 000 вместе с входными строками 242 МиБ. С Java не сравнивалось: такой функции там нет. На всё приложение не влияет, крейт к продукту не подключён.
+
+# Сравнение объектов по свойствам (BOBR-192)
+
+`compare::objects` это перенос `cmp.simple`: получает два или больше дерева объектов навигатора со свойствами и пишет тот же XHTML-отчёт, что DBeaver. Деревья загружает вызывающий. Окна с этой командой в новом клиенте пока нет (BOBR-217).
+
+Повторено как в Java: строки свойств задаёт первый объект; дети сопоставляются по отображаемому имени; если у первых объектов свойства нет, а у следующих есть, ячейки не помечаются как различие.
+
+Эталон `tests/fixtures/compare-report/report.txt` записан настоящими `CompareObjectsExecutor`, `CompareReportRenderer` и `XMLBuilder`; классы модели (узлы навигатора, описания свойств) в нём заменены заглушками:
+
+```sh
+rust/crates/bobr-catalog/tests/fixtures/compare-report/record.sh <dbeaver-common>
+cargo test --locked -p bobr-catalog --test compare_objects
+```
