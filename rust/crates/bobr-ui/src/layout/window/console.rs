@@ -16,7 +16,7 @@ use bobr_providers::{Password, pg};
 use bobr_sql::analysis::Grammar;
 use bobr_sql::script::{Finish, Host, Outcome, Risk, Runner, Status, Stop, Target, Variables};
 use bobr_sql::{Options, Splitter};
-use bobr_workspace::behavior::Behavior;
+use bobr_workspace::behavior::{Behavior, Event as Moment, ShellCommand};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::dialog::Dialog;
@@ -30,6 +30,7 @@ use super::super::commands::*;
 use super::super::terminal::{self, TerminalPanel};
 use super::super::toolbar::Session;
 use super::{EditorPanel, MainWindow, Shared, Source, history, save};
+use crate::connection::events::{self, Hooks};
 use crate::connection::{self, Active, Java, Profile};
 use crate::generate::{self, Generate};
 use crate::grid::{Grid, GridEvent, GridView};
@@ -204,6 +205,8 @@ struct SessionState {
     running: Option<Arc<AtomicBool>>,
     /// The result which still has rows, and the number of its tab.
     open: Option<(usize, Execution)>,
+    /// The commands of the connection events.
+    hooks: Hooks,
 }
 
 impl Default for SessionState {
@@ -215,6 +218,7 @@ impl Default for SessionState {
             variables: Variables::default(),
             running: None,
             open: None,
+            hooks: Hooks::default(),
         }
     }
 }
@@ -731,22 +735,46 @@ impl MainWindow {
     ) {
         let root = Self::data(cx).root().to_path_buf();
         connection::view::unlock(&root, &mut profile, cx);
+        let unapproved = events::unapproved(&root, &profile);
+        if !unapproved.is_empty() {
+            self.ask_commands(profile, password, unapproved, window, cx);
+            return;
+        }
         self.console.generation += 1;
         let generation = self.console.generation;
         let java = self.console.java.clone();
         self.console.connecting = true;
         let editor = Self::active_editor(cx).map(|editor| editor.downgrade());
-        let task =
-            cx.background_spawn(
-                async move { connection::open(&java, &profile, password, generation) },
-            );
+        let task = cx.background_spawn(async move {
+            let mut hooks = Hooks::new(&profile);
+            let mut ran = hooks.run(Moment::BeforeConnect);
+            let opened = connection::open(&java, &profile, password, generation);
+            match &opened {
+                Ok(_) => ran.extend(hooks.run(Moment::AfterConnect)),
+                Err(_) => hooks.stop(),
+            }
+            (opened, hooks, ran)
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let opened = task.await;
+            let (opened, hooks, ran) = task.await;
             _ = this.update_in(cx, |this, window, cx| {
                 this.console.connecting = false;
+                for line in ran {
+                    this.log(line, cx);
+                }
                 match opened {
                     Ok(active) => {
-                        this.console.session(generation).auto_commit = active.behavior.auto_commit;
+                        let replaced = connection::global(cx).read(cx).all().iter();
+                        let replaced = replaced
+                            .filter(|a| a.project == active.project && a.id == active.id)
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        for old in replaced {
+                            this.run_disconnect(old, cx);
+                        }
+                        let session = this.console.session(generation);
+                        session.auto_commit = active.behavior.auto_commit;
+                        session.hooks = hooks;
                         this.session.connection = Some(active.name.clone());
                         // The tab which asked, even if another one is current now
                         if let Some(editor) = editor.as_ref().and_then(WeakEntity::upgrade) {
@@ -805,12 +833,85 @@ impl MainWindow {
         }
         self.drop_result(active.generation, cx);
         self.console.generation += 1;
+        self.run_disconnect(active.clone(), cx);
         self.console.sessions.remove(&active.generation);
         connection::global(cx).update(cx, |all, cx| {
             all.select(active.generation, cx);
             all.set(None, cx);
         });
         cx.notify();
+    }
+
+    /// Runs the commands around the end of a connection, which lives until the first of them
+    /// are done.
+    fn run_disconnect(&mut self, active: Arc<Active>, cx: &mut Context<Self>) {
+        let hooks = &mut self.console.session(active.generation).hooks;
+        if hooks.is_empty() {
+            return;
+        }
+        let mut hooks = std::mem::take(hooks);
+        let task = cx.background_spawn(async move {
+            let mut ran = hooks.run(Moment::BeforeDisconnect);
+            drop(active);
+            hooks.stop();
+            ran.extend(hooks.run(Moment::AfterDisconnect));
+            ran
+        });
+        cx.spawn(async move |this, cx| {
+            let ran = task.await;
+            _ = this.update(cx, |this, cx| {
+                for line in ran {
+                    this.log(line, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Commands of a profile run only once the user has seen them.
+    fn ask_commands(
+        &mut self,
+        profile: Profile,
+        password: Option<Password>,
+        commands: Vec<ShellCommand>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.weak_entity();
+        let lines = commands.iter().map(|command| {
+            let directory = command.working_directory.as_deref();
+            let directory = directory.map_or(String::new(), |d| format!("  ({d})"));
+            format!("{:?}: {}{directory}", command.event, command.command)
+        });
+        let text = format!(
+            "{} {}\n\n{}",
+            tr("console.commands_text"),
+            profile.name,
+            lines.collect::<Vec<_>>().join("\n")
+        );
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (this, profile) = (this.clone(), profile.clone());
+            let (password, commands) = (password.clone(), commands.clone());
+            alert
+                .title(tr("console.commands_title"))
+                .description(text.clone())
+                .ok_text(tr("console.commands_allow"))
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    let (this, profile) = (this.clone(), profile.clone());
+                    let (password, commands) = (password.clone(), commands.clone());
+                    window.defer(cx, move |window, cx| {
+                        _ = this.update(cx, |this, cx| {
+                            let root = Self::data(cx).root().to_path_buf();
+                            match events::approve(&root, &commands) {
+                                Ok(()) => this.open_connection(profile, password, window, cx),
+                                Err(error) => this.report(error.to_string(), window, cx),
+                            }
+                        });
+                    });
+                    true
+                })
+        });
     }
 
     pub(super) fn reconnect(&mut self, _: &Reconnect, window: &mut Window, cx: &mut Context<Self>) {
@@ -1944,9 +2045,18 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(active) = self.current_connection(cx) else {
-            return;
-        };
+        if let Some(active) = self.current_connection(cx) {
+            self.end_transaction_of(active, action, window, cx);
+        }
+    }
+
+    pub(super) fn end_transaction_of(
+        &mut self,
+        active: Arc<Active>,
+        action: Transaction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let generation = active.generation;
         if self.busy_on(Some(generation), window, cx) {
             return;

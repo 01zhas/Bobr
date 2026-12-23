@@ -14,6 +14,7 @@
 //! databases of the server; it is written nowhere.
 
 pub mod bootstrap;
+pub mod events;
 pub mod import;
 pub mod import_view;
 pub mod metadata;

@@ -134,15 +134,116 @@ fn a_production_connection_is_careful(cx: &mut TestAppContext) {
     assert!(connected(cx));
 
     // after the idle time the connection stays while its transaction is open
-    let idle = |cx: &mut TestAppContext| {
+    let wait = |cx: &mut TestAppContext, seconds| {
         cx.executor()
-            .advance_clock(std::time::Duration::from_secs(301));
+            .advance_clock(std::time::Duration::from_secs(seconds));
         cx.run_until_parked();
     };
-    idle(cx);
-    assert!(connected(cx));
-    dispatch(cx, window, commands::Commit);
-    idle(cx);
-    idle(cx);
+    let asked = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| window.has_active_dialog(cx))
+            .unwrap()
+    };
+    wait(cx, 301);
+    assert!(connected(cx) && !asked(cx));
+
+    // production rolls back after ten idle minutes, unless the user says no
+    wait(cx, 210);
+    assert!(asked(cx));
+    dispatch(cx, window, gpui_kit::base::actions::Cancel);
+    wait(cx, 30);
+    assert!(connected(cx) && !asked(cx));
+
+    // without an answer the transaction is rolled back, and then nothing holds the connection
+    wait(cx, 540);
+    assert!(connected(cx) && !asked(cx));
+    for _ in 0..50 {
+        if !asked(cx) {
+            wait(cx, 2);
+        }
+    }
+    assert!(connected(cx) && asked(cx));
+    for _ in 0..10 {
+        wait(cx, 2);
+    }
+    assert!(!asked(cx));
     assert!(!connected(cx));
+}
+
+#[gpui_kit::test]
+#[ignore = "needs a JDBC worker and a PostgreSQL server, see console.rs; a Unix shell"]
+fn the_commands_of_a_connection_run_once_allowed(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        bobr_ui::init(cx);
+        layout::init(cx);
+    });
+    let port = std::env::var("BOBR_PG_PORT").unwrap_or_else(|_| "5432".into());
+    let user = std::env::var("BOBR_PG_USER").expect("BOBR_PG_USER");
+    let root = std::env::temp_dir().join(format!("bobr-commands-{}", Data::buffer_id()));
+    fs::create_dir_all(root.join("workspace")).unwrap();
+    let ran = root.join("ran");
+    let command = |what: &str| {
+        serde_json::json!({"enabled": true, "wait-process": true, "wait-process-timeout": -1,
+            "command": format!("sh -c 'echo {what} $0 >> {}' ${{datasource}}", ran.display())})
+    };
+    let state = serde_json::json!({"version": 1, "projects": {"General": {"profiles": {
+        "p1": {"name": "shop", "driver": "postgres-jdbc", "configuration": {
+            "host": "localhost", "port": port, "database": "postgres", "user": user,
+            "events": {
+                "BEFORE_CONNECT": command("before"),
+                "AFTER_CONNECT": command("after"),
+                "BEFORE_DISCONNECT": command("leaving"),
+                "AFTER_DISCONNECT": command("left")}}},
+    }}}});
+    fs::write(root.join("workspace/state.json"), state.to_string()).unwrap();
+
+    let data = Data::open(&root).unwrap();
+    let mut main = None;
+    let window = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| MainWindow::new(data, window, cx));
+        main = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let (window, main): (AnyWindowHandle, _) = (window.into(), main.unwrap());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        main.update(cx, |main, cx| main.open(Source::New(1), window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        main.update(cx, |main, cx| {
+            let mut session = main.session().clone();
+            session.connection = Some("shop".into());
+            main.set_session(session, cx);
+        });
+    });
+    let connected =
+        |cx: &mut TestAppContext| cx.update(|cx| main.read(cx).session_shown(cx).connected);
+    let lines = || fs::read_to_string(&ran).unwrap_or_default();
+
+    // refused: nothing runs and nothing connects
+    dispatch(cx, window, commands::Connect);
+    confirm(cx, window);
+    dispatch(cx, window, gpui_kit::base::actions::Cancel);
+    assert!(!connected(cx));
+    assert_eq!(lines(), "");
+
+    dispatch(cx, window, commands::Connect);
+    confirm(cx, window);
+    confirm(cx, window);
+    assert!(connected(cx));
+    assert_eq!(lines(), "before shop\nafter shop\n");
+
+    dispatch(cx, window, commands::Disconnect);
+    assert!(!connected(cx));
+    assert_eq!(
+        lines(),
+        "before shop\nafter shop\nleaving shop\nleft shop\n"
+    );
+
+    // allowed commands are not asked about again
+    dispatch(cx, window, commands::Connect);
+    confirm(cx, window);
+    assert!(connected(cx));
 }

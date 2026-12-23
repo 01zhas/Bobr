@@ -96,6 +96,55 @@ pub fn connection_types(data_sources: &Value) -> BTreeMap<String, ConnectionType
     types
 }
 
+/// When a command of a connection runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    BeforeConnect,
+    AfterConnect,
+    BeforeDisconnect,
+    AfterDisconnect,
+}
+
+/// An enabled `DBRShellCommand` of `events` of a configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellCommand {
+    pub event: Event,
+    pub command: String,
+    pub working_directory: Option<String>,
+    /// Go on only when the process has ended or the time has passed.
+    pub wait: bool,
+    /// Negative: wait for as long as it takes.
+    pub timeout_ms: i32,
+    pub terminate_at_disconnect: bool,
+    pub pause_after_ms: i32,
+}
+
+fn commands(events: &Value) -> Vec<ShellCommand> {
+    let events = events.as_object().into_iter().flatten();
+    events
+        .filter(|(_, fields)| flag(&fields["enabled"]))
+        .filter_map(|(name, fields)| {
+            // as in DBeaver, an unknown name means before connecting
+            let event = match name.as_str() {
+                "AFTER_CONNECT" => Event::AfterConnect,
+                "BEFORE_DISCONNECT" => Event::BeforeDisconnect,
+                "AFTER_DISCONNECT" => Event::AfterDisconnect,
+                _ => Event::BeforeConnect,
+            };
+            let command = filled(&fields["command"]).filter(|c| !c.trim().is_empty())?;
+            Some(ShellCommand {
+                event,
+                command,
+                working_directory: filled(&fields["workingDirectory"]),
+                wait: flag(&fields["wait-process"]),
+                timeout_ms: number(&fields["wait-process-timeout"]),
+                terminate_at_disconnect: flag(&fields["terminate-at-disconnect"]),
+                pause_after_ms: number(&fields["pauseAfterExecute"]),
+            })
+        })
+        .collect()
+}
+
 /// What one connection asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Behavior {
@@ -116,6 +165,10 @@ pub struct Behavior {
     pub keep_alive: Option<i32>,
     /// Seconds without activity after which the connection is closed.
     pub idle_disconnect: Option<i32>,
+    /// Seconds without activity after which an open transaction is rolled back.
+    pub idle_rollback: Option<i32>,
+    /// The commands to run around connecting and disconnecting.
+    pub commands: Vec<ShellCommand>,
 }
 
 /// Reads one entry of `connections` of a `data-sources.json`. An unknown type is a development
@@ -156,6 +209,9 @@ pub fn behavior(profile: &Value, types: &BTreeMap<String, ConnectionType>) -> Be
         ignore_errors: flag(&bootstrap["ignoreErrors"]),
         keep_alive: positive(number(&configuration["keepAlive"])),
         idle_disconnect,
+        idle_rollback: positive(kind.close_transactions_period)
+            .filter(|_| kind.auto_close_transactions),
+        commands: commands(&configuration["events"]),
         kind,
     }
 }

@@ -1,11 +1,11 @@
-//! What happens to connections by itself: keep-alive and idle disconnect, as
-//! `DataSourceMonitorJob` of DBeaver does them.
+//! What happens to connections by itself: keep-alive, the rollback of idle transactions and
+//! idle disconnect, as `DataSourceMonitorJob` of DBeaver does them.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bobr_jdbc::execution::ping;
+use bobr_jdbc::execution::{Transaction, ping};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Task, Window};
@@ -17,6 +17,8 @@ use crate::i18n::tr;
 /// How often the connections are looked at.
 const EVERY: Duration = Duration::from_secs(3);
 const ANSWER_WAIT: Duration = Duration::from_secs(20);
+/// How long the user has to keep an idle transaction, as in DBeaver.
+const KEEP_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(super) struct Monitor {
@@ -26,6 +28,8 @@ pub(super) struct Monitor {
     pinged: HashMap<u64, Instant>,
     /// Those whose answer is awaited.
     asking: HashSet<u64>,
+    /// The number of the last question about an idle transaction, and whether it is open.
+    question: (u64, bool),
 }
 
 /// Whether `seconds` have passed since `then`.
@@ -65,7 +69,13 @@ impl MainWindow {
             if self.console.running(generation) {
                 continue;
             }
-            // Changes which are not committed are never thrown away by itself
+            if passed(now, activity, active.behavior.idle_rollback)
+                && self.console.pending_of(generation) > 0
+                && !window.has_active_dialog(cx)
+            {
+                self.ask_rollback(active.clone(), window, cx);
+            }
+            // Disconnecting never throws changes away: the rollback above has asked first
             if passed(now, activity, active.behavior.idle_disconnect)
                 && self.console.pending_of(generation) == 0
                 && !window.has_active_dialog(cx)
@@ -84,6 +94,74 @@ impl MainWindow {
                 self.keep_alive(active, window, cx);
             }
         }
+    }
+
+    /// The transaction is rolled back unless the user says no in time.
+    fn ask_rollback(&mut self, active: Arc<Active>, window: &mut Window, cx: &mut Context<Self>) {
+        let number = self.monitor.question.0 + 1;
+        self.monitor.question = (number, true);
+        let this = cx.weak_entity();
+        let text = format!("{} {}", tr("console.idle_rollback_text"), active.name);
+        let asked = active.clone();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (yes, no, active) = (this.clone(), this.clone(), asked.clone());
+            alert
+                .title(tr("console.idle_rollback_title"))
+                .description(text.clone())
+                .ok_text(tr("command.rollback"))
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    let (this, active) = (yes.clone(), active.clone());
+                    // after the dialog is closed, so that an error can open its own
+                    window.defer(cx, move |window, cx| {
+                        _ = this.update(cx, |this, cx| {
+                            this.roll_back_idle(number, active, window, cx)
+                        });
+                    });
+                    true
+                })
+                .on_cancel(move |_, _, cx| {
+                    _ = no.update(cx, |this, cx| {
+                        this.monitor.question.1 = false;
+                        this.touched(cx);
+                    });
+                    true
+                })
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(KEEP_WAIT).await;
+            _ = this.update_in(cx, |this, window, cx| {
+                if this.monitor.question == (number, true) {
+                    window.close_dialog(cx);
+                    this.roll_back_idle(number, active, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn roll_back_idle(
+        &mut self,
+        number: u64,
+        active: Arc<Active>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.monitor.question != (number, true) {
+            return;
+        }
+        self.monitor.question.1 = false;
+        let open = connection::global(cx).read(cx).all();
+        if !open.iter().any(|a| a.generation == active.generation)
+            || self.console.running(active.generation)
+        {
+            return;
+        }
+        self.log(
+            format!("{} {}", tr("console.idle_rolled_back"), active.name),
+            cx,
+        );
+        self.end_transaction_of(active, Transaction::Rollback, window, cx);
     }
 
     fn keep_alive(&mut self, active: Arc<Active>, window: &mut Window, cx: &mut Context<Self>) {
