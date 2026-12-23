@@ -141,3 +141,4 @@ objects.field.vacuum_options: "Параметры: FULL FREEZE ANALYZE … (не
 objects.field.analyze_options: "Параметры: VERBOSE SKIP_LOCKED (необязательно)"
 objects.field.truncate_options: "Параметры: ONLY RESTART CASCADE (необязательно)"
 objects.refused.option: "У этого инструмента нет такого параметра"
+objects.from_connection: "Из подключения:"

@@ -572,6 +572,10 @@ impl TreePanel {
     ) {
         let view =
             cx.new(|cx| create::CreateView::new(kind, schema, relation, source, done, window, cx));
+        if let Some(shared) = cx.try_global::<Shared>() {
+            let profiles = shared.data.profiles();
+            view.update(cx, |view, _| view.offer(&profiles));
+        }
         let title = tr("navigator.new_object");
         window.open_dialog(cx, move |dialog, _, _| {
             dialog.title(title.clone()).child(view.clone())

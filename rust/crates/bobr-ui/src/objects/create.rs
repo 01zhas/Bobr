@@ -15,7 +15,9 @@ use gpui_kit::{App, Context, Entity, SharedString, Subscription, Window, div};
 
 use super::Source;
 use super::changes::{Refusal, attributes};
+use crate::connection::Profile;
 use crate::i18n::tr;
+use bobr_providers::Settings;
 
 /// The kinds which can be made here.
 pub fn creatable(kind: ObjectKind) -> bool {
@@ -102,6 +104,34 @@ fn server_options(wrapper: &str) -> Option<&'static str> {
         "odbc_fdw" => Some("dsn ''"),
         _ => None,
     }
+}
+
+/// The options which point a server of `wrapper` to the database of a saved connection.
+/// `None` when the connection names no host, or the wrapper takes none of this.
+fn options_of(wrapper: &str, settings: &Settings) -> Option<String> {
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', "''"));
+    let host = settings.host.as_deref().filter(|host| !host.is_empty())?;
+    let port = settings.port.as_deref().filter(|port| !port.is_empty());
+    let database = settings.database.as_deref().filter(|name| !name.is_empty());
+    let mut options = vec![("host", host)];
+    options.extend(port.map(|port| ("port", port)));
+    match wrapper {
+        "postgres_fdw" | "clickhousedb_fdw" => {
+            options.extend(database.map(|name| ("dbname", name)));
+        }
+        "mysql_fdw" => {}
+        "oracle_fdw" => {
+            let port = port.unwrap_or("1521");
+            let address = format!("//{host}:{port}/{}", database.unwrap_or_default());
+            return Some(format!("dbserver {}", quoted(&address)));
+        }
+        _ => return None,
+    }
+    let options: Vec<String> = options
+        .into_iter()
+        .map(|(key, value)| format!("{key} {}", quoted(value)))
+        .collect();
+    Some(options.join(", "))
 }
 
 /// What a new function does until its source is edited.
@@ -344,6 +374,10 @@ pub struct CreateView {
     relation: String,
     source: Arc<dyn Source>,
     fields: Vec<Entity<InputState>>,
+    /// The names of saved connections and the server options each one gives.
+    saved: Vec<(String, String)>,
+    /// The place in `saved` which the next click takes.
+    next: usize,
     running: bool,
     error: Option<SharedString>,
     done: Done,
@@ -388,11 +422,36 @@ impl CreateView {
             relation,
             source,
             fields,
+            saved: Vec::new(),
+            next: 0,
             running: false,
             error: None,
             done,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Lets a new foreign server take its options from one of these connections.
+    pub fn offer(&mut self, profiles: &[Profile]) {
+        if self.kind == ObjectKind::ForeignServer {
+            self.saved = profiles
+                .iter()
+                .filter_map(|profile| {
+                    let options = options_of(&self.schema, &profile.settings)?;
+                    Some((profile.name.clone(), options))
+                })
+                .collect();
+        }
+    }
+
+    /// Fills the options from the next saved connection.
+    pub fn take_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, options)) = self.saved.get(self.next) else {
+            return;
+        };
+        let options = options.clone();
+        self.next = (self.next + 1) % self.saved.len();
+        self.fill(1, &options, window, cx);
     }
 
     pub fn fill(&mut self, field: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -463,6 +522,14 @@ impl Render for CreateView {
         v_flex()
             .gap_2()
             .children(self.fields.iter().map(|field| Input::new(field).small()))
+            .when_some(self.saved.get(self.next), |view, (name, _)| {
+                view.child(
+                    Button::new("from-connection")
+                        .small()
+                        .label(format!("{} {name}", tr("objects.from_connection")))
+                        .on_click(cx.listener(|this, _, window, cx| this.take_saved(window, cx))),
+                )
+            })
             .child(
                 div()
                     .font_family(cx.theme().mono_font_family.clone())

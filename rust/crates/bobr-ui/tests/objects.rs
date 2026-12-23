@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use bobr_catalog::compare::{Column, Name, Schema as Snapshot, Table};
 use bobr_catalog::{Answer, Object, ObjectKind, Request, Segment};
 use bobr_core::{Error, ErrorCode};
+use bobr_ui::connection;
 use bobr_ui::layout::{self, MainWindow, data::Data};
 use bobr_ui::objects::{
     Action, Content, Matrix, ObjectRef, ObjectView, Page, Sheet, Source, compare, create,
@@ -824,5 +825,45 @@ fn a_server_of_a_known_wrapper_starts_with_its_options(cx: &mut TestAppContext) 
         view.read_with(cx, |view, cx| view.preview(cx)).unwrap(),
         "CREATE SERVER \"far\" FOREIGN DATA WRAPPER \"postgres_fdw\" \
          OPTIONS (host 'localhost', port '5432', dbname 'postgres')"
+    );
+}
+
+#[gpui_kit::test]
+fn a_foreign_server_takes_its_options_from_a_saved_connection(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let source = Arc::new(Fake::default());
+    let mut view = None;
+    let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+        let form = cx.new(|cx| {
+            create::CreateView::new(
+                ObjectKind::ForeignServer,
+                "postgres_fdw".into(),
+                String::new(),
+                source.clone(),
+                Box::new(|_, _| {}),
+                window,
+                cx,
+            )
+        });
+        view = Some(form.clone());
+        gpui_kit::base::Root::new(form, window, cx)
+    });
+    let view = view.unwrap();
+    let state = serde_json::json!({"projects": {"p": {"profiles": {"a": {
+        "name": "far", "driver": "postgres-jdbc",
+        "configuration": {"host": "db'host", "port": "6000", "database": "sales"}
+    }}}}});
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.offer(&connection::profiles(&state));
+            view.take_saved(window, cx);
+            view.fill(0, "far", window, cx);
+        });
+    })
+    .unwrap();
+    let preview = view.read_with(cx, |view, cx| view.preview(cx)).unwrap();
+    assert!(
+        preview.ends_with("OPTIONS (host 'db''host', port '6000', dbname 'sales')"),
+        "{preview}"
     );
 }
