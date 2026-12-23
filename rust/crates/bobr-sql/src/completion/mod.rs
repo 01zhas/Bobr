@@ -7,6 +7,7 @@
 //! The list keeps the order of its sources (columns in table order, tables in catalog order).
 //! Keywords and functions come last and are not filtered by their position in the grammar.
 
+mod grammar;
 mod statement;
 
 use std::collections::{HashMap, HashSet};
@@ -22,6 +23,7 @@ use sqlparser::tokenizer::Token;
 
 use crate::analysis::{Analysis, Clause, Cte, Document, Grammar, TableRef, analyze, tokenize};
 use crate::profile::Profile;
+use grammar::{Prediction, predict};
 use statement::{Head, Name, Position, projection};
 
 /// Object properties of the catalog which the proposals show.
@@ -112,6 +114,8 @@ pub struct Completion {
     grammar: Grammar,
     profile: &'static Profile,
     head: Head,
+    /// What the grammar expects at the cursor, `None` when it cannot follow the statement.
+    prediction: Option<Prediction>,
     /// `None` for a position before or between statements.
     analysis: Option<Arc<Analysis>>,
     statement: String,
@@ -169,6 +173,7 @@ impl Completion {
             revision,
             grammar,
             profile: dialect.profile(),
+            prediction: predict(&head.tokens),
             head,
             analysis: statement.analysis,
             statement: statement.text,
@@ -739,15 +744,21 @@ impl<'a> Pass<'a> {
         }
     }
 
-    /// At the start of a statement only the words which may start one, as Java offers them there.
+    /// The keywords the grammar allows at the cursor, all of the dialect when it cannot follow
+    /// the statement.
     fn keywords(&mut self) {
         let profile = self.completion.profile;
-        let words = if self.completion.head.first {
-            &profile.starts
-        } else {
-            &profile.keywords
-        };
-        self.words(words, ProposalKind::Keyword);
+        match &self.completion.prediction {
+            // At the start of a statement the dialect has words of its own.
+            _ if self.completion.head.tokens.is_empty() => {
+                self.words(&profile.starts, ProposalKind::Keyword);
+            }
+            Some(prediction) => {
+                let words: Vec<String> = prediction.words.iter().map(|w| (*w).into()).collect();
+                self.words(&words, ProposalKind::Keyword);
+            }
+            None => self.words(&profile.keywords, ProposalKind::Keyword),
+        }
     }
 
     fn functions(&mut self) {
@@ -763,7 +774,11 @@ impl<'a> Pass<'a> {
                 }
             }
         }
-        self.words(&self.completion.profile.functions, ProposalKind::Function);
+        // As Java: built-in functions once a letter is typed, where a column may stand.
+        let column = self.completion.prediction.as_ref().is_none_or(|p| p.column);
+        if !self.completion.head.partial.is_empty() && column {
+            self.words(&self.completion.profile.functions, ProposalKind::Function);
+        }
     }
 
     fn signature(&mut self) -> Option<Signature> {

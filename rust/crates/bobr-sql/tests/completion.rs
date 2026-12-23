@@ -378,5 +378,29 @@ fn a_statement_starts_with_the_words_which_may_start_one() {
     let start = words("SELECT 1; |");
     assert!(start.iter().any(|w| w == "SELECT"));
     assert!(!start.iter().any(|w| w == "WHERE"));
-    assert!(words("SELECT 1 |").iter().any(|w| w == "WHERE"));
+    assert!(words("SELECT 1 |").iter().any(|w| w == "FROM"));
+}
+
+#[test]
+fn keywords_are_those_which_may_stand_at_the_cursor() {
+    let catalog = Catalog::new(1 << 20);
+    let words = |sql: &str| -> Vec<String> {
+        let list = list(sql, Some("s1"), &catalog).0;
+        let of = |kind| matches!(kind, ProposalKind::Keyword | ProposalKind::Function);
+        let found = list.proposals.into_iter().filter(|p| of(p.kind));
+        found.map(|p| p.text).collect()
+    };
+    let has = |sql: &str, word: &str| words(sql).iter().any(|w| w == word);
+    assert!(has("SELECT * FROM orders o |", "WHERE"));
+    assert!(has("SELECT * FROM orders o |", "JOIN"));
+    assert!(has("select * from orders order |", "BY"));
+    assert!(!has("SELECT * FROM orders o |", "INSERT"));
+    assert!(!has("SELECT * FROM |", "SELECT"));
+    assert!(has("INSERT |", "INTO"));
+    assert!(has("DELETE |", "FROM"));
+    assert!(has("SELECT cou|", "COUNT") || has("SELECT cou|", "count"));
+    assert!(!has(
+        "SELECT * FROM orders WHERE id = 1 ORDER BY id LIMIT cou|",
+        "count"
+    ));
 }
