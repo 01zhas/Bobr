@@ -76,7 +76,7 @@ bundle	org.jkiss.dbeaver.ext.polardbx	provider	BOBR-114		java
 bundle	org.jkiss.dbeaver.ext.postgresql	provider	BOBR-113	rust/crates/bobr-providers/tests/pg_live.rs	partial
 bundle	org.jkiss.dbeaver.ext.postgresql.debug.core	core	BOBR-134		java
 bundle	org.jkiss.dbeaver.ext.postgresql.debug.ui	ui	BOBR-134		java
-bundle	org.jkiss.dbeaver.ext.postgresql.ui	ui	BOBR-113		java
+bundle	org.jkiss.dbeaver.ext.postgresql.ui	ui	BOBR-113	rust/crates/bobr-ui/tests/objects.rs	partial
 bundle	org.jkiss.dbeaver.ext.snowflake	provider	BOBR-121		java
 bundle	org.jkiss.dbeaver.ext.snowflake.ui	ui	BOBR-121		java
 bundle	org.jkiss.dbeaver.ext.spanner	provider	BOBR-121		java
