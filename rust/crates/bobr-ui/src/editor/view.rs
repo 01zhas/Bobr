@@ -58,7 +58,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("s"), Save, Some(CONTEXT)),
         KeyBinding::new(primary!("f2"), ToggleBookmark, Some(CONTEXT)),
         KeyBinding::new("f2", NextBookmark, Some(CONTEXT)),
-        KeyBinding::new(primary!("shift-f"), Format, Some(CONTEXT)),
+        // The text field binds Cmd+Shift+F to "replace" on macOS; DBeaver formats with it. A
+        // binding at the depth of the field, made later, wins.
+        KeyBinding::new(primary!("shift-f"), Format, Some("BobrSqlEditor > Input")),
         KeyBinding::new("f4", OpenObject, Some(CONTEXT)),
         KeyBinding::new("ctrl-space", ShowCompletions, Some(CONTEXT)),
     ]);
