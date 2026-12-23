@@ -126,7 +126,7 @@ bundle	org.jkiss.dbeaver.tasks.native.ui	ui	BOBR-130		java
 bundle	org.jkiss.dbeaver.tasks.sql.ui	ui	BOBR-130		java
 bundle	org.jkiss.dbeaver.tasks.ui	ui	BOBR-130		java
 bundle	org.jkiss.dbeaver.tasks.ui.view	ui	BOBR-130		java
-bundle	org.jkiss.dbeaver.team.git.ui	ui	BOBR-106		java
+bundle	org.jkiss.dbeaver.team.git.ui	ui	BOBR-106	rust/crates/bobr-workspace/tests/vcs.rs,rust/crates/bobr-ui/tests/git.rs	rust
 bundle	org.jkiss.dbeaver.ui	ui	BOBR-75,BOBR-87,BOBR-101,BOBR-105,BOBR-116,BOBR-139,BOBR-141	rust/crates/bobr-ui/tests/window.rs	partial
 bundle	org.jkiss.dbeaver.ui.ai	ui	BOBR-137		java
 bundle	org.jkiss.dbeaver.ui.app.config	infra	BOBR-83,BOBR-102,BOBR-145		java

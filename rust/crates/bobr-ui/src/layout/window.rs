@@ -34,6 +34,7 @@ use super::value::ValuePanel;
 use crate::admin::{AdminPanel, PgAdmin};
 use crate::dashboard::{Choice as Dashboards, view::DashboardPanel};
 use crate::erd;
+use crate::git::GitView;
 use crate::i18n::{self, tr};
 use crate::navigator;
 use crate::objects::{self, ObjectPanel, ObjectRef};
@@ -1159,17 +1160,47 @@ impl MainWindow {
         window.refresh();
     }
 
-    fn new_connection(&mut self, _: &NewConnection, window: &mut Window, cx: &mut Context<Self>) {
-        let data = Self::data(cx);
-        let project = match Self::active_editor(cx).map(|editor| editor.read(cx).source.clone()) {
+    /// The project of the current script, or the first one.
+    fn current_project(cx: &App) -> String {
+        match Self::active_editor(cx).map(|editor| editor.read(cx).source.clone()) {
             Some(Source::Script { project, .. }) => project,
-            _ => data
+            _ => Self::data(cx)
                 .projects()
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| super::data::DEFAULT_PROJECT.to_owned()),
-        };
+        }
+    }
+
+    fn new_connection(&mut self, _: &NewConnection, window: &mut Window, cx: &mut Context<Self>) {
+        let project = Self::current_project(cx);
+        let data = Self::data(cx);
         crate::connection::view::show(data.root(), &project, None, window, cx);
+    }
+
+    /// The Git dialog, at the project of the current script.
+    fn git(&mut self, _: &Git, window: &mut Window, cx: &mut Context<Self>) {
+        let project = Self::current_project(cx);
+        let script = match Self::active_editor(cx).map(|editor| editor.read(cx).source.clone()) {
+            Some(Source::Script { project, path }) => Some((project, path)),
+            _ => None,
+        };
+        let data = Self::data(cx);
+        let root = data.root().join("workspace/projects");
+        let mut projects = data.projects();
+        if !projects.contains(&project) {
+            projects.push(project.clone());
+        }
+        let view = cx.new(|cx| GitView::new(root, projects, project, window, cx));
+        if let Some((project, path)) = script {
+            view.update(cx, |view, _| view.set_script(project, path));
+        }
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title(tr("command.git"))
+                .w(gpui_kit::px(760.))
+                .child(view.clone())
+        });
     }
 
     fn import_workspace(
@@ -1308,6 +1339,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::manual_commit))
             .on_action(cx.listener(Self::new_connection))
             .on_action(cx.listener(Self::import_workspace))
+            .on_action(cx.listener(Self::git))
             .children(super::titlebar::client(window, close))
             .when(!cfg!(target_os = "macos"), |this| {
                 this.child(div().h_7().w_full().child(self.menu_bar.clone()))

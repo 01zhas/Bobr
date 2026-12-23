@@ -12,6 +12,7 @@ pub mod editor;
 pub mod erd;
 pub mod generate;
 pub mod gis;
+pub mod git;
 pub mod grid;
 pub mod i18n;
 pub mod layout;

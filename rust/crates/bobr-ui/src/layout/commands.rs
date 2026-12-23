@@ -48,6 +48,7 @@ actions!(
         QueryHistory,
         SqlTerminal,
         ToggleResults,
+        Git,
     ]
 );
 
@@ -125,6 +126,8 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 5] {
                 entry("command.log", ToggleLog),
                 entry("command.value", ToggleValue),
                 entry("command.reset_layout", ResetLayout),
+                None,
+                entry("command.git", Git),
             ],
         ),
         ("menu.edit", vec![entry("command.preferences", Preferences)]),

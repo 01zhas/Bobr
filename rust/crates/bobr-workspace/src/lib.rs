@@ -12,6 +12,7 @@ pub mod folders;
 pub mod legacy;
 pub mod secrets;
 mod store;
+pub mod vcs;
 
 pub use files::{Buffer, Stamp, write_atomic};
 pub use store::{Imported, Store};
