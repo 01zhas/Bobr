@@ -51,26 +51,6 @@ fn name(text: &str, case: Case) -> Result<String, Error> {
     })
 }
 
-/// An array as PostgreSQL reads it. The text of the other formats is the one CE shows, which
-/// cannot be read back.
-fn array(items: &[Value]) -> String {
-    let items: Vec<_> = items
-        .iter()
-        .map(|item| match item {
-            Value::Null => "NULL".to_owned(),
-            Value::Array(items) => array(items),
-            item => {
-                let mut text = item.text().unwrap_or_default();
-                if matches!(item, Value::Bytes(_)) {
-                    text.insert_str(0, "\\x");
-                }
-                format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-            }
-        })
-        .collect();
-    format!("{{{}}}", items.join(","))
-}
-
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
@@ -144,7 +124,7 @@ impl Sql {
 
     fn value(&mut self, value: &Value, lobs: &mut dyn LobSource) -> Result<(), Error> {
         if let Value::Array(items) = value {
-            self.out.push(&quoted(&array(items)));
+            self.out.push(&quoted(&crate::database::array(items)));
             return Ok(());
         }
         let binary = is_binary(value);

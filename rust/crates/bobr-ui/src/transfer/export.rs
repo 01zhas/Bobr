@@ -223,6 +223,12 @@ impl Source for Query<'_> {
 #[derive(Debug, Clone)]
 pub enum Written {
     Csv(ExportOptions),
+    /// A table of another open connection, not a file.
+    Table {
+        connection: u64,
+        /// `table` or `schema.table`, with the names as the database has them.
+        table: String,
+    },
     Other {
         kind: Kind,
         properties: BTreeMap<String, String>,
@@ -234,6 +240,12 @@ impl Written {
     fn format(&self) -> Result<Box<dyn Format>, Error> {
         Ok(match self {
             Written::Csv(options) => Box::new(CsvExport::new(options.clone())?),
+            Written::Table { .. } => {
+                return Err(Error::new(
+                    ErrorCode::InvalidArgument,
+                    "A table is not a file",
+                ));
+            }
             Written::Other {
                 kind,
                 properties,
@@ -289,6 +301,8 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
 /// The formats of the dialog: CSV, TSV and those of [`Kind`].
 fn format_name(at: usize) -> &'static str {
     match at {
+        // never kept: the connections of the next run are others
+        TABLE => "",
         0 => "CSV",
         1 => "TSV",
         at => match Kind::ALL[at - 2] {
@@ -306,6 +320,8 @@ fn format_name(at: usize) -> &'static str {
 }
 
 const FORMATS: usize = Kind::ALL.len() + 2;
+/// The place of the table of another connection, after the formats of files.
+const TABLE: usize = FORMATS;
 
 fn kind_of(at: usize) -> Option<Kind> {
     at.checked_sub(2).and_then(|at| Kind::ALL.get(at)).copied()
@@ -336,6 +352,10 @@ pub struct ExportForm {
     more: bool,
     /// The place of the format in the list of [`format_name`].
     format: usize,
+    /// The other open connections, which can get the rows.
+    targets: Vec<(u64, String)>,
+    target: usize,
+    table: Entity<InputState>,
     step: usize,
     /// The schema and name of the exported table, for the formats which write them.
     schema: Option<String>,
@@ -379,6 +399,8 @@ pub struct ExportFrom {
     pub schema: Option<String>,
     /// The name of the table, or of a result; also the suggested name of the file.
     pub name: String,
+    /// Generation and name of the other open connections.
+    pub targets: Vec<(u64, String)>,
 }
 
 impl ExportForm {
@@ -414,6 +436,11 @@ impl ExportForm {
         let null = input(String::new());
         let split = input(String::new());
         let template = input(String::new());
+        let into = match &from.schema {
+            Some(schema) => format!("{schema}.{}", from.name),
+            None => String::new(),
+        };
+        let table = input(into);
         let mut inputs = BTreeMap::new();
         for property in Kind::ALL.iter().flat_map(|kind| kind.properties()) {
             if property.values.is_empty() {
@@ -430,6 +457,9 @@ impl ExportForm {
             scope,
             more: from.more,
             format,
+            targets: from.targets,
+            target: 0,
+            table,
             step: 0,
             schema: from.schema,
             name: from.name,
@@ -510,7 +540,9 @@ impl ExportForm {
     pub fn set_format(&mut self, format: usize, window: &mut Window, cx: &mut Context<Self>) {
         let old = format!(".{}", extension(self.format));
         let path = self.path.read(cx).value().to_string();
-        if let Some(stem) = path.strip_suffix(&old) {
+        if format == TABLE || self.format == TABLE {
+            self.step = 0;
+        } else if let Some(stem) = path.strip_suffix(&old) {
             let path = format!("{stem}.{}", extension(format));
             self.set_path(&path, window, cx);
         }
@@ -612,9 +644,43 @@ impl ExportForm {
         kind_of(self.format).is_some_and(Kind::binary)
     }
 
+    /// Chooses a table of the connection with the name to get the rows.
+    pub fn choose_table(
+        &mut self,
+        connection: &str,
+        table: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = self.targets.iter().position(|(_, name)| name == connection) else {
+            return;
+        };
+        self.target = at;
+        self.set_format(TABLE, window, cx);
+        let table = table.to_owned();
+        self.table
+            .update(cx, |input, cx| input.set_value(table, window, cx));
+    }
+
     /// Checks the settings and asks the window to run them.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.state, State::Editing) {
+            return;
+        }
+        if self.format == TABLE {
+            let table = self.table.read(cx).value().trim().to_owned();
+            let Some(&(connection, _)) = self.targets.get(self.target) else {
+                return;
+            };
+            if table.is_empty() {
+                return self.finished(tr("transfer.no_table"), cx);
+            }
+            cx.emit(ExportRequested(ExportJob {
+                scope: self.scope,
+                path: PathBuf::new(),
+                format: Written::Table { connection, table },
+                files: Options::default(),
+            }));
             return;
         }
         let written = self.written(cx);
@@ -651,6 +717,9 @@ impl ExportForm {
 
     /// The first lines of the file, of the rows which are loaded.
     fn preview(&self, cx: &gpui_kit::App) -> Option<String> {
+        if self.format == TABLE {
+            return None;
+        }
         let grid = self.grid.as_ref()?;
         let grid = &grid.read(cx).state.read(cx).delegate().grid;
         let mut rows = snapshot(grid, self.scope == Scope::Selection).ok()?;
@@ -663,6 +732,7 @@ impl ExportForm {
         match &mut written {
             Written::Csv(options) => options.encoding = bobr_transfer::csv::UTF_8,
             Written::Other { context, .. } => context.encoding = bobr_transfer::csv::UTF_8,
+            Written::Table { .. } => return None,
         }
         let mut format = written.format().ok()?;
         let mut out = Vec::new();
@@ -728,9 +798,14 @@ impl Render for ExportForm {
         let muted = cx.theme().muted_foreground;
         let form = match self.step {
             0 => {
+                let mut formats: Vec<_> =
+                    (0..FORMATS).map(|at| format_name(at).to_owned()).collect();
+                if !self.targets.is_empty() {
+                    formats.push(tr("transfer.database"));
+                }
                 let format = choice(
                     "format",
-                    (0..FORMATS).map(|at| format_name(at).to_owned()).collect(),
+                    formats,
                     self.format,
                     this.clone(),
                     |this: &mut Self, at, _| this.pending = Some(Pending::Format(at)),
@@ -758,7 +833,21 @@ impl Render for ExportForm {
                 form.child(row(tr("transfer.source"), scope))
                     .children(note.map(|note| div().text_xs().text_color(muted).child(note)))
                     .child(row(tr("transfer.format"), format))
-                    .children(template)
+                    .children((self.format == TABLE).then(|| {
+                        let names = self.targets.iter().map(|(_, n)| n.clone()).collect();
+                        let connection = choice(
+                            "target",
+                            names,
+                            self.target,
+                            this.clone(),
+                            |this: &mut Self, at, _| this.target = at,
+                        );
+                        v_flex()
+                            .gap_2()
+                            .child(row(tr("transfer.connection"), connection))
+                            .child(row(tr("transfer.table"), Input::new(&self.table)))
+                    }))
+                    .children(template.filter(|_| self.format != TABLE))
             }
             1 => {
                 let preview = (self.scope != Scope::Query)
@@ -840,10 +929,16 @@ impl Render for ExportForm {
                     .child(div().text_xs().text_color(muted).child(summary))
             }
         };
-        let last = self.step + 1 == STEPS;
-        let mut bar = steps(self.step, STEPS, this, |this: &mut Self, step, _| {
-            this.step = step;
-        });
+        // a table needs no settings of a file
+        let count = if self.format == TABLE { 1 } else { STEPS };
+        let last = self.step + 1 == count;
+        let mut bar = if count == 1 {
+            vec![div().flex_1().into_any_element()]
+        } else {
+            steps(self.step, count, this, |this: &mut Self, step, _| {
+                this.step = step;
+            })
+        };
         if last {
             bar.push(
                 Button::new("export")

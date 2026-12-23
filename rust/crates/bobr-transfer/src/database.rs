@@ -1,4 +1,4 @@
-//! Records of a CSV file into one table of PostgreSQL.
+//! Records of a CSV file, or rows of another connection, into one table of PostgreSQL.
 //!
 //! The values go as text literals and the database converts them itself, so decimals, dates and
 //! the rest mean what they mean in SQL. A statement is sent once, whatever happens to it.
@@ -14,6 +14,8 @@ use bobr_jdbc::protocol::Outcome as Sent;
 use bobr_jdbc::script::Connection;
 use bobr_sql::script::Outcome;
 
+use crate::Source;
+use crate::csv::export::whole;
 use crate::csv::{CsvReader, Record};
 
 /// Rows which are not written are listed up to this number; all of them are counted.
@@ -137,15 +139,117 @@ fn quoted(name: &str) -> Result<String, Error> {
     Ok(format!("\"{}\"", name.replace('"', "\"\"")))
 }
 
+/// Where the rows of an import come from.
+pub trait Records {
+    fn record(&mut self) -> Result<Option<Record>, Error>;
+}
+
+impl<R: Read> Records for CsvReader<R> {
+    fn record(&mut self) -> Result<Option<Record>, Error> {
+        CsvReader::record(self)
+    }
+}
+
+/// An array as PostgreSQL reads it. The text of the exports is the one CE shows, which cannot be
+/// read back.
+pub(crate) fn array(items: &[Value]) -> String {
+    let items: Vec<_> = items
+        .iter()
+        .map(|item| match item {
+            Value::Null => "NULL".to_owned(),
+            Value::Array(items) => array(items),
+            item => {
+                let mut text = item.text().unwrap_or_default();
+                if matches!(item, Value::Bytes(_)) {
+                    text.insert_str(0, "\\x");
+                }
+                format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+            }
+        })
+        .collect();
+    format!("{{{}}}", items.join(","))
+}
+
+/// The rows of a query on another connection as records; lines are the numbers of the rows. The
+/// values go as text which PostgreSQL reads back. A plan for them is made by [`Plan::copy`].
+pub struct Copied<'a> {
+    source: &'a mut dyn Source,
+    batch: std::vec::IntoIter<Vec<Value>>,
+    row: u64,
+}
+
+impl<'a> Copied<'a> {
+    pub fn new(source: &'a mut dyn Source) -> Self {
+        Self {
+            source,
+            batch: Vec::new().into_iter(),
+            row: 0,
+        }
+    }
+
+    fn cell(&mut self, value: &Value) -> Result<Option<String>, Error> {
+        Ok(match value {
+            Value::Null => None,
+            Value::Array(items) => Some(array(items)),
+            Value::Struct { .. } => return Err(invalid("A composite value cannot be copied")),
+            // the name of the zone is not a part of what PostgreSQL reads
+            Value::TimestampTz { local, offset, .. } => Some(format!("{local}{offset}")),
+            Value::Lob(lob) => Some(whole(lob, self.source)?),
+            value => value.text(),
+        })
+    }
+}
+
+impl Records for Copied<'_> {
+    fn record(&mut self) -> Result<Option<Record>, Error> {
+        let values = loop {
+            if let Some(values) = self.batch.next() {
+                break values;
+            }
+            match self.source.next_rows()? {
+                Some(rows) => self.batch = rows.into_iter(),
+                None => return Ok(None),
+            }
+        };
+        self.row += 1;
+        let cells = values
+            .iter()
+            .map(|value| self.cell(value))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Record {
+            line: self.row,
+            found: cells.len(),
+            cells,
+        }))
+    }
+}
+
 /// The statement of an import, checked before anything is sent.
 #[derive(Debug)]
 pub struct Plan {
     head: String,
     columns: Vec<(usize, Kind)>,
+    /// An empty value is itself, not NULL: the source tells the two apart.
+    exact: bool,
 }
 
 impl Plan {
+    /// The plan for the records of a CSV file.
     pub fn new(schema: Option<&str>, table: &str, columns: &[Column]) -> Result<Self, Error> {
+        Self::of(schema, table, columns, false)
+    }
+
+    /// The plan for the rows of [`Copied`]: empty values stay empty, and arrays can go.
+    pub fn copy(schema: Option<&str>, table: &str, columns: &[Column]) -> Result<Self, Error> {
+        Self::of(schema, table, columns, true)
+    }
+
+    fn of(
+        schema: Option<&str>,
+        table: &str,
+        columns: &[Column],
+        exact: bool,
+    ) -> Result<Self, Error> {
         if columns.is_empty() {
             return Err(invalid("No column is chosen"));
         }
@@ -154,7 +258,7 @@ impl Plan {
         for column in columns {
             let type_name = column.type_name.to_ascii_lowercase();
             // the CSV form of an array, {'a','b'}, is not what PostgreSQL reads
-            if type_name.starts_with('_') || type_name.ends_with("[]") {
+            if !exact && (type_name.starts_with('_') || type_name.ends_with("[]")) {
                 return Err(invalid(format!(
                     "Arrays cannot be imported: {}",
                     column.name
@@ -179,6 +283,7 @@ impl Plan {
                 names.join(", ")
             ),
             columns: kinds,
+            exact,
         })
     }
 
@@ -195,7 +300,7 @@ impl Plan {
             let value = match (cell, kind) {
                 (None, _) => Value::Null,
                 // the export writes NULL and empty bytes alike; NULL is the usual one
-                (Some(""), Kind::Binary | Kind::Other) => Value::Null,
+                (Some(""), Kind::Binary | Kind::Other) if !self.exact => Value::Null,
                 (Some(hex), Kind::Binary) => Value::parse_hex(hex).map_err(|e| e.to_string())?,
                 (Some(text), _) => Value::Text(text.to_owned()),
             };
@@ -271,10 +376,10 @@ impl Run<'_> {
     }
 }
 
-/// Reads the file to its end and writes it into the table. `progress` gets the number of rows
-/// which were sent. An error of the file itself stops the import whatever `on_error` says.
-pub fn import<R: Read>(
-    reader: &mut CsvReader<R>,
+/// Reads the records to their end and writes them into the table. `progress` gets the number of rows
+/// which were sent. An error of the records themselves stops the import whatever `on_error` says.
+pub fn import(
+    reader: &mut dyn Records,
     plan: &Plan,
     settings: &Settings,
     target: &mut dyn Target,
@@ -335,9 +440,9 @@ pub fn import<R: Read>(
     run.report
 }
 
-fn rows<R: Read>(
+fn rows(
     run: &mut Run<'_>,
-    reader: &mut CsvReader<R>,
+    reader: &mut dyn Records,
     plan: &Plan,
     settings: &Settings,
     progress: &mut dyn FnMut(u64),

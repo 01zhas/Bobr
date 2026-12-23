@@ -13,7 +13,7 @@ use bobr_sql::analysis::Grammar;
 use bobr_sql::script::{Failure, Outcome};
 use bobr_transfer::csv::{CsvExport, CsvReader, ExportOptions, ImportOptions};
 use bobr_transfer::database::{
-    Column, End, Fault, Imported, OnError, Plan, Settings, Target, import,
+    Column, Copied, End, Fault, Imported, OnError, Plan, Settings, Target, import,
 };
 use bobr_transfer::formats::{Context, Kind, create};
 use bobr_transfer::{Column as Named, Format};
@@ -427,6 +427,82 @@ fn a_table_exported_to_csv_and_imported_is_the_same() {
                        ON a.t IS NOT DISTINCT FROM b.t AND a.n = b.n";
     assert_eq!(query(&mut connection, same_arrays), [[Value::Int(1)]]);
 
+    // a copy from one connection to another: empty bytes and arrays stay what they are
+    let other = connect(&worker, std::env::var("BOBR_JDBC_PG_URL").unwrap());
+    let mut target = Connection {
+        worker: &worker,
+        session: other,
+        generation: 1,
+        operation: 100,
+        grammar: Grammar::PostgreSql,
+        page_rows: 10_000,
+    };
+    query(
+        &mut target,
+        "CREATE TEMP TABLE copied (id int8 PRIMARY KEY, data bytea, list text[], at timestamptz, \
+         amount numeric)",
+    );
+    let rows = query(
+        &mut connection,
+        "SELECT g::int8, ''::bytea, ARRAY['a\"b', NULL, ''], '2026-01-02 03:04:05+05'::timestamptz, \
+         12345678901234567890.000000001 FROM generate_series(1, 250) g",
+    );
+    let columns: Vec<Column> = [
+        ("id", "int8"),
+        ("data", "bytea"),
+        ("list", "_text"),
+        ("at", "timestamptz"),
+        ("amount", "numeric"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(source, (name, type_name))| column(name, type_name, source))
+    .collect();
+    let plan_copy = Plan::copy(None, "copied", &columns).unwrap();
+    let copy = |target: &mut Connection<'_>, canceled: &dyn Fn() -> bool, every: Option<u64>| {
+        let mut source = Rows(Some(rows.clone()));
+        let settings = Settings {
+            commit_rows: every,
+            ..Settings::default()
+        };
+        import(
+            &mut Copied::new(&mut source),
+            &plan_copy,
+            &settings,
+            target,
+            canceled,
+            &mut |_| {},
+        )
+    };
+    // canceled after the first commit: what it committed stays, and is counted
+    let asked = std::cell::Cell::new(0);
+    let report = copy(
+        &mut target,
+        &|| {
+            asked.set(asked.get() + 1);
+            asked.get() > 150
+        },
+        Some(100),
+    );
+    assert_eq!((report.committed, &report.end), (100, &End::Canceled));
+    let count = "SELECT count(*) FROM copied";
+    assert_eq!(query(&mut target, count), [[Value::Int(100)]]);
+    // the keys of those rows are taken: the constraint stops the copy and nothing is added
+    let report = copy(&mut target, &|| false, None);
+    assert_eq!(report.committed, 0);
+    assert!(
+        matches!(report.end, End::Stopped { .. }),
+        "{:?}",
+        report.end
+    );
+    query(&mut target, "TRUNCATE copied");
+    let report = copy(&mut target, &|| false, None);
+    assert_eq!((report.committed, &report.end), (250, &End::Done));
+    let same = "SELECT count(*) FROM copied WHERE data = ''::bytea \
+                AND list IS NOT DISTINCT FROM ARRAY['a\"b', NULL, ''] \
+                AND at = '2026-01-02 03:04:05+05' AND amount = 12345678901234567890.000000001";
+    assert_eq!(query(&mut target, same), [[Value::Int(250)]]);
+
     // the keys are taken now: nothing is added
     let mut reader = CsvReader::new(file.as_slice(), options).unwrap();
     let report = import(
@@ -446,6 +522,25 @@ fn a_table_exported_to_csv_and_imported_is_the_same() {
     let count = query(&mut connection, "SELECT count(*) FROM target");
     assert_eq!(count, [[Value::Int(3)]]);
     worker.stop(Duration::from_secs(10));
+}
+
+/// The rows of a query which was read before.
+struct Rows(Option<Vec<Vec<Value>>>);
+
+impl bobr_data::LobSource for Rows {
+    fn read(&mut self, _: u64, _: u64, _: &mut [u8]) -> Result<usize, bobr_core::Error> {
+        Ok(0)
+    }
+}
+
+impl bobr_transfer::Source for Rows {
+    fn columns(&self) -> &[Named] {
+        &[]
+    }
+
+    fn next_rows(&mut self) -> Result<Option<Vec<Vec<Value>>>, bobr_core::Error> {
+        Ok(self.0.take())
+    }
 }
 
 struct NoLobs;

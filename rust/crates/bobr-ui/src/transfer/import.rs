@@ -75,7 +75,7 @@ pub struct ImportJob {
     pub plan: std::sync::Arc<Plan>,
 }
 
-fn said(report: &Imported) -> String {
+pub(crate) fn said(report: &Imported) -> String {
     let mut lines = vec![format!("{} {}", tr("transfer.committed"), report.committed)];
     if report.skipped > 0 {
         lines.push(format!("{} {}", tr("transfer.skipped"), report.skipped));

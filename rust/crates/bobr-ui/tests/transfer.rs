@@ -35,11 +35,15 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
     let state = serde_json::json!({"version": 1, "projects": {"General": {"profiles": {
         "p1": {"name": "local", "driver": "postgres-jdbc", "configuration": {
             "host": "localhost", "port": port, "database": "postgres", "user": user}},
+        "p2": {"name": "other", "driver": "postgres-jdbc", "configuration": {
+            "host": "localhost", "port": port, "database": "postgres", "user": user}},
     }}}});
     fs::write(root.join("workspace/state.json"), state.to_string()).unwrap();
 
     let data = Data::open(&root).unwrap();
-    let profile = data.profiles().into_iter().next().unwrap();
+    let profiles = data.profiles();
+    let profile = profiles.iter().find(|p| p.id == "p1").unwrap().clone();
+    let second = profiles.iter().find(|p| p.id == "p2").unwrap().clone();
     let java = Java::from_environment(data.root());
     let mut main = None;
     let window = cx.open_window(size(px(1200.), px(800.)), |window, cx| {
@@ -54,9 +58,13 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.run_until_parked();
+    let other = connection::open(&java, &second, None, 2).expect("a connection");
     let active = connection::open(&java, &profile, None, 1).expect("a connection");
     cx.update(|cx| {
-        connection::global(cx).update(cx, |all, cx| all.set(Some(active), cx));
+        connection::global(cx).update(cx, |all, cx| {
+            all.set(Some(other), cx);
+            all.set(Some(active), cx);
+        });
         main.update(cx, |main, cx| {
             let mut session = main.session().clone();
             session.connection = Some("local".into());
@@ -219,5 +227,54 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
         "select count(*) from (select * from src except select * from dst) d;",
     );
     assert_eq!(rows(cx), ["[Int(0)]"]);
+
+    // All rows of a query into a table of the other connection, which has a session of its own
+    let copy = format!("bobr_copy_{}", std::process::id());
+    script(
+        cx,
+        &format!(
+            "create table {copy}(like src including all);\n\
+             select * from src order by id;"
+        ),
+    );
+    emit(cx, &main, ResultsEvent::Export);
+    let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
+    cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+            form.choose_table("other", &format!("public.{copy}"), window, cx);
+            form.set_scope(Scope::Query, cx);
+            form.start(cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let report = cx.update(|cx| form.read(cx).report().map(str::to_owned));
+    assert!(
+        report.as_deref().is_some_and(|r| r.contains("2501")),
+        "{report:?}"
+    );
+    cx.update_window(window, |_, window, cx| {
+        gpui_kit::component::WindowExt::close_dialog(window, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    script(
+        cx,
+        &format!(
+            "select count(*) from ((table src except table {copy}) union all \
+             (table {copy} except table src)) d;"
+        ),
+    );
+    assert_eq!(rows(cx), ["[Int(0)]"]);
+    // dropping a table asks first
+    script(cx, &format!("drop table {copy};"));
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_action(
+            Box::new(gpui_kit::base::actions::Confirm { secondary: false }),
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
     fs::remove_dir_all(root).unwrap();
 }

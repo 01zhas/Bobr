@@ -10,7 +10,7 @@ use bobr_jdbc::script::Connection as Statements;
 use bobr_jdbc::supervisor::Session;
 use bobr_sql::analysis::Grammar;
 use bobr_sql::script::Outcome;
-use bobr_transfer::database::Target;
+use bobr_transfer::database::{self, Plan, Settings, Target};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Window, px};
@@ -71,6 +71,74 @@ fn columns_of(
     }
 }
 
+/// Writes the rows of `source` into the table of the connection `reserved`, into the columns
+/// with the same names. Returns the report and what releases the connection.
+fn copy_into(
+    reserved: Reserved,
+    table: &str,
+    source: &mut dyn bobr_transfer::Source,
+    progress: &Progress,
+) -> (String, Option<(u64, u64)>) {
+    let generation = reserved.active.generation;
+    let mut connection = statements(&reserved, reserved.active.session);
+    let canceled = || {
+        progress.cancel.load(std::sync::atomic::Ordering::Relaxed)
+            || reserved.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    };
+    let (schema, name) = match table.split_once('.') {
+        Some((schema, name)) => (Some(schema), name),
+        None => (None, table),
+    };
+    let full = match schema {
+        Some(schema) => format!("{}.{}", quoted(schema), quoted(name)),
+        None => quoted(name),
+    };
+    let plan = columns_of(&mut connection, &full).and_then(|found| {
+        let columns = source
+            .columns()
+            .iter()
+            .enumerate()
+            .map(|(at, column)| {
+                let (_, type_name) = found
+                    .iter()
+                    .find(|(name, _)| *name == column.name)
+                    .ok_or_else(|| format!("{} {}", tr("transfer.no_column"), column.name))?;
+                Ok(database::Column {
+                    name: column.name.clone(),
+                    type_name: type_name.clone(),
+                    source: at,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Plan::copy(schema, name, &columns).map_err(|error| error.to_string())
+    });
+    let report = match plan {
+        Ok(plan) => {
+            let report = database::import(
+                &mut database::Copied::new(source),
+                &plan,
+                &Settings::default(),
+                &mut connection,
+                &canceled,
+                &mut |rows| {
+                    progress
+                        .rows
+                        .store(rows, std::sync::atomic::Ordering::Relaxed)
+                },
+            );
+            let mut report = import::said(&report);
+            if !reserved.auto_commit
+                && let Err(fault) = connection.transaction(Transaction::AutoCommit(false))
+            {
+                report = format!("{report}\n{fault:?}");
+            }
+            report
+        }
+        Err(message) => message,
+    };
+    (report, Some((generation, connection.operation)))
+}
+
 impl MainWindow {
     /// "Export data" of the tab of results.
     pub(super) fn export_rows(
@@ -92,6 +160,7 @@ impl MainWindow {
             more,
             schema: None,
             name: "export".to_owned(),
+            targets: Vec::new(),
         };
         self.open_export(from, None, generation, window, cx);
     }
@@ -116,6 +185,7 @@ impl MainWindow {
                 more: false,
                 schema: Some(object.schema),
                 name: object.name,
+                targets: Vec::new(),
             };
             return self.open_export(from, object.database, generation, window, cx);
         }
@@ -159,12 +229,18 @@ impl MainWindow {
 
     fn open_export(
         &mut self,
-        from: ExportFrom,
+        mut from: ExportFrom,
         database: Option<String>,
         generation: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let others = connection::global(cx);
+        let others = others.read(cx).all().iter();
+        from.targets = others
+            .filter(|open| open.generation != generation)
+            .map(|open| (open.generation, open.name.clone()))
+            .collect();
         let root = Self::data(cx).root().to_owned();
         let (grid, sql) = (from.grid.clone(), from.sql.clone());
         let form = cx.new(|cx| ExportForm::new(&root, from, window, cx));
@@ -196,6 +272,25 @@ impl MainWindow {
         });
     }
 
+    /// Holds the connection which gets the rows of a copy, if the job is one. `None` is a
+    /// connection which cannot be written now.
+    fn target_of(
+        &mut self,
+        job: &ExportJob,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Option<Reserved>> {
+        let export::Written::Table { connection, .. } = &job.format else {
+            return Some(None);
+        };
+        let active = connection::global(cx).read(cx).of(*connection);
+        // The copy commits on its own, which would end the transaction of the user
+        if self.held(active, window, cx) {
+            return None;
+        }
+        self.reserve(*connection, window, cx).map(Some)
+    }
+
     fn export_copy(
         &mut self,
         form: &Entity<ExportForm>,
@@ -204,13 +299,26 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(target) = self.target_of(&job, window, cx) else {
+            return;
+        };
         let progress = Progress::default();
         form.update(cx, |form, cx| form.started(progress.clone(), cx));
-        let task = cx.background_spawn(async move { export::write(&job, &mut rows, &progress) });
+        let task = cx.background_spawn(async move {
+            match (&job.format, target) {
+                (export::Written::Table { table, .. }, Some(target)) => {
+                    copy_into(target, table, &mut rows, &progress)
+                }
+                _ => (export::write(&job, &mut rows, &progress), None),
+            }
+        });
         let form = form.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let report = task.await;
+            let (report, held) = task.await;
             _ = this.update(cx, |this, cx| {
+                if let Some((generation, operation)) = held {
+                    this.release(generation, operation, cx);
+                }
                 this.log(report.clone(), cx);
                 form.update(cx, |form, cx| form.finished(report, cx));
             });
@@ -230,6 +338,10 @@ impl MainWindow {
         let Some(reserved) = self.reserve(generation, window, cx) else {
             return;
         };
+        let Some(target) = self.target_of(&job, window, cx) else {
+            self.release(generation, reserved.operation, cx);
+            return;
+        };
         let progress = Progress {
             cancel: reserved.cancel.clone(),
             ..Progress::default()
@@ -240,7 +352,10 @@ impl MainWindow {
             let canceled = move || cancel.load(std::sync::atomic::Ordering::Relaxed);
             let (session, auto_commit) = match session_of(&reserved, database.as_deref()) {
                 Ok(session) => session,
-                Err(message) => return (message, reserved.operation),
+                Err(message) => {
+                    let held = target.map(|t| (t.active.generation, t.operation));
+                    return (message, reserved.operation, held);
+                }
             };
             let mut connection = statements(&reserved, session);
             // With auto commit the driver of PostgreSQL reads the whole result at once; in a
@@ -248,31 +363,46 @@ impl MainWindow {
             if auto_commit
                 && let Err(fault) = connection.transaction(Transaction::AutoCommit(false))
             {
-                return (format!("{fault:?}"), connection.operation);
+                let held = target.map(|t| (t.active.generation, t.operation));
+                return (format!("{fault:?}"), connection.operation, held);
             }
+            let mut held = None;
             let mut report = match export::Query::start(&mut connection, sql, &canceled) {
                 Ok(mut query) => {
                     let mut job = job;
                     if let export::Written::Other { context, .. } = &mut job.format {
                         context.json_columns = query.json.clone();
                     }
-                    let report = export::write(&job, &mut query, &progress);
+                    let report = match (&job.format, target) {
+                        (export::Written::Table { table, .. }, Some(target)) => {
+                            let (report, after) = copy_into(target, table, &mut query, &progress);
+                            held = after;
+                            report
+                        }
+                        _ => export::write(&job, &mut query, &progress),
+                    };
                     query.close();
                     report
                 }
-                Err(error) => error.to_string(),
+                Err(error) => {
+                    held = target.map(|t| (t.active.generation, t.operation));
+                    error.to_string()
+                }
             };
             if auto_commit && let Err(fault) = connection.transaction(Transaction::AutoCommit(true))
             {
                 report = format!("{report}\n{fault:?}");
             }
-            (report, connection.operation)
+            (report, connection.operation, held)
         });
         let form = form.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let (report, operation) = task.await;
+            let (report, operation, held) = task.await;
             _ = this.update(cx, |this, cx| {
                 this.release(generation, operation, cx);
+                if let Some((generation, operation)) = held {
+                    this.release(generation, operation, cx);
+                }
                 this.log(report.clone(), cx);
                 form.update(cx, |form, cx| form.finished(report, cx));
             });
