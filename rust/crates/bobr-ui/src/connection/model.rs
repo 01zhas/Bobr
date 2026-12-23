@@ -24,6 +24,7 @@ use bobr_core::Error;
 use bobr_core::credentials::{Kept, Secret, SecretStore, Vault};
 use bobr_core::profiles::{Profile, Profiles, Scope};
 use bobr_providers::pg;
+use bobr_workspace::behavior::behavior;
 
 use crate::connection::Profile as Target;
 use crate::connection::network::{Network, SOCKS, SSH};
@@ -365,6 +366,8 @@ impl Saved {
             driver: draft.driver.clone(),
             settings,
             network,
+            // a connection under test is a development one
+            behavior: behavior(&Value::Null, &Default::default()),
         };
         Ok((target, typed.or_else(saved)))
     }
@@ -395,6 +398,7 @@ impl Saved {
                 driver: profile.driver.clone(),
                 settings,
                 network: Network::read(&json!({ "handlers": handlers(&draft.values) })),
+                behavior: behavior(&Value::Null, &Default::default()),
             })
         });
         targets.collect()

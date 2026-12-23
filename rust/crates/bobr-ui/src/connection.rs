@@ -13,6 +13,7 @@
 //! form and is handed to the driver. An open connection keeps it in memory, to open the other
 //! databases of the server; it is written nowhere.
 
+pub mod bootstrap;
 pub mod import;
 pub mod import_view;
 pub mod metadata;
@@ -25,10 +26,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use bobr_jdbc::execution::{Transaction, transaction};
 use bobr_jdbc::protocol::Message;
 use bobr_jdbc::supervisor::{Launch, Session, Supervisor};
 use bobr_network::tls::NameCheckThroughTunnel;
 use bobr_providers::{Driver, DriverRegistry, Password, Settings, pg};
+use bobr_workspace::behavior::{Behavior, behavior, connection_types};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Global};
 use serde_json::Value;
@@ -96,6 +99,8 @@ pub struct Profile {
     pub settings: Settings,
     /// The SSH tunnel and the proxy.
     pub network: Network,
+    /// What the type of the connection and its settings ask for.
+    pub behavior: Behavior,
 }
 
 /// The profiles of the state of the workspace, by project and name.
@@ -103,6 +108,7 @@ pub fn profiles(state: &Value) -> Vec<Profile> {
     let projects = state["projects"].as_object().into_iter().flatten();
     let mut found: Vec<Profile> = projects
         .flat_map(|(project, content)| {
+            let types = connection_types(content);
             let profiles = content["profiles"].as_object().into_iter().flatten();
             profiles.map(move |(id, profile)| {
                 let configuration = &profile["configuration"];
@@ -112,6 +118,7 @@ pub fn profiles(state: &Value) -> Vec<Profile> {
                     .into_iter()
                     .flatten();
                 Profile {
+                    behavior: behavior(profile, &types),
                     project: project.clone(),
                     id: id.clone(),
                     name: profile["name"].as_str().unwrap_or(id).to_owned(),
@@ -146,6 +153,7 @@ pub struct Active {
     pub driver: Driver,
     pub worker: Arc<Supervisor>,
     pub session: Session,
+    pub behavior: Behavior,
     /// Grows with each connection, so that late answers of an earlier one are told apart.
     pub generation: u64,
     login: Login,
@@ -235,6 +243,7 @@ impl Active {
             self.login.password.as_ref(),
             self.login.jars.clone(),
         )?;
+        bootstrap::run(&self.worker, session, &self.driver, &self.behavior)?;
         sessions.insert(key.to_owned(), session);
         Ok(session)
     }
@@ -307,11 +316,19 @@ pub fn dial(
         start_timeout: CONNECT_WAIT,
     }));
     let jars = java.jars();
+    bootstrap::restrict(&mut settings, driver, &profile.behavior);
     let session = start(&worker, driver, &settings, password.as_ref(), jars.clone())?;
+    bootstrap::run(&worker, session, driver, &profile.behavior)?;
+    if !profile.behavior.auto_commit {
+        let off = Transaction::AutoCommit(false);
+        transaction(&worker, session, off, CONNECT_WAIT)
+            .map_err(|_| "The connection did not switch auto-commit off".to_owned())?;
+    }
     Ok(Active {
         project: profile.project.clone(),
         id: profile.id.clone(),
         name: profile.name.clone(),
+        behavior: profile.behavior.clone(),
         driver: driver.clone(),
         worker,
         session,

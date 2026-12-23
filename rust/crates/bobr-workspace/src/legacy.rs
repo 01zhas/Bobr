@@ -25,6 +25,8 @@ pub struct Project {
     /// Connection folders and profiles, as in `data-sources.json` but without secrets.
     pub folders: Map<String, Value>,
     pub profiles: Map<String, Value>,
+    /// Connection types of the user, by id, see [`crate::behavior`].
+    pub types: Map<String, Value>,
     /// Script path to the connection it uses, as in `project-metadata.json`.
     pub links: Map<String, Value>,
     /// Paths under the project of the files in `Scripts`.
@@ -145,6 +147,7 @@ fn read_project(root: &Path, name: &str, problems: &mut Vec<String>) -> Project 
     let mut project = Project {
         folders: object(&mut sources, "folders"),
         profiles: object(&mut sources, "connections"),
+        types: object(&mut sources, "connection-types"),
         links: object(&mut metadata, "resources"),
         scripts: Vec::new(),
     };

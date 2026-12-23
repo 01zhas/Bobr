@@ -7,7 +7,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex,
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{Action, App, Context, Div, SharedString, Window, div};
+use gpui_kit::{Action, App, Context, Div, SharedString, Window, div, rgb};
 
 use super::commands::*;
 use super::window::MainWindow;
@@ -19,6 +19,8 @@ use crate::i18n::tr;
 pub struct Session {
     /// The profile chosen in the toolbar.
     pub connection: Option<String>,
+    /// The type of an open connection which is not a development one, and its colour.
+    pub mark: Option<(String, u32)>,
     pub connected: bool,
     pub auto_commit: bool,
     /// Statements of the open transaction, 0 when there is none.
@@ -31,6 +33,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             connection: None,
+            mark: None,
             connected: false,
             auto_commit: true,
             pending: 0,
@@ -256,6 +259,16 @@ pub(super) fn toolbar(
                         }
                     },
                 ))
+                .children(session.mark.clone().map(|(name, color)| {
+                    div()
+                        .id("connection-type")
+                        .px_1()
+                        .rounded_sm()
+                        .text_xs()
+                        .bg(rgb(color))
+                        .text_color(rgb(0x1f1f1f))
+                        .child(name)
+                }))
                 .child(selector(
                     button("schema", ce("folder"), "toolbar.schema")
                         .label(session.schema.clone().unwrap_or_else(|| "N/A".to_owned()))

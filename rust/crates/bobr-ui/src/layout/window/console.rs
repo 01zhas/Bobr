@@ -16,6 +16,7 @@ use bobr_providers::Password;
 use bobr_sql::analysis::Grammar;
 use bobr_sql::script::{Finish, Host, Outcome, Risk, Runner, Status, Stop, Target, Variables};
 use bobr_sql::{Options, Splitter};
+use bobr_workspace::behavior::Behavior;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::dialog::Dialog;
@@ -264,6 +265,8 @@ struct Request {
     jump: bool,
     /// The connection to run on, else that of the current tab.
     on: Option<u64>,
+    /// The user has said yes to running on a connection which asks before each execution.
+    confirmed: bool,
 }
 
 /// What a run is asked to do.
@@ -409,6 +412,25 @@ fn run(active: &Active, job: &Job, variables: &mut Variables, cancel: &AtomicBoo
     Some(ran)
 }
 
+/// What the toolbar shows of the type: nothing for the white one of a development connection.
+fn mark(behavior: &Behavior) -> Option<(String, u32)> {
+    let mut parts = behavior
+        .color
+        .split(',')
+        .map(|part| part.trim().parse::<u8>());
+    let (Some(Ok(r)), Some(Ok(g)), Some(Ok(b)), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let color = u32::from_be_bytes([0, r, g, b]);
+    let mut name = behavior.kind.name.clone();
+    if behavior.read_only {
+        name = format!("{name} · {}", tr("console.read_only"));
+    }
+    (color != 0xffffff || behavior.read_only).then_some((name, color))
+}
+
 impl MainWindow {
     /// What the toolbar shows: the connection of the current tab, chosen in the toolbar or else
     /// that of its script, and whether it is open.
@@ -419,8 +441,10 @@ impl MainWindow {
         session.connected = false;
         session.auto_commit = true;
         session.pending = 0;
+        session.mark = None;
         if let Some(active) = self.open_for(editor.as_ref(), cx) {
             session.connected = true;
+            session.mark = mark(&active.behavior);
             if let Some(state) = self.console.sessions.get(&active.generation) {
                 session.auto_commit = state.auto_commit;
                 session.pending = state.pending;
@@ -656,6 +680,7 @@ impl MainWindow {
                 this.console.connecting = false;
                 match opened {
                     Ok(active) => {
+                        this.console.session(generation).auto_commit = active.behavior.auto_commit;
                         this.session.connection = Some(active.name.clone());
                         // The tab which asked, even if another one is current now
                         if let Some(editor) = editor.as_ref().and_then(WeakEntity::upgrade) {
@@ -793,6 +818,7 @@ impl MainWindow {
                 tab,
                 jump: true,
                 on: None,
+                confirmed: false,
             },
             false,
             window,
@@ -829,6 +855,10 @@ impl MainWindow {
         // Without the question the statement goes as if it was already answered
         let approved = approved || !Self::confirms(&active, cx);
         if self.busy_on(Some(generation), window, cx) {
+            return;
+        }
+        if active.behavior.kind.confirm_execute && !request.confirmed {
+            self.confirm_execution(request, &active.name, window, cx);
             return;
         }
         // A new tab leaves the others as they are
@@ -876,6 +906,33 @@ impl MainWindow {
         })
         .detach();
         cx.notify();
+    }
+
+    fn confirm_execution(
+        &mut self,
+        request: Request,
+        connection: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.weak_entity();
+        let text = format!("{} {connection}", tr("console.confirm_text"));
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (this, mut request) = (this.clone(), request.clone());
+            request.confirmed = true;
+            alert
+                .title(tr("console.confirm_title"))
+                .description(text.clone())
+                .ok_text(tr("command.execute"))
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    let (this, request) = (this.clone(), request.clone());
+                    window.defer(cx, move |window, cx| {
+                        _ = this.update(cx, |this, cx| this.send(request, false, window, cx));
+                    });
+                    true
+                })
+        });
     }
 
     fn confirm_dangerous(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
@@ -991,7 +1048,11 @@ impl MainWindow {
             Into::Again(_, base) => base.clone(),
             _ => sql,
         };
-        let writable = save::source_table(&sql).is_some();
+        let read_only = connection::global(cx)
+            .read(cx)
+            .of(generation)
+            .is_some_and(|active| active.behavior.read_only);
+        let writable = !read_only && save::source_table(&sql).is_some();
         let names = columns.iter().map(|(name, _)| name.clone()).collect();
         let types = columns.iter().map(|(_, kind)| kind.clone()).collect();
         let more = open.is_some();
@@ -1207,6 +1268,7 @@ impl MainWindow {
             tab: editor.downgrade(),
             jump: false,
             on: None,
+            confirmed: false,
         };
         // Nothing is run, so nothing is asked about. A semicolon could start a second
         // statement, which the usual question then covers.
@@ -1316,6 +1378,7 @@ impl MainWindow {
             tab: editor.downgrade(),
             jump: false,
             on: None,
+            confirmed: false,
         };
         self.send(request, false, window, cx);
     }
@@ -1614,6 +1677,7 @@ impl MainWindow {
             tab: owner,
             jump: false,
             on: Some(on),
+            confirmed: false,
         };
         self.send(request, false, window, cx);
     }

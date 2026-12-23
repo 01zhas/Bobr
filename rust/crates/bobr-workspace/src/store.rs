@@ -100,7 +100,11 @@ impl Store {
             let entry = &mut member(&mut state, "projects")
                 .entry(name.clone())
                 .or_insert_with(|| json!({}));
-            for (key, from) in [("folders", &project.folders), ("links", &project.links)] {
+            for (key, from) in [
+                ("folders", &project.folders),
+                ("links", &project.links),
+                ("connection-types", &project.types),
+            ] {
                 let into = member(entry, key);
                 for (id, value) in from {
                     into.entry(id.clone()).or_insert_with(|| value.clone());
