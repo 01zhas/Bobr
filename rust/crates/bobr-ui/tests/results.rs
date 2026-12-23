@@ -252,3 +252,42 @@ fn panels_open_close_and_ask_only_for_other_rows(cx: &mut TestAppContext) {
         assert_eq!(Area::from_json(&area.to_json()), area);
     });
 }
+
+#[gpui_kit::test]
+fn profile_and_chart_ask_nothing_until_told(cx: &mut TestAppContext) {
+    let (window, results, events) = open(cx);
+    let grid = show(cx, window, &results);
+    cx.update_window(window, |_, _, cx| {
+        results.update(cx, |view, cx| {
+            view.set_source("select * from t".into(), vec!["int4".into(); 2], cx)
+        });
+    })
+    .unwrap();
+    cx.update(|cx| Area::toggle("profile", cx));
+    draw(cx, window);
+    cx.update(|cx| Area::toggle("chart", cx));
+    for kind in ["line", "bar", "area", "pie", "histogram"] {
+        cx.update(|cx| {
+            let area = cx.global_mut::<Area>();
+            area.chart.kind = kind.to_owned();
+            area.chart.x = Some("text".to_owned());
+        });
+        draw(cx, window);
+    }
+    cx.update(|cx| {
+        grid.update(cx, |view, cx| {
+            view.update(cx, |delegate| {
+                delegate.grid.select(Place { row: 0, column: 0 })
+            })
+        });
+        let area = Area::get(cx);
+        assert_eq!(Area::from_json(&area.to_json()), area);
+    });
+    draw(cx, window);
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .all(|e| !matches!(e, ResultsEvent::Side { .. }))
+    );
+}

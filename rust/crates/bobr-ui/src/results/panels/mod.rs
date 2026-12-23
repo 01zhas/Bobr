@@ -7,8 +7,10 @@
 //! [`register`] adds a panel of an extension.
 
 mod calc;
+pub mod chart;
 mod grouping;
 mod metadata;
+mod profile;
 mod references;
 
 use bobr_data::{Table, Value};
@@ -84,6 +86,18 @@ impl Default for Registry {
                         .into()
                 },
             ),
+            spec(
+                "profile",
+                "results.panel.profile",
+                "panel_profile",
+                |view, _, cx| cx.new(|_| profile::ProfilePanel::new(view)).into(),
+            ),
+            spec(
+                "chart",
+                "results.panel.chart",
+                "panel_chart",
+                |view, _, cx| cx.new(|_| chart::ChartPanel::new(view)).into(),
+            ),
         ])
     }
 }
@@ -102,6 +116,9 @@ pub struct Area {
     /// Ids of the functions of the Calc panel.
     pub functions: Vec<String>,
     pub by_columns: bool,
+    /// Ids of the metrics of the Profile panel.
+    pub metrics: Vec<String>,
+    pub chart: chart::Choice,
 }
 
 impl Global for Area {}
@@ -114,6 +131,11 @@ impl Default for Area {
             width: DEFAULT_WIDTH,
             functions: calc::DEFAULT.iter().map(|id| (*id).to_owned()).collect(),
             by_columns: false,
+            metrics: profile::METRICS
+                .iter()
+                .map(|(id, _)| (*id).to_owned())
+                .collect(),
+            chart: chart::Choice::default(),
         }
     }
 }
@@ -150,6 +172,13 @@ impl Area {
             "width": self.width,
             "functions": self.functions,
             "byColumns": self.by_columns,
+            "metrics": self.metrics,
+            "chart": {
+                "kind": self.chart.kind,
+                "aggregate": self.chart.aggregate,
+                "x": self.chart.x,
+                "y": self.chart.y,
+            },
         })
     }
 
@@ -172,6 +201,20 @@ impl Area {
                 .map_or(default.width, |width| width as f32),
             functions: texts(&value["functions"]).unwrap_or(default.functions),
             by_columns: value["byColumns"].as_bool().unwrap_or(false),
+            metrics: texts(&value["metrics"]).unwrap_or(default.metrics),
+            chart: {
+                let chart = &value["chart"];
+                let known = |key: &str, known: &[&str], default: String| {
+                    let value = chart[key].as_str().filter(|v| known.contains(v));
+                    value.map_or(default, str::to_owned)
+                };
+                chart::Choice {
+                    kind: known("kind", &chart::KINDS, default.chart.kind),
+                    aggregate: known("aggregate", &chart::AGGREGATES, default.chart.aggregate),
+                    x: chart["x"].as_str().map(str::to_owned),
+                    y: texts(&chart["y"]).unwrap_or_default(),
+                }
+            },
         }
     }
 }
