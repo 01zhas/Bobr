@@ -130,6 +130,14 @@ pub enum Job {
         schema_only: bool,
         data_only: bool,
     },
+    /// Every database of the server with its roles and tablespaces, as one script.
+    BackupAll {
+        /// The database `pg_dumpall` connects to first.
+        database: String,
+        path: PathBuf,
+        /// Roles and tablespaces alone.
+        globals_only: bool,
+    },
     /// The format of the file says which program restores it.
     Restore {
         database: String,
@@ -142,13 +150,17 @@ pub enum Job {
 impl Job {
     pub fn database(&self) -> &str {
         match self {
-            Job::Backup { database, .. } | Job::Restore { database, .. } => database,
+            Job::Backup { database, .. }
+            | Job::BackupAll { database, .. }
+            | Job::Restore { database, .. } => database,
         }
     }
 
     pub fn path(&self) -> &Path {
         match self {
-            Job::Backup { path, .. } | Job::Restore { path, .. } => path,
+            Job::Backup { path, .. }
+            | Job::BackupAll { path, .. }
+            | Job::Restore { path, .. } => path,
         }
     }
 
@@ -156,6 +168,7 @@ impl Job {
     pub fn program(&self) -> Result<&'static str, Error> {
         match self {
             Job::Backup { .. } => Ok("pg_dump"),
+            Job::BackupAll { .. } => Ok("pg_dumpall"),
             Job::Restore { path, .. } => Ok(if archive(path)? { "pg_restore" } else { "psql" }),
         }
     }
@@ -187,6 +200,12 @@ impl Job {
                 }
                 if *data_only {
                     arguments.push("--data-only".into());
+                }
+            }
+            Job::BackupAll { globals_only, .. } => {
+                arguments.extend(["--verbose".into(), file("--file=")]);
+                if *globals_only {
+                    arguments.push("--globals-only".into());
                 }
             }
             Job::Restore { clean, .. } if program == "pg_restore" => {
@@ -350,13 +369,15 @@ pub fn run(
         return Err(invalid("Give the full path of the file"));
     }
     let program = job.program()?;
-    let backup = matches!(job, Job::Backup { .. });
+    let backup = matches!(job, Job::Backup { .. } | Job::BackupAll { .. });
     // nothing is written over
     if backup && job.path().exists() {
         return Err(invalid("The file exists already. Give a new name"));
     }
     let _claim = Claim::take(match job {
-        Job::Backup { path, .. } => format!("file {}", path.display()),
+        Job::Backup { path, .. } | Job::BackupAll { path, .. } => {
+            format!("file {}", path.display())
+        }
         Job::Restore { database, .. } => format!("database {database} of {}", server.name()),
     })?;
     let path = find_program(program, chosen, if backup { needed } else { 0 })?;

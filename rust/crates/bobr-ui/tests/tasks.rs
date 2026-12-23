@@ -146,3 +146,24 @@ fn a_backup_is_canceled(cx: &mut TestAppContext) {
     let message = view.read_with(cx, |view, _| view.message().map(str::to_owned));
     assert!(message.is_some_and(|text| text.contains("Canceled")));
 }
+
+#[gpui_kit::test]
+fn the_whole_server_is_backed_up_with_pg_dumpall(cx: &mut TestAppContext) {
+    let runner = Arc::new(Fake::default());
+    runner.end.store(true, Ordering::Relaxed);
+    let (window, view) = open(cx, Kind::Backup, &runner);
+    act(cx, window, &view, |view, window, cx| {
+        view.set_file("/tmp/all.sql", window, cx);
+        view.set_all(true, true, cx);
+        view.start(window, cx);
+    });
+    until(cx, |cx| view.read_with(cx, |view, _| !view.running()));
+    assert_eq!(
+        *runner.started.lock().unwrap(),
+        [Job::BackupAll {
+            database: "sales".into(),
+            path: "/tmp/all.sql".into(),
+            globals_only: true,
+        }]
+    );
+}

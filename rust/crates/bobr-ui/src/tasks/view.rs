@@ -69,6 +69,9 @@ pub struct DumpView {
     schema_only: bool,
     data_only: bool,
     clean: bool,
+    /// The whole server with `pg_dumpall`, and only its roles and tablespaces.
+    all: bool,
+    globals_only: bool,
     /// A restore which waits for the user to confirm it.
     asked: Option<Job>,
     /// Set while a job runs; setting the flag ends it.
@@ -99,6 +102,8 @@ impl DumpView {
             schema_only: false,
             data_only: false,
             clean: false,
+            all: false,
+            globals_only: false,
             asked: None,
             running: None,
             lines: VecDeque::new(),
@@ -117,6 +122,13 @@ impl DumpView {
     pub fn set_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.file
             .update(cx, |input, cx| input.set_value(path.to_owned(), window, cx));
+        cx.notify();
+    }
+
+    /// Backs up every database of the server, or only its roles and tablespaces.
+    pub fn set_all(&mut self, all: bool, globals_only: bool, cx: &mut Context<Self>) {
+        self.all = all;
+        self.globals_only = globals_only;
         cx.notify();
     }
 
@@ -143,6 +155,11 @@ impl DumpView {
         }
         let database = self.database.clone();
         Ok(match self.kind {
+            Kind::Backup if self.all => Job::BackupAll {
+                database,
+                path,
+                globals_only: self.globals_only,
+            },
             Kind::Backup => Job::Backup {
                 database,
                 path,
@@ -165,7 +182,7 @@ impl DumpView {
         }
         self.message = None;
         match self.job(cx) {
-            Ok(job @ Job::Backup { .. }) => self.run(job, window, cx),
+            Ok(job @ (Job::Backup { .. } | Job::BackupAll { .. })) => self.run(job, window, cx),
             Ok(job) => self.asked = Some(job),
             Err(message) => self.message = Some(message),
         }
@@ -242,7 +259,11 @@ impl DumpView {
         let chosen = match self.kind {
             Kind::Backup => {
                 let home = std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from);
-                let name = format!("{}.{}", self.database, FORMATS[self.format].2);
+                let name = if self.all {
+                    "all.sql".to_owned()
+                } else {
+                    format!("{}.{}", self.database, FORMATS[self.format].2)
+                };
                 let path = cx.prompt_for_new_path(&home, Some(&name));
                 cx.background_spawn(async move { path.await.ok()?.ok()? })
             }
@@ -280,6 +301,23 @@ impl DumpView {
                 }))
         };
         match self.kind {
+            // `pg_dumpall` writes one script and takes none of the choices of a database
+            Kind::Backup if self.all => h_flex()
+                .gap_3()
+                .child(check(
+                    "all-databases",
+                    "tasks.all",
+                    self.all,
+                    |this, on| this.all = on,
+                    cx,
+                ))
+                .child(check(
+                    "globals-only",
+                    "tasks.globals_only",
+                    self.globals_only,
+                    |this, on| this.globals_only = on,
+                    cx,
+                )),
             Kind::Backup => h_flex()
                 .gap_3()
                 .child(
@@ -292,6 +330,13 @@ impl DumpView {
                         }))
                         .children(FORMATS.map(|(_, key, _)| Tab::new().label(tr(key)))),
                 )
+                .child(check(
+                    "all-databases",
+                    "tasks.all",
+                    self.all,
+                    |this, on| this.all = on,
+                    cx,
+                ))
                 .child(check(
                     "schema-only",
                     "tasks.schema_only",
