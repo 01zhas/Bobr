@@ -174,3 +174,4 @@ transfer.import_canceled: "Отменено. Незакоммиченные ст
 transfer.stopped: "Остановлено. Строки"
 transfer.unknown: "Результат неизвестен, проверьте таблицу. Строки"
 transfer.no_table: "Не удалось прочитать колонки таблицы"
+navigator.compare: Сравнить...

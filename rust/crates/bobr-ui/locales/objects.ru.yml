@@ -80,3 +80,15 @@ objects.field.query: "Запрос: select …"
 objects.refused.attribute: "Неизвестный атрибут роли"
 objects.refused.sql: "Без точек с запятой и комментариев"
 objects.refused.query: "Представление делается из запроса SELECT"
+objects.compare.title: Сравнение объектов
+objects.compare.skip_system: Пропускать системные объекты
+objects.compare.lazy: Сравнивать свойства, которые читаются по запросу
+objects.compare.structure: Сравнивать только структуру
+objects.compare.scripts: Сравнивать DDL
+objects.compare.differences: Показывать только различия
+objects.compare.to_file: Сохранить в файл, а не открывать в браузере
+objects.compare.partial: Список получен не полностью, объекты сравнить нельзя
+objects.compare.too_big: Объектов слишком много для сравнения. Выберите меньше
+objects.compare.gone: Объекта больше нет. Обновите навигатор
+objects.compare.cancelled: Сравнение остановлено
+objects.compare.select: Выберите два или больше объектов в открытых подключениях PostgreSQL

@@ -80,3 +80,15 @@ objects.field.query: "Query: select …"
 objects.refused.attribute: "Unknown role attribute"
 objects.refused.sql: "Without semicolons and comments"
 objects.refused.query: "A view is made of a SELECT query"
+objects.compare.title: Compare objects
+objects.compare.skip_system: Skip system objects
+objects.compare.lazy: Compare properties which are read on demand
+objects.compare.structure: Compare only the structure
+objects.compare.scripts: Compare DDL
+objects.compare.differences: Show only differences
+objects.compare.to_file: Save to a file instead of opening in the browser
+objects.compare.partial: A list is not complete, so the objects cannot be compared
+objects.compare.too_big: There are too many objects to compare. Select fewer
+objects.compare.gone: The object is not there any more. Refresh the navigator
+objects.compare.cancelled: The comparison was stopped
+objects.compare.select: Select two or more objects of open PostgreSQL connections

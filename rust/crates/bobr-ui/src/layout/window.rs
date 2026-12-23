@@ -89,6 +89,13 @@ impl MainWindow {
                     Request::Sessions { project, id } => {
                         this.show_sessions(&project, &id, window, cx)
                     }
+                    // It reads DDL on the sessions of the connections, as the properties do
+                    Request::Compare(targets) => {
+                        if !this.busy(window, cx) {
+                            let data = cx.global::<Shared>().data.root().to_owned();
+                            objects::compare::show(targets, data, window, cx);
+                        }
+                    }
                 });
             });
         })));

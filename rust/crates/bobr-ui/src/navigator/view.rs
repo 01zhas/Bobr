@@ -31,9 +31,9 @@ use super::model::{
     Catalogs, FILE_FOLDERS, List, Node, Note, Row, Snapshot, Tree, View, moved_node,
 };
 use super::{
-    CONTEXT, CollapseRow, CopyName, DeleteRows, DisconnectRow, EditConnection, ExpandRow,
-    ExportRows, ImportRows, MoveRow, NewObject, OpenProperties, OpenRow, RefreshRow, RenameRow,
-    SearchObjects, SelectDown, SelectUp, ShowSessions, ToggleFavorite,
+    CONTEXT, CollapseRow, CompareObjects, CopyName, DeleteRows, DisconnectRow, EditConnection,
+    ExpandRow, ExportRows, ImportRows, MoveRow, NewObject, OpenProperties, OpenRow, RefreshRow,
+    RenameRow, SearchObjects, SelectDown, SelectUp, ShowSessions, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -41,7 +41,7 @@ use crate::i18n::tr;
 use crate::layout::commands::NewConnection;
 use crate::layout::panels::{self, Request, Shared, Source};
 use crate::objects::pg::PgSource;
-use crate::objects::{ObjectRef, create};
+use crate::objects::{ObjectRef, compare, create};
 
 const FAVORITES: &str = "favorites.json";
 
@@ -554,6 +554,58 @@ impl TreePanel {
         }
     }
 
+    /// The selected objects and folders of open PostgreSQL connections, in the order of the
+    /// tree, are what gets compared.
+    fn compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut targets = Vec::new();
+        for row in &self.rows {
+            if !self.tree.selected.contains(&row.node) {
+                continue;
+            }
+            let (project, id, path, folder) = match &row.node {
+                Node::Object { project, id, path } => (project, id, path, None),
+                Node::Group {
+                    project,
+                    id,
+                    path,
+                    kind,
+                } => (project, id, path, Some(*kind)),
+                _ => continue,
+            };
+            let open = self.hub.read(cx).open.iter().find(|open| {
+                open.project == *project && open.id == *id && open.driver.provider == pg::ID
+            });
+            let Some(active) = open.cloned() else {
+                continue;
+            };
+            let mut full_name = vec![
+                self.snapshot
+                    .profile(project, id)
+                    .map_or_else(|| id.clone(), |profile| profile.name.clone()),
+            ];
+            full_name.extend(path.iter().map(|segment| segment.name.to_string()));
+            if let Some(kind) = folder {
+                full_name.push(crate::objects::group_label(kind));
+            }
+            let database = pg::within(path).0.map(str::to_owned);
+            targets.push(compare::Target {
+                open: Box::new(move || {
+                    let session = active.session_of(database.as_deref())?;
+                    let source = PgSource::new(active.worker.clone(), session, TIMEOUT);
+                    Ok(Arc::new(source) as Arc<dyn crate::objects::Source>)
+                }),
+                path: path.clone(),
+                folder,
+                full_name: full_name.join("/"),
+            });
+        }
+        if targets.len() < 2 {
+            window.push_notification(tr("objects.compare.select"), cx);
+            return;
+        }
+        panels::request(Request::Compare(Arc::new(targets)), window, cx);
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let nodes: Vec<Node> = self.tree.cursor.iter().cloned().collect();
         let all = nodes.iter().all(|node| node.connection().is_none());
@@ -958,6 +1010,7 @@ fn commands(menu: PopupMenu) -> PopupMenu {
         .menu(tr("navigator.show_sessions"), Box::new(ShowSessions))
         .menu(tr("menu.refresh"), Box::new(RefreshRow))
         .menu(tr("menu.copy"), Box::new(CopyName))
+        .menu(tr("navigator.compare"), Box::new(CompareObjects))
         .menu(tr("navigator.favorite"), Box::new(ToggleFavorite))
         .menu(tr("transfer.export_menu"), Box::new(ExportRows))
         .menu(tr("transfer.import_menu"), Box::new(ImportRows))
@@ -1055,6 +1108,7 @@ impl Render for TreePanel {
             .on_action(cx.listener(|this, _: &ImportRows, window, cx| {
                 this.transfer(true, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &CompareObjects, window, cx| this.compare(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleFavorite, _, cx| this.toggle_favorite(cx)))
             .on_action(
                 cx.listener(|this, _: &RenameRow, window, cx| this.ask_path(false, window, cx)),

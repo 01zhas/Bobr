@@ -82,6 +82,8 @@ pub(crate) enum Request {
         project: String,
         id: String,
     },
+    /// Compare objects of the navigator by their properties.
+    Compare(std::sync::Arc<Vec<crate::objects::compare::Target>>),
 }
 
 type Handler = Rc<dyn Fn(Request, &mut Window, &mut App)>;

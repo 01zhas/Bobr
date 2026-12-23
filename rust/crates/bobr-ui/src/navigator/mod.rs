@@ -31,6 +31,7 @@ actions!(
         DisconnectRow,
         EditConnection,
         CopyName,
+        CompareObjects,
         SearchObjects,
     ]
 );

@@ -3,6 +3,7 @@
 //! as its statement and runs only after the user says so.
 
 mod changes;
+pub mod compare;
 pub mod create;
 mod diff;
 mod model;
@@ -20,6 +21,11 @@ pub use model::{Content, ObjectRef, Page, Sheet, key_columns};
 pub use panel::ObjectPanel;
 pub(crate) use panel::register;
 pub use view::ObjectView;
+
+/// The title of a folder of the navigator.
+pub(crate) fn group_label(kind: bobr_catalog::ObjectKind) -> String {
+    crate::i18n::tr(crate::navigator::model::group_key(kind))
+}
 
 /// Where the window reads from. The calls block and come from a background thread.
 pub trait Source: Send + Sync + 'static {
