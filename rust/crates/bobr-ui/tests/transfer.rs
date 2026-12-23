@@ -196,6 +196,29 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
     let copied = copied.expect("the text");
     assert!(copied.starts_with("\"id\";\"v\";"), "{}", &copied[..40]);
 
+    // The form of numbers, and long texts in files of their own
+    let values = root.join("values.csv");
+    emit(cx, &main, ResultsEvent::Export);
+    let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
+    cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+            form.set_path(&values.to_string_lossy(), window, cx);
+            form.set_property("decimalSeparator", ",", window, cx);
+            form.set_large_to_files(true, cx);
+            form.set_scope(Scope::Loaded, cx);
+            form.start(cx);
+            form.set_property("decimalSeparator", "", window, cx);
+            form.set_large_to_files(false, cx);
+        });
+        gpui_kit::component::WindowExt::close_dialog(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        fs::read_to_string(&values).unwrap().lines().count(),
+        source.len() + 1
+    );
+
     // Another format, kept as a template which brings it back
     let json = root.join("out.json");
     for save in [true, false] {

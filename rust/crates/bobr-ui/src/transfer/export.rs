@@ -13,6 +13,7 @@ use bobr_jdbc::script::{Connection, next_page};
 use bobr_sql::analysis::{Grammar, parse};
 use bobr_sql::ast::{SetExpr, Statement};
 use bobr_sql::script::Outcome;
+use bobr_transfer::convert::{Conversion, Converted};
 use bobr_transfer::csv::{CsvExport, ExportOptions, HeaderPosition, QuoteStrategy, bom};
 use bobr_transfer::formats::{self, Kind, Property};
 use bobr_transfer::{Column, Destination, Format, Options, Source, run};
@@ -294,6 +295,8 @@ pub struct ExportJob {
     pub reveal: bool,
     /// Run once for each written file, which `${file}` stands for. No shell reads it.
     pub command: String,
+    /// The form of dates and numbers, and where large values go.
+    pub conversion: Conversion,
 }
 
 /// Starts `command` for `file` and leaves it running.
@@ -321,6 +324,14 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
         Ok(format) => format,
         Err(error) => return error.to_string(),
     };
+    let stem = job.path.file_stem().unwrap_or_default().to_string_lossy();
+    let folder = job.path.with_file_name(format!("{stem}_files"));
+    let converted = Converted::new(source, &job.conversion, folder, job.files.replace);
+    let mut converted = match converted {
+        Ok(converted) => converted,
+        Err(error) => return error.to_string(),
+    };
+    let source = &mut converted;
     if job.clipboard {
         let mut out = Vec::new();
         let written = run(
@@ -461,8 +472,34 @@ const CSV: [Property; 5] = [
 ];
 
 /// All settings of all formats, those of CSV first.
+/// The form of dates and numbers in every format of files. Empty ones change nothing.
+const CONVERSION: [Property; 4] = [
+    Property {
+        id: "formatDate",
+        default: "",
+        values: &[],
+    },
+    Property {
+        id: "formatTime",
+        default: "",
+        values: &[],
+    },
+    Property {
+        id: "formatTimestamp",
+        default: "",
+        values: &[],
+    },
+    Property {
+        id: "decimalSeparator",
+        default: "",
+        values: &[],
+    },
+];
+
 fn all_properties() -> impl Iterator<Item = &'static Property> {
-    CSV.iter()
+    CONVERSION
+        .iter()
+        .chain(CSV.iter())
         .chain(Kind::ALL.iter().flat_map(|kind| kind.properties()))
 }
 
@@ -551,6 +588,7 @@ pub struct ExportForm {
     zip: bool,
     clipboard: bool,
     reveal: bool,
+    large_to_files: bool,
     command: Entity<InputState>,
     overwrite: bool,
     encoding: usize,
@@ -664,6 +702,7 @@ impl ExportForm {
             zip: false,
             clipboard: false,
             reveal: false,
+            large_to_files: false,
             command,
             overwrite: false,
             encoding: 0,
@@ -687,6 +726,7 @@ impl ExportForm {
         self.bom = flag("bom", false);
         self.zip = flag("zip", false);
         self.reveal = flag("reveal", false);
+        self.large_to_files = flag("large_to_files", false);
         let name = kept["encoding"].as_str().unwrap_or_default();
         self.encoding = ENCODINGS.iter().position(|e| *e == name).unwrap_or(0);
         for (input, value) in [(&self.null, "null"), (&self.split, "split_mb")] {
@@ -742,6 +782,7 @@ impl ExportForm {
             "bom": self.bom,
             "zip": self.zip,
             "reveal": self.reveal,
+            "large_to_files": self.large_to_files,
             "command": self.command.read(cx).value().trim(),
             "null": self.null.read(cx).value().to_string(),
             "split_mb": self.split.read(cx).value().trim(),
@@ -963,6 +1004,26 @@ impl ExportForm {
         cx.notify();
     }
 
+    /// Binary values and long texts go to files beside the result.
+    pub fn set_large_to_files(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.large_to_files = on;
+        cx.notify();
+    }
+
+    fn conversion(&self, cx: &gpui_kit::App) -> Conversion {
+        let text = |id: &str| {
+            let input = self.inputs.get(id);
+            input.map_or_else(String::new, |input| input.read(cx).value().to_string())
+        };
+        Conversion {
+            date: text("formatDate"),
+            time: text("formatTime"),
+            timestamp: text("formatTimestamp"),
+            decimal_separator: text("decimalSeparator"),
+            large_to_files: false,
+        }
+    }
+
     /// The text goes to the clipboard instead of a file.
     pub fn set_clipboard(&mut self, clipboard: bool, cx: &mut Context<Self>) {
         self.clipboard = clipboard;
@@ -1004,6 +1065,7 @@ impl ExportForm {
                 clipboard: false,
                 reveal: false,
                 command: String::new(),
+                conversion: Conversion::default(),
             }));
             return;
         }
@@ -1017,6 +1079,16 @@ impl ExportForm {
             }
         }
         if let Err(error) = written.format() {
+            return self.finished(error.to_string(), cx);
+        }
+        let mut conversion = self.conversion(cx);
+        conversion.large_to_files = self.large_to_files && !clipboard;
+        // a wrong pattern is told before anything runs
+        let mut none = Snapshot {
+            columns: Vec::new(),
+            rows: Vec::new().into_iter(),
+        };
+        if let Err(error) = Converted::new(&mut none, &conversion, PathBuf::new(), false) {
             return self.finished(error.to_string(), cx);
         }
         let split = self.split.read(cx).value().trim().to_owned();
@@ -1049,6 +1121,7 @@ impl ExportForm {
             clipboard,
             reveal: self.reveal && !clipboard,
             command: self.command.read(cx).value().trim().to_owned(),
+            conversion,
         }));
     }
 
@@ -1297,6 +1370,17 @@ impl Render for ExportForm {
                         |t, on| t.reveal = on,
                     ))
                     .child(row(tr("transfer.command"), Input::new(&self.command)))
+                    .children(CONVERSION.iter().filter_map(|property| {
+                        let input = self.inputs.get(property.id)?;
+                        let label = tr(&format!("transfer.property.{}", property.id));
+                        Some(row(label, Input::new(input)))
+                    }))
+                    .child(flag(
+                        "large-files".into(),
+                        "transfer.large_files",
+                        self.large_to_files,
+                        |t, on| t.large_to_files = on,
+                    ))
                     .children((!binary).then(|| {
                         flag(
                             "clipboard".into(),
