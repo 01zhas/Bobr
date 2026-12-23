@@ -363,7 +363,24 @@ grant select, insert on bobr_ddl.child to bobr_reader with grant option;
 grant update (name) on bobr_ddl.child to public;
 grant select on bobr_ddl.v to public;
 revoke all on function bobr_ddl.f(int) from public;
-grant execute on function bobr_ddl.f(int) to bobr_reader
+grant execute on function bobr_ddl.f(int) to bobr_reader;
+create sequence bobr_ddl.counter as int increment 2 minvalue 0 start 4 cycle;
+comment on sequence bobr_ddl.counter is 'counts';
+grant usage on sequence bobr_ddl.counter to bobr_reader;
+create type bobr_ddl.mood as enum ('sad', 'o''k', 'a\\b');
+create type bobr_ddl.pair as (x int, y text collate "C");
+create type bobr_ddl.span as range (subtype = numeric);
+create domain bobr_ddl.positive as int default 1 not null constraint above check (value > 0);
+comment on domain bobr_ddl.positive is 'more than none';
+grant usage on type bobr_ddl.mood to bobr_reader;
+comment on schema bobr_ddl is 'for DDL';
+alter table bobr_ddl.child enable row level security;
+alter table bobr_ddl.child force row level security;
+create policy mine on bobr_ddl.child for select to bobr_reader using (n > 0);
+create policy writes on bobr_ddl.child as restrictive for insert with check (name <> '');
+create rule keep as on delete to bobr_ddl.child do instead nothing;
+alter table bobr_ddl."Parent" replica identity full;
+create statistics bobr_ddl.together on n, parent from bobr_ddl.child
 "#;
 
 fn split(script: &str) -> Vec<String> {
@@ -482,6 +499,12 @@ fn roles_rights_and_ddl_of_postgresql() {
         (View, "m"),
         (Procedure, "touch"),
         (Procedure, "f"),
+        (Sequence, "counter"),
+        (DataType, "mood"),
+        (DataType, "pair"),
+        (DataType, "span"),
+        (DataType, "positive"),
+        (Schema, "bobr_ddl"),
     ];
     let script =
         |kind, name| pg::ddl(&worker, session, kind, "bobr_ddl", name, TIMEOUT).expect("ddl");
@@ -494,9 +517,8 @@ fn roles_rights_and_ddl_of_postgresql() {
 
     // Made again from their DDL, the objects have the same DDL.
     run(&worker, session, "drop schema bobr_ddl cascade");
-    run(&worker, session, "create schema bobr_ddl");
     // In the order of their dependencies: the trigger of `child` needs `touch`.
-    for at in [0, 7, 1, 8, 2, 3, 4, 5, 6] {
+    for at in [14, 9, 10, 11, 12, 13, 0, 7, 1, 8, 2, 3, 4, 5, 6] {
         for statement in split(&before[at]) {
             run(&worker, session, &statement);
         }
@@ -504,6 +526,14 @@ fn roles_rights_and_ddl_of_postgresql() {
     let after: Vec<String> = objects.iter().map(|(k, n)| script(*k, n)).collect();
     assert_eq!(after, before);
     assert!(before[1].contains("GRANT INSERT, SELECT ON TABLE bobr_ddl.child TO bobr_reader"));
+    for part in [
+        "CREATE POLICY mine",
+        "CREATE POLICY writes",
+        "CREATE RULE keep",
+    ] {
+        assert!(before[1].contains(part), "{}", before[1]);
+    }
+    assert!(before[1].contains("CREATE STATISTICS bobr_ddl.together"));
 
     // A source longer than a preview of a value is still whole.
     let long = "x".repeat(100_000);
@@ -513,13 +543,6 @@ fn roles_rights_and_ddl_of_postgresql() {
         &format!("create view bobr_ddl.long as select '{long}'::text as x"),
     );
     assert!(script(View, "long").contains(&long));
-    run(
-        &worker,
-        session,
-        "alter table bobr_ddl.child enable row level security",
-    );
-    assert!(script(Table, "child").starts_with("-- Not included: row level security"));
-
     run(&worker, session, "drop schema bobr_ddl cascade");
     run(&worker, session, "drop role bobr_reader");
     run(&worker, session, "drop role bobr_group");

@@ -1,4 +1,4 @@
-//! The statements which make a table, a view or a function again.
+//! The statements which make a schema, table, view, function, sequence or type again.
 //!
 //! The texts of the server (`pg_get_viewdef` and the like) qualify names only outside the search
 //! path, so it is emptied while they are read, as `pg_dump` does. A long statement is read in
@@ -215,16 +215,46 @@ fn relation(schema: &str, name: &str, view: bool) -> String {
          join pg_catalog.pg_attribute a on a.attrelid = t.oid and a.attacl is not null \
          cross join lateral pg_catalog.aclexplode(a.attacl) x"
     ));
-    // What is left out is said in the text itself.
     parts.push(format!(
-        "select 0, m.what, '-- Not included: ' || m.what from {t} cross join lateral (values \
-         ('row level security and policies', t.relrowsecurity or exists (select 1 \
-         from pg_catalog.pg_policy p where p.polrelid = t.oid)), \
-         ('rules', t.relkind in ('r', 'p') and t.relhasrules), \
-         ('extended statistics', exists (select 1 from pg_catalog.pg_statistic_ext e \
-         where e.stxrelid = t.oid)), \
-         ('replica identity', t.relreplident not in ('d', 'n'))) m(what, present) \
-         where m.present"
+        "select 14, i.name, pg_catalog.format('ALTER TABLE %s %s', t.q, i.name) from {t} \
+         cross join lateral (values \
+         (case when t.relrowsecurity then 'ENABLE ROW LEVEL SECURITY' end), \
+         (case when t.relforcerowsecurity then 'FORCE ROW LEVEL SECURITY' end), \
+         (case t.relreplident when 'f' then 'REPLICA IDENTITY FULL' \
+         when 'n' then case when t.relkind in ('r', 'p') then 'REPLICA IDENTITY NOTHING' end \
+         when 'i' then (select pg_catalog.format('REPLICA IDENTITY USING INDEX %I', c.relname) \
+         from pg_catalog.pg_index x join pg_catalog.pg_class c on c.oid = x.indexrelid \
+         where x.indrelid = t.oid and x.indisreplident) end)) i(name) where i.name is not null"
+    ));
+    parts.push(format!(
+        "select 15, p.polname::text, pg_catalog.format(\
+         'CREATE POLICY %I ON %s AS %s FOR %s TO %s%s%s', p.polname, t.q, \
+         case when p.polpermissive then 'PERMISSIVE' else 'RESTRICTIVE' end, \
+         case p.polcmd when 'r' then 'SELECT' when 'a' then 'INSERT' when 'w' then 'UPDATE' \
+         when 'd' then 'DELETE' else 'ALL' end, \
+         case when p.polroles = '{{0}}' then 'PUBLIC' else (select pg_catalog.string_agg(\
+         pg_catalog.quote_ident(r.rolname), ', ' order by r.rolname) \
+         from pg_catalog.pg_roles r where r.oid = any(p.polroles)) end, \
+         ' USING (' || pg_catalog.pg_get_expr(p.polqual, p.polrelid) || ')', \
+         ' WITH CHECK (' || pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) || ')') \
+         from {t} join pg_catalog.pg_policy p on p.polrelid = t.oid"
+    ));
+    // The rule of a view is the view itself.
+    parts.push(format!(
+        "select 16, r.rulename::text, \
+         pg_catalog.rtrim(pg_catalog.pg_get_ruledef(r.oid), ';') \
+         from {t} join pg_catalog.pg_rewrite r on r.ev_class = t.oid \
+         and r.rulename <> '_RETURN'"
+    ));
+    parts.push(format!(
+        "select 17, r.rulename::text, \
+         pg_catalog.format('ALTER TABLE %s DISABLE RULE %I', t.q, r.rulename) \
+         from {t} join pg_catalog.pg_rewrite r on r.ev_class = t.oid \
+         and r.rulename <> '_RETURN' and r.ev_enabled = 'D'"
+    ));
+    parts.push(format!(
+        "select 18, e.stxname::text, pg_catalog.pg_get_statisticsobjdef(e.oid) \
+         from {t} join pg_catalog.pg_statistic_ext e on e.stxrelid = t.oid"
     ));
     parts.join(" union all ")
 }
@@ -268,11 +298,146 @@ fn function(schema: &str, name: &str) -> String {
     .join(" union all ")
 }
 
+/// `COMMENT ON`, `ALTER .. OWNER TO` and the rights of the one object `o` of `from`.
+fn belongings(from: &str, catalog: &str, comment: &str, acl: &str, owner: &str) -> [String; 3] {
+    [
+        format!(
+            "select 4, '', pg_catalog.format('COMMENT ON %s %s IS %L', {comment}, o.q, \
+             d.description) from {from} join pg_catalog.pg_description d on d.objoid = o.oid \
+             and d.objsubid = 0 and d.classoid = 'pg_catalog.{catalog}'::pg_catalog.regclass"
+        ),
+        format!(
+            "select 5, '', pg_catalog.format('ALTER %s %s OWNER TO %I', {comment}, o.q, \
+             pg_catalog.pg_get_userbyid({owner})) from {from}"
+        ),
+        grants(6, from, "true", comment, "o.q", acl, owner),
+    ]
+}
+
+fn namespace(name: &str) -> String {
+    let o = format!(
+        "(select n.*, pg_catalog.quote_ident(n.nspname) as q from pg_catalog.pg_namespace n \
+         where n.nspname = {}) o",
+        literal(name)
+    );
+    let mut parts = vec![format!("select 1, '', 'CREATE SCHEMA ' || o.q from {o}")];
+    parts.extend(belongings(
+        &o,
+        "pg_namespace",
+        "'SCHEMA'",
+        "o.nspacl",
+        "o.nspowner",
+    ));
+    parts.join(" union all ")
+}
+
+fn sequence(schema: &str, name: &str) -> String {
+    let o = format!(
+        "(select c.*, pg_catalog.format('%I.%I', n.nspname, c.relname) as q \
+         from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace \
+         where n.nspname = {} and c.relname = {} and c.relkind = 'S') o",
+        literal(schema),
+        literal(name)
+    );
+    let mut parts = vec![
+        format!(
+            "select 1, '', pg_catalog.format('CREATE SEQUENCE %s AS %s INCREMENT BY %s \
+             MINVALUE %s MAXVALUE %s START WITH %s CACHE %s%s', o.q, \
+             pg_catalog.format_type(s.seqtypid, null), s.seqincrement, s.seqmin, s.seqmax, \
+             s.seqstart, s.seqcache, case when s.seqcycle then ' CYCLE' end) \
+             from {o} join pg_catalog.pg_sequence s on s.seqrelid = o.oid"
+        ),
+        format!(
+            "select 2, '', pg_catalog.format('ALTER SEQUENCE %s OWNED BY %I.%I.%I', o.q, \
+             n.nspname, c.relname, a.attname) from {o} \
+             join pg_catalog.pg_depend d on d.objid = o.oid and d.deptype = 'a' \
+             and d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass \
+             join pg_catalog.pg_class c on c.oid = d.refobjid \
+             join pg_catalog.pg_namespace n on n.oid = c.relnamespace \
+             join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum = d.refobjsubid"
+        ),
+    ];
+    parts.extend(belongings(
+        &o,
+        "pg_class",
+        "'SEQUENCE'",
+        "o.relacl",
+        "o.relowner",
+    ));
+    parts.join(" union all ")
+}
+
+/// An enum, composite, range or domain.
+fn data_type(schema: &str, name: &str) -> String {
+    let o = format!(
+        "(select y.*, pg_catalog.format('%I.%I', n.nspname, y.typname) as q \
+         from pg_catalog.pg_type y join pg_catalog.pg_namespace n on n.oid = y.typnamespace \
+         left join pg_catalog.pg_class c on c.oid = y.typrelid \
+         where n.nspname = {} and y.typname = {} and y.typtype in ('e', 'c', 'r', 'd') \
+         and (y.typtype <> 'c' or c.relkind = 'c')) o",
+        literal(schema),
+        literal(name)
+    );
+    let collation = |of: &str, usual: &str| {
+        format!(
+            "coalesce((select pg_catalog.format(' COLLATE %I.%I', cn.nspname, co.collname) \
+             from pg_catalog.pg_collation co join pg_catalog.pg_namespace cn \
+             on cn.oid = co.collnamespace join pg_catalog.pg_type b on b.oid = {usual} \
+             where co.oid = {of} and {of} <> b.typcollation), '')"
+        )
+    };
+    let attribute = collation("a.attcollation", "a.atttypid");
+    let domain = collation("o.typcollation", "o.typbasetype");
+    let mut parts = vec![
+        format!(
+            "select 1, '', pg_catalog.format('CREATE TYPE %s AS ENUM (%s)', o.q, \
+             (select pg_catalog.string_agg(pg_catalog.quote_literal(e.enumlabel), ', ' \
+             order by e.enumsortorder) from pg_catalog.pg_enum e where e.enumtypid = o.oid)) \
+             from {o} where o.typtype = 'e'"
+        ),
+        format!(
+            "select 1, '', pg_catalog.format('CREATE TYPE %s AS (%s)', o.q, \
+             (select pg_catalog.string_agg(pg_catalog.format('%I %s', a.attname, \
+             pg_catalog.format_type(a.atttypid, a.atttypmod)) || {attribute}, ', ' \
+             order by a.attnum) from pg_catalog.pg_attribute a where a.attrelid = o.typrelid \
+             and a.attnum > 0 and not a.attisdropped)) from {o} where o.typtype = 'c'"
+        ),
+        format!(
+            "select 1, '', pg_catalog.format('CREATE TYPE %s AS RANGE (SUBTYPE = %s%s)', o.q, \
+             pg_catalog.format_type(r.rngsubtype, null), \
+             case when r.rngsubdiff <> 0 then ', SUBTYPE_DIFF = ' || r.rngsubdiff::text end) \
+             from {o} join pg_catalog.pg_range r on r.rngtypid = o.oid"
+        ),
+        format!(
+            "select 1, '', pg_catalog.format('CREATE DOMAIN %s AS %s%s%s%s', o.q, \
+             pg_catalog.format_type(o.typbasetype, o.typtypmod), {domain}, \
+             ' DEFAULT ' || pg_catalog.pg_get_expr(o.typdefaultbin, 0), \
+             case when o.typnotnull then ' NOT NULL' end) from {o} where o.typtype = 'd'"
+        ),
+        format!(
+            "select 2, k.conname::text, pg_catalog.format('ALTER DOMAIN %s ADD CONSTRAINT %I %s', \
+             o.q, k.conname, pg_catalog.pg_get_constraintdef(k.oid)) from {o} \
+             join pg_catalog.pg_constraint k on k.contypid = o.oid and k.contype = 'c'"
+        ),
+    ];
+    parts.extend(belongings(
+        &o,
+        "pg_type",
+        "case o.typtype when 'd' then 'DOMAIN' else 'TYPE' end",
+        "o.typacl",
+        "o.typowner",
+    ));
+    parts.join(" union all ")
+}
+
 fn statement(kind: ObjectKind, schema: &str, name: &str) -> Result<String, Error> {
     let parts = match kind {
         ObjectKind::Table => relation(schema, name, false),
         ObjectKind::View => relation(schema, name, true),
         ObjectKind::Procedure => function(schema, name),
+        ObjectKind::Schema => namespace(name),
+        ObjectKind::Sequence => sequence(schema, name),
+        ObjectKind::DataType => data_type(schema, name),
         other => {
             return Err(Error::new(
                 ErrorCode::InvalidArgument,
@@ -314,8 +479,9 @@ fn script(rows: &[Vec<Value>]) -> Option<String> {
     made.then(|| script.trim_end().to_owned() + "\n")
 }
 
-/// The script of the table, view or functions called `name` in `schema`. The session's search
-/// path is empty while it is read and then put back.
+/// The script of the object called `name` in `schema`: a table, view, sequence, type or every
+/// overload of a function. For a schema `name` is the schema itself. The session's search path
+/// is empty while it is read and then put back.
 pub fn ddl(
     worker: &Supervisor,
     session: Session,
@@ -378,8 +544,8 @@ mod tests {
     }
 
     #[test]
-    fn only_tables_views_and_functions_have_ddl() {
-        assert!(statement(ObjectKind::Schema, "s", "n").is_err());
+    fn only_some_kinds_have_ddl() {
+        assert!(statement(ObjectKind::Column, "s", "n").is_err());
         let sql = statement(ObjectKind::Table, "a'b", "t").unwrap();
         assert!(sql.contains("n.nspname = E'a''b'"));
     }
