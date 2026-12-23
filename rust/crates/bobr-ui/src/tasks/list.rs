@@ -155,7 +155,7 @@ impl TasksView {
         self.reload(cx);
     }
 
-    /// A backup and an export start at once; a restore and a script ask first.
+    /// A backup and an export start at once; what changes the database asks first.
     pub fn start(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
@@ -254,6 +254,7 @@ fn kind(action: &Action) -> String {
         Action::Script { .. } => "tasks.script",
         Action::Sql { .. } => "tasks.tool",
         Action::Export(_) => "results.export",
+        Action::Import(_) => "transfer.import",
     })
 }
 

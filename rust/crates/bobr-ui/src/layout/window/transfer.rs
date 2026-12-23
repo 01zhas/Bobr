@@ -26,7 +26,7 @@ use crate::tasks::saved::{Action, Store, Task as SavedTask};
 use crate::transfer::export::{
     self, ExportForm, ExportFrom, ExportJob, ExportRequested, Scope, repeatable,
 };
-use crate::transfer::import::{self, ImportForm, ImportJob, ImportRequested, IntoTable};
+use crate::transfer::import::{self, ImportForm, ImportJob, ImportRequested, IntoTable, loaded};
 use crate::transfer::pragma::Pragma;
 use crate::transfer::{Job, Load, Progress};
 
@@ -73,32 +73,6 @@ fn columns_of(
         Outcome::Unknown(message) => Err(message),
         _ => Err(tr("transfer.no_table")),
     }
-}
-
-/// The plan with what the dialog asks to do with the rows of the table.
-fn loaded(plan: Plan, load: Load, connection: &mut Statements<'_>) -> Result<Plan, String> {
-    let plan = if load.truncate {
-        plan.truncating()
-    } else {
-        plan
-    };
-    let mut key = Vec::new();
-    if load.duplicates == database::Duplicates::Update {
-        let sql = plan.key_query().map_err(|error| error.to_string())?;
-        let outcome = connection.execute(&sql, &|| false, &mut |event| {
-            if let Event::Rows(rows) = event {
-                key.extend(rows.iter().filter_map(|row| row.first()?.text()));
-            }
-        });
-        match outcome {
-            Outcome::Completed { .. } => {}
-            Outcome::Failed(failure) => return Err(failure.message),
-            Outcome::Unknown(message) => return Err(message),
-            Outcome::Canceled => return Err(tr("console.canceled")),
-        }
-    }
-    plan.on_duplicate(load.duplicates, &key)
-        .map_err(|error| error.to_string())
 }
 
 /// Writes the rows of `source` into the table of the connection `reserved`, into the columns
@@ -198,6 +172,23 @@ fn export_saver(active: &connection::Active, database: Option<&str>, cx: &App) -
             database: database.clone(),
             programs: String::new(),
             action: Action::Export(kept),
+        })
+    })
+}
+
+/// Keeps imports as tasks of the connection.
+fn import_saver(active: &connection::Active, database: Option<&str>, cx: &App) -> import::Saver {
+    let store = Store::new(cx.global::<Shared>().data.root());
+    let (project, connection) = (active.project.clone(), active.id.clone());
+    let database = database.unwrap_or_default().to_owned();
+    Arc::new(move |name, kept| {
+        store.save(SavedTask {
+            name: name.to_owned(),
+            project: project.clone(),
+            connection: connection.clone(),
+            database: database.clone(),
+            programs: String::new(),
+            action: Action::Import(kept),
         })
     })
 }
@@ -580,6 +571,11 @@ impl MainWindow {
     ) {
         let root = Self::data(cx).root().to_owned();
         let form = cx.new(|cx| ImportForm::new(&root, table, window, cx));
+        let mut open = connection::global(cx).read(cx).all().iter();
+        if let Some(active) = open.find(|open| open.generation == generation) {
+            let saver = import_saver(active, database.as_deref(), cx);
+            form.update(cx, |form, cx| form.set_saver(saver, cx));
+        }
         cx.subscribe_in(&form, window, move |this, form, event, window, cx| {
             let ImportRequested(job) = event;
             let target = (database.clone(), generation);

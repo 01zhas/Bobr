@@ -217,6 +217,29 @@ fn a_script_of_a_file_and_of_the_input_is_written_as_csv() {
     // the file is not replaced without the choice in the task
     assert_eq!(run(&root, &["task", "numbers"], "").status.code(), Some(1));
 
+    // an import task changes the database, so it is run only when agreed; the columns of the
+    // file are found by their names
+    let made = "DROP TABLE IF EXISTS bobr_import;\nCREATE TABLE bobr_import (a int, b text);";
+    let ran = run(&root, &["run", "-c", "local", "--yes"], made);
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let file = root.join("load.csv");
+    fs::write(&file, "b,a\none,1\ntwo,2\n").unwrap();
+    let column = |name: &str, type_name: &str, source: usize| serde_json::json!({"name": name, "type_name": type_name, "from": name, "source": source});
+    let tasks = serde_json::json!([{"name": "load", "project": "General",
+        "connection": "p1", "action": {"kind": "import", "path": file, "schema": "public",
+            "table": "bobr_import", "cells": 2, "settings": {},
+            "columns": [column("a", "int4", 0), column("b", "text", 1)]}}]);
+    fs::write(root.join("tasks.json"), tasks.to_string()).unwrap();
+    assert_eq!(run(&root, &["task", "load"], "").status.code(), Some(1));
+    let ran = run(&root, &["task", "load", "--yes"], "");
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let read = "SELECT a, b FROM bobr_import ORDER BY a";
+    let rows = run(&root, &["run", "-c", "local", "-e", read], "");
+    assert_eq!(text(&rows.stdout), "\"a\",\"b\"\n1,one\n2,two\n");
+    let drop_it = "DROP TABLE bobr_import;";
+    let dropped = run(&root, &["run", "-c", "local", "--yes"], drop_it);
+    assert!(dropped.status.success(), "{}", text(&dropped.stderr));
+
     let unreachable = data("closed", "1", &user);
     let refused = run(&unreachable, &["run", "-c", "local", "-e", "SELECT 1"], "");
     assert_eq!(refused.status.code(), Some(4));

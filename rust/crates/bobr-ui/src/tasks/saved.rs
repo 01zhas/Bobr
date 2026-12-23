@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -22,6 +23,7 @@ use super::TIMEOUT;
 use crate::connection::Active;
 use crate::transfer::Progress;
 use crate::transfer::export::{self, Kept, Scope, Written};
+use crate::transfer::import;
 
 /// Runs which the history keeps.
 const KEPT: usize = 100;
@@ -68,6 +70,8 @@ pub enum Action {
     },
     /// An export of all rows of a statement into files.
     Export(Kept),
+    /// An import of a file into a table.
+    Import(import::Kept),
 }
 
 const FORMATS: [(Format, &str); 4] = [
@@ -132,7 +136,9 @@ impl Action {
                 path,
                 clean,
             },
-            Action::Script { .. } | Action::Sql { .. } | Action::Export(_) => return Ok(None),
+            Action::Script { .. } | Action::Sql { .. } | Action::Export(_) | Action::Import(_) => {
+                return Ok(None);
+            }
         }))
     }
 
@@ -145,6 +151,7 @@ impl Action {
             | Action::Script { file: path } => path.display().to_string(),
             Action::Sql { sql } => sql.clone(),
             Action::Export(kept) => kept.path.clone(),
+            Action::Import(kept) => kept.path.display().to_string(),
         }
     }
 }
@@ -279,6 +286,12 @@ fn perform(
     }
     if let Action::Export(kept) = &task.action {
         return export_rows(task, kept, active, cancel, line);
+    }
+    if let Action::Import(kept) = &task.action {
+        if !agreed {
+            return Err("An import changes the database and needs to be confirmed".to_owned());
+        }
+        return import_rows(task, kept, active, cancel, line);
     }
     script(task, active, agreed, cancel, line)
 }
@@ -439,6 +452,25 @@ fn export_rows(
         Some(why) => Err(why),
         None => Ok(()),
     }
+}
+
+/// Loads the file on a session of its own.
+fn import_rows(
+    task: &Task,
+    kept: &import::Kept,
+    active: &Active,
+    cancel: &AtomicBool,
+    line: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    let mut job = import::job_of(kept)?;
+    let session = Own::open(task, active)?;
+    let mut connection = session.statements();
+    let plan = import::loaded((*job.plan).clone(), job.load, &mut connection)?;
+    job.plan = Arc::new(plan);
+    let canceled = || cancel.load(Ordering::Relaxed);
+    let said = import::written_by(&job, &mut connection, &Progress::default(), &canceled)?;
+    line(&said);
+    Ok(())
 }
 
 fn transaction_of(connection: &mut Connection<'_>, auto_commit: bool) -> Result<(), String> {

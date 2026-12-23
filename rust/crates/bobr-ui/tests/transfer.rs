@@ -313,6 +313,7 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
         form.update(cx, |form, cx| {
             form.set_path(&csv.to_string_lossy(), window, cx);
             form.read(cx);
+            form.save_task("load src", cx);
             form.set_new_table("made_from_file", window, cx);
             form.start(cx);
         });
@@ -329,6 +330,12 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.run_until_parked();
+    // the import was saved as a task first, with the columns by their names in the file
+    let kept = fs::read_to_string(root.join("tasks.json")).unwrap();
+    assert!(
+        kept.contains("\"load src\"") && kept.contains("\"from\": \"id\""),
+        "{kept}"
+    );
     script(
         cx,
         "select count(*) from pg_temp.made_from_file where pg_typeof(id) = 'int8'::regtype \

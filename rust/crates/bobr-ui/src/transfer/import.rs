@@ -3,8 +3,12 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use bobr_jdbc::execution::Event;
+use bobr_jdbc::script::Connection as Statements;
+use bobr_sql::script::Outcome;
 use bobr_transfer::csv::{CsvReader, ImportOptions};
 use bobr_transfer::database::{self, End, Imported, OnError, Plan, Settings, Target};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -13,6 +17,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, PathPromptOptions, Window, div, px};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
@@ -149,24 +154,178 @@ pub(crate) fn said(report: &Imported) -> String {
     lines.join("\n")
 }
 
+/// The plan with what the dialog asks to do with the rows of the table.
+pub(crate) fn loaded(
+    plan: Plan,
+    load: Load,
+    connection: &mut Statements<'_>,
+) -> Result<Plan, String> {
+    let plan = if load.truncate {
+        plan.truncating()
+    } else {
+        plan
+    };
+    let mut key = Vec::new();
+    if load.duplicates == database::Duplicates::Update {
+        let sql = plan.key_query().map_err(|error| error.to_string())?;
+        let outcome = connection.execute(&sql, &|| false, &mut |event| {
+            if let Event::Rows(rows) = event {
+                key.extend(rows.iter().filter_map(|row| row.first()?.text()));
+            }
+        });
+        match outcome {
+            Outcome::Completed { .. } => {}
+            Outcome::Failed(failure) => return Err(failure.message),
+            Outcome::Unknown(message) => return Err(message),
+            Outcome::Canceled => return Err(tr("console.canceled")),
+        }
+    }
+    plan.on_duplicate(load.duplicates, &key)
+        .map_err(|error| error.to_string())
+}
+
+/// An import which can be started again: the file, the table and the settings of the dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub path: PathBuf,
+    pub schema: String,
+    pub table: String,
+    pub columns: Vec<KeptColumn>,
+    /// The number of cells of a record, for a file without a header.
+    pub cells: usize,
+    #[serde(default)]
+    pub truncate: bool,
+    /// `skip` or `update`; anything else makes such a row an error.
+    #[serde(default)]
+    pub duplicates: String,
+    pub settings: serde_json::Value,
+}
+
+/// A column of the table and the column of the file which fills it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptColumn {
+    pub name: String,
+    pub type_name: String,
+    /// The name in the header of the file, when it has one.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// The place in the record.
+    pub source: usize,
+}
+
+/// Keeps an import as a task with the name.
+pub type Saver = Arc<dyn Fn(&str, Kept) -> Result<(), String>>;
+
+fn options_of(settings: &serde_json::Value) -> ImportOptions {
+    let text = |name: &str| settings[name].as_str();
+    ImportOptions {
+        delimiter: text("delimiter").unwrap_or(",").to_owned(),
+        header: settings["header"] != false,
+        null_string: text("null").unwrap_or_default().to_owned(),
+        encoding: encoding(text("encoding").unwrap_or_default()),
+        quote: text("quote").unwrap_or("\"").to_owned(),
+        escape: text("escape").unwrap_or_default().to_owned(),
+        empty_string_null: settings["empty_null"] == true,
+        trim: settings["trim"] == true,
+        ..ImportOptions::default()
+    }
+}
+
+/// The rows of a transaction, when the settings ask for more than one of them.
+fn commit_rows(text: &str) -> Result<Option<u64>, String> {
+    match text.parse::<u64>() {
+        Ok(rows) if rows > 0 => Ok(Some(rows)),
+        _ if text.is_empty() => Ok(None),
+        _ => Err(tr("transfer.bad_number")),
+    }
+}
+
+fn settings_of(settings: &serde_json::Value, cells: usize) -> Result<Settings, String> {
+    let every = settings["commit_every"].as_str().unwrap_or_default();
+    Ok(Settings {
+        commit_rows: commit_rows(every)?,
+        on_error: if settings["skip"] == true {
+            OnError::Skip
+        } else {
+            OnError::Stop
+        },
+        cells: Some(cells),
+        ..Settings::default()
+    })
+}
+
+/// The job of a saved import. The columns of a file with a header are found by their names
+/// again, so a file whose columns moved does not fill the wrong ones.
+pub fn job_of(kept: &Kept) -> Result<ImportJob, String> {
+    let csv = options_of(&kept.settings);
+    let found = csv
+        .header
+        .then(|| head(&kept.path, csv.clone()))
+        .transpose()?;
+    let columns = kept
+        .columns
+        .iter()
+        .map(|column| {
+            let source = match (&found, &column.from) {
+                (Some(head), Some(from)) => head
+                    .names
+                    .iter()
+                    .position(|name| name == from)
+                    .ok_or_else(|| format!("{} {from}", tr("transfer.no_column")))?,
+                _ => column.source,
+            };
+            Ok(database::Column {
+                name: column.name.clone(),
+                type_name: column.type_name.clone(),
+                source,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let cells = found.map_or(kept.cells, |head| head.names.len());
+    let plan = Plan::new(Some(&kept.schema), &kept.table, &columns).map_err(|e| e.to_string())?;
+    Ok(ImportJob {
+        path: kept.path.clone(),
+        csv,
+        settings: settings_of(&kept.settings, cells)?,
+        plan: Arc::new(plan),
+        load: Load {
+            truncate: kept.truncate,
+            duplicates: match kept.duplicates.as_str() {
+                "skip" => database::Duplicates::Skip,
+                "update" => database::Duplicates::Update,
+                _ => database::Duplicates::Fail,
+            },
+        },
+    })
+}
+
 /// Runs the import and says how it ended.
 pub fn write(job: &ImportJob, target: &mut dyn Target, progress: &Progress) -> String {
-    let reader = File::open(&job.path)
-        .map_err(|e| e.to_string())
-        .and_then(|file| CsvReader::new(file, job.csv.clone()).map_err(|e| e.to_string()));
-    let mut reader = match reader {
-        Ok(reader) => reader,
-        Err(message) => return message,
-    };
+    let canceled = || progress.cancel.load(Ordering::Relaxed);
+    written_by(job, target, progress, &canceled).unwrap_or_else(|why| why)
+}
+
+/// [`write`] which tells an import that did not reach the end of the file.
+pub fn written_by(
+    job: &ImportJob,
+    target: &mut dyn Target,
+    progress: &Progress,
+    canceled: &dyn Fn() -> bool,
+) -> Result<String, String> {
+    let file = File::open(&job.path).map_err(|e| e.to_string())?;
+    let mut reader = CsvReader::new(file, job.csv.clone()).map_err(|e| e.to_string())?;
     let report = database::import(
         &mut reader,
         &job.plan,
         &job.settings,
         target,
-        &|| progress.cancel.load(Ordering::Relaxed),
+        canceled,
         &mut |rows| progress.rows.store(rows, Ordering::Relaxed),
     );
-    said(&report)
+    match report.end {
+        End::Done => Ok(said(&report)),
+        _ => Err(said(&report)),
+    }
 }
 
 const STEPS: usize = 3;
@@ -198,6 +357,9 @@ pub struct ImportForm {
     message: Option<String>,
     step: usize,
     state: State,
+    /// The name under which the import is saved as a task, and what saves it.
+    task: Entity<InputState>,
+    saver: Option<Saver>,
 }
 
 impl EventEmitter<ImportRequested> for ImportForm {}
@@ -217,6 +379,11 @@ impl ImportForm {
         };
         let path = input("");
         let new_name = input("");
+        let task = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.name")));
+        let mut input = |value: &str| {
+            let value = value.to_owned();
+            cx.new(|cx| InputState::new(window, cx).default_value(value))
+        };
         let null = input(kept["null"].as_str().unwrap_or_default());
         let every = input(kept["commit_every"].as_str().unwrap_or_default());
         let quote = input(kept["quote"].as_str().unwrap_or("\""));
@@ -249,6 +416,8 @@ impl ImportForm {
             message: None,
             step: 0,
             state: State::Editing,
+            task,
+            saver: None,
         }
     }
 
@@ -325,17 +494,23 @@ impl ImportForm {
     }
 
     fn options(&self, cx: &App) -> ImportOptions {
-        ImportOptions {
-            delimiter: DELIMITERS[self.delimiter].1.to_owned(),
-            header: self.header,
-            null_string: self.null.read(cx).value().to_string(),
-            encoding: encoding(ENCODINGS[self.encoding]),
-            quote: self.quote.read(cx).value().to_string(),
-            escape: self.escape.read(cx).value().to_string(),
-            empty_string_null: self.empty_null,
-            trim: self.trim,
-            ..ImportOptions::default()
-        }
+        options_of(&self.settings(cx))
+    }
+
+    /// The settings which a later import can start with.
+    fn settings(&self, cx: &App) -> serde_json::Value {
+        json!({
+            "delimiter": DELIMITERS[self.delimiter].1,
+            "header": self.header,
+            "null": self.null.read(cx).value().to_string(),
+            "encoding": ENCODINGS[self.encoding],
+            "skip": self.skip,
+            "quote": self.quote.read(cx).value().to_string(),
+            "escape": self.escape.read(cx).value().to_string(),
+            "empty_null": self.empty_null,
+            "trim": self.trim,
+            "commit_every": self.every.read(cx).value().trim(),
+        })
     }
 
     /// Reads the beginning of the file and matches its columns with those of the table: by name
@@ -388,17 +563,11 @@ impl ImportForm {
         .detach();
     }
 
-    fn job(&self, cx: &App) -> Result<(ImportJob, String), String> {
+    fn job(&self, cx: &App) -> Result<ImportJob, String> {
         let head = self
             .head
             .as_ref()
             .ok_or_else(|| tr("transfer.read_first"))?;
-        let every = self.every.read(cx).value().trim().to_owned();
-        let commit_rows = match every.parse::<u64>() {
-            Ok(rows) if rows > 0 => Some(rows),
-            _ if every.is_empty() => None,
-            _ => return Err(tr("transfer.bad_number")),
-        };
         let columns: Vec<database::Column> = self
             .table
             .columns
@@ -424,20 +593,11 @@ impl ImportForm {
         let job = ImportJob {
             path: head.path.clone(),
             csv: self.options(cx),
-            settings: Settings {
-                commit_rows,
-                on_error: if self.skip {
-                    OnError::Skip
-                } else {
-                    OnError::Stop
-                },
-                cells: Some(head.names.len()),
-                ..Settings::default()
-            },
-            plan: std::sync::Arc::new(plan),
+            settings: settings_of(&self.settings(cx), head.names.len())?,
+            plan: Arc::new(plan),
             load: self.load,
         };
-        Ok((job, every))
+        Ok(job)
     }
 
     /// Checks the settings and asks the window to run them.
@@ -445,7 +605,7 @@ impl ImportForm {
         if !matches!(self.state, State::Editing) {
             return;
         }
-        let (job, every) = match self.job(cx) {
+        let job = match self.job(cx) {
             Ok(job) => job,
             Err(message) => {
                 self.message = Some(message);
@@ -453,23 +613,65 @@ impl ImportForm {
             }
         };
         self.message = None;
-        keep(
-            &self.root,
-            "import",
-            json!({
-                "delimiter": job.csv.delimiter,
-                "header": self.header,
-                "null": job.csv.null_string,
-                "encoding": ENCODINGS[self.encoding],
-                "skip": self.skip,
-                "quote": job.csv.quote,
-                "escape": job.csv.escape,
-                "empty_null": self.empty_null,
-                "trim": self.trim,
-                "commit_every": every,
-            }),
-        );
+        keep(&self.root, "import", self.settings(cx));
         cx.emit(ImportRequested(job));
+    }
+
+    pub fn set_saver(&mut self, saver: Saver, cx: &mut Context<Self>) {
+        self.saver = Some(saver);
+        cx.notify();
+    }
+
+    /// Keeps the import of the read file as a task with the name. A new table cannot be
+    /// created twice, so such an import is not kept.
+    pub fn save_task(&mut self, name: &str, cx: &mut Context<Self>) {
+        let (Some(saver), false) = (self.saver.clone(), self.new_table) else {
+            return;
+        };
+        let saved = self.kept(cx).and_then(|kept| {
+            // wrong settings are told now, not when the task runs
+            job_of(&kept)?;
+            saver(name.trim(), kept)
+        });
+        self.message = Some(saved.err().unwrap_or_else(|| tr("tasks.saved")));
+        cx.notify();
+    }
+
+    fn kept(&self, cx: &App) -> Result<Kept, String> {
+        let head = self
+            .head
+            .as_ref()
+            .ok_or_else(|| tr("transfer.read_first"))?;
+        let columns = self
+            .table
+            .columns
+            .iter()
+            .zip(&self.sources)
+            .filter_map(|((name, type_name), source)| {
+                let source = (*source)?;
+                Some(KeptColumn {
+                    name: name.clone(),
+                    type_name: type_name.clone(),
+                    from: head.names.get(source).filter(|_| self.header).cloned(),
+                    source,
+                })
+            })
+            .collect();
+        let duplicates = match self.load.duplicates {
+            database::Duplicates::Fail => "fail",
+            database::Duplicates::Skip => "skip",
+            database::Duplicates::Update => "update",
+        };
+        Ok(Kept {
+            path: head.path.clone(),
+            schema: self.table.schema.clone(),
+            table: self.table.name.clone(),
+            columns,
+            cells: head.names.len(),
+            truncate: self.load.truncate,
+            duplicates: duplicates.to_owned(),
+            settings: self.settings(cx),
+        })
     }
 
     fn mapping(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -671,6 +873,17 @@ impl Render for ImportForm {
                 .child(row(tr("transfer.commit_every"), Input::new(&self.every)))
                 .children(load_controls(self.load, this.clone(), |t: &mut Self| {
                     &mut t.load
+                }))
+                .children((self.saver.is_some() && !self.new_table).then(|| {
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().child(Input::new(&self.task)))
+                        .child(Button::new("save-task").label(tr("tasks.save")).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let name = this.task.read(cx).value().to_string();
+                                this.save_task(&name, cx);
+                            }),
+                        ))
                 })),
         };
         let mut bar = steps(self.step, STEPS, this, |this: &mut Self, step, cx| {
