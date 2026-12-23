@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
 use bobr_core::{Error, ErrorCode};
@@ -266,6 +267,8 @@ pub struct ExportJob {
     pub path: PathBuf,
     pub format: Written,
     pub files: Options,
+    /// The text goes to the clipboard instead of a file.
+    pub clipboard: bool,
 }
 
 /// Writes the rows of `source` and says what was written, or why nothing was.
@@ -274,6 +277,29 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
         Ok(format) => format,
         Err(error) => return error.to_string(),
     };
+    if job.clipboard {
+        let mut out = Vec::new();
+        let written = run(
+            source,
+            format.as_mut(),
+            Destination::Stream(&mut out),
+            &job.files,
+            &|| progress.cancel.load(Ordering::Relaxed),
+            &mut |rows| progress.rows.store(rows, Ordering::Relaxed),
+        );
+        return match written {
+            Ok(report) => {
+                let mut kept = progress
+                    .clipboard
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                *kept = Some(String::from_utf8_lossy(&out).into_owned());
+                format!("{} {}.", tr("transfer.copied"), report.rows)
+            }
+            Err(failed) if failed.canceled => tr("transfer.export_canceled"),
+            Err(failed) => failed.error.to_string(),
+        };
+    }
     let written = run(
         source,
         format.as_mut(),
@@ -300,6 +326,32 @@ pub fn write(job: &ExportJob, source: &mut dyn Source, progress: &Progress) -> S
         Err(failed) if failed.canceled => tr("transfer.export_canceled"),
         Err(failed) => format!("{}: {}", job.path.display(), failed.error),
     }
+}
+
+/// The variables of CE in the name of the file: `${table}`, `${timestamp}` and so on. Only the
+/// name is expanded, not the folders.
+fn expand(path: &Path, schema: Option<&str>, table: &str, now: &jiff::ZonedDateTime) -> PathBuf {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return path.to_owned();
+    };
+    let mut name = name.to_owned();
+    for (variable, pattern) in [
+        ("timestamp", "%Y%m%d%H%M"),
+        ("date", "%Y%m%d"),
+        ("year", "%Y"),
+        ("month", "%m"),
+        ("day", "%d"),
+        ("hour", "%H"),
+        ("minute", "%M"),
+    ] {
+        let value = now.strftime(pattern).to_string();
+        name = name.replace(&format!("${{{variable}}}"), &value);
+    }
+    // names of the database must not name other folders
+    let safe = |value: &str| value.replace(['/', '\\'], "_");
+    name = name.replace("${table}", &safe(table));
+    name = name.replace("${schema}", &safe(schema.unwrap_or_default()));
+    path.with_file_name(name)
 }
 
 /// `table` or `schema.table` as the two names.
@@ -384,6 +436,7 @@ pub struct ExportForm {
     header: bool,
     bom: bool,
     zip: bool,
+    clipboard: bool,
     overwrite: bool,
     encoding: usize,
     path: Entity<InputState>,
@@ -447,7 +500,8 @@ impl ExportForm {
             .find(|&at| kept["format"] == format_name(at))
             .unwrap_or(0);
         let folder = std::env::home_dir().unwrap_or_default();
-        let suggested = folder.join(format!("{}.{}", from.name, extension(format)));
+        // the default of CE
+        let suggested = folder.join(format!("${{table}}_${{timestamp}}.{}", extension(format)));
         let mut input =
             |value: String| cx.new(|cx| InputState::new(window, cx).default_value(value));
         let path = input(suggested.to_string_lossy().into_owned());
@@ -490,6 +544,7 @@ impl ExportForm {
             header: true,
             bom: false,
             zip: false,
+            clipboard: false,
             overwrite: false,
             encoding: 0,
             path,
@@ -716,6 +771,12 @@ impl ExportForm {
         Ok((statement, taken))
     }
 
+    /// The text goes to the clipboard instead of a file.
+    pub fn set_clipboard(&mut self, clipboard: bool, cx: &mut Context<Self>) {
+        self.clipboard = clipboard;
+        cx.notify();
+    }
+
     /// Checks the settings and asks the window to run them.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.state, State::Editing) {
@@ -743,25 +804,34 @@ impl ExportForm {
                     load: self.load,
                 },
                 files: Options::default(),
+                clipboard: false,
             }));
             return;
         }
-        let written = self.written(cx);
+        let clipboard = self.clipboard && !self.binary();
+        let mut written = self.written(cx);
+        if clipboard {
+            match &mut written {
+                Written::Csv(options) => options.encoding = bobr_transfer::csv::UTF_8,
+                Written::Other { context, .. } => context.encoding = bobr_transfer::csv::UTF_8,
+                Written::Table { .. } => {}
+            }
+        }
         if let Err(error) = written.format() {
             return self.finished(error.to_string(), cx);
         }
         let split = self.split.read(cx).value().trim().to_owned();
         let split_bytes = match split.parse::<u64>() {
             // a workbook is written at its end, so its size cannot be watched
-            _ if self.binary() => None,
+            _ if self.binary() || clipboard => None,
             Ok(megabytes) if megabytes > 0 => Some(megabytes.saturating_mul(1 << 20)),
             _ if split.is_empty() => None,
             _ => return self.finished(tr("transfer.bad_number"), cx),
         };
         let files = Options {
             split_bytes,
-            zip: self.zip,
-            prefix: if self.bom && !self.binary() {
+            zip: self.zip && !clipboard,
+            prefix: if self.bom && !self.binary() && !clipboard {
                 bom(encoding(ENCODINGS[self.encoding])).to_vec()
             } else {
                 Vec::new()
@@ -769,12 +839,15 @@ impl ExportForm {
             replace: self.overwrite,
         };
         let path = PathBuf::from(self.path.read(cx).value().as_ref());
+        let now = jiff::ZonedDateTime::now();
+        let path = expand(&path, self.schema.as_deref(), &self.name, &now);
         keep(&self.root, "export", self.settings(cx));
         cx.emit(ExportRequested(ExportJob {
             scope: self.scope,
             path,
             format: written,
             files,
+            clipboard,
         }));
     }
 
@@ -1009,6 +1082,14 @@ impl Render for ExportForm {
                         self.overwrite,
                         |t, on| t.overwrite = on,
                     ))
+                    .children((!binary).then(|| {
+                        flag(
+                            "clipboard".into(),
+                            "transfer.clipboard",
+                            self.clipboard,
+                            |t, on| t.clipboard = on,
+                        )
+                    }))
                     .child(row(tr("transfer.template"), save))
                     .child(div().text_xs().text_color(muted).child(summary))
             }
@@ -1081,6 +1162,16 @@ mod tests {
     use bobr_data::Table;
 
     use super::*;
+
+    #[test]
+    fn variables_of_the_file_name_are_expanded() {
+        let now: jiff::ZonedDateTime = "2026-01-02T03:04:05+00:00[UTC]".parse().unwrap();
+        let path = Path::new("/a/${table}/${schema}.${table}_${timestamp}.csv");
+        assert_eq!(
+            expand(path, Some("s"), "a/b", &now),
+            Path::new("/a/${table}/s.a_b_202601020304.csv")
+        );
+    }
 
     #[test]
     fn only_a_reading_statement_runs_again() {

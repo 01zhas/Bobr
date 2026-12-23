@@ -158,6 +158,23 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 
+    // To the clipboard instead of a file
+    emit(cx, &main, ResultsEvent::Export);
+    let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
+    cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+            form.set_clipboard(true, cx);
+            form.set_scope(Scope::Loaded, cx);
+            form.start(cx);
+        });
+        gpui_kit::component::WindowExt::close_dialog(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    let lines = copied.expect("the text").lines().count();
+    assert_eq!(lines, source.len() + 1);
+
     // Another format, kept as a template which brings it back
     let json = root.join("out.json");
     for save in [true, false] {

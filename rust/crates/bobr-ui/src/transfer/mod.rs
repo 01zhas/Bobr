@@ -8,8 +8,8 @@ pub mod export;
 pub mod import;
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bobr_transfer::csv::{Encoding, UTF_8, UTF_16LE};
@@ -25,6 +25,19 @@ use serde_json::Value;
 use crate::i18n::tr;
 
 const FILE: &str = "transfer.json";
+
+impl Progress {
+    pub(crate) fn copy_out(&self, cx: &mut gpui_kit::App) {
+        let text = self
+            .clipboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(text) = text {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        }
+    }
+}
 
 /// What a load does with the rows which the table already has.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -74,6 +87,8 @@ fn load_controls<T: 'static>(
 pub struct Progress {
     pub rows: Arc<AtomicU64>,
     pub cancel: Arc<AtomicBool>,
+    /// The text of an export to the clipboard, which the window puts there.
+    pub clipboard: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Debug, Clone, Default)]

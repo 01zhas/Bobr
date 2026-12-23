@@ -11,6 +11,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "tree-sitter-sql"] }
 rust-i18n = "4.2"
 # The value model of the client and the large objects which stay with the driver

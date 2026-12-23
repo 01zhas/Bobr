@@ -349,6 +349,7 @@ impl MainWindow {
         };
         let progress = Progress::default();
         form.update(cx, |form, cx| form.started(progress.clone(), cx));
+        let outcome = progress.clone();
         let task = cx.background_spawn(async move {
             match (&job.format, target) {
                 (
@@ -370,6 +371,7 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             let (report, held) = task.await;
             _ = this.update(cx, |this, cx| {
+                outcome.copy_out(cx);
                 if let Some((generation, operation)) = held {
                     this.release(generation, operation, cx);
                 }
@@ -401,6 +403,7 @@ impl MainWindow {
             ..Progress::default()
         };
         form.update(cx, |form, cx| form.started(progress.clone(), cx));
+        let outcome = progress.clone();
         let task = cx.background_spawn(async move {
             let cancel = progress.cancel.clone();
             let canceled = move || cancel.load(std::sync::atomic::Ordering::Relaxed);
@@ -463,6 +466,7 @@ impl MainWindow {
         cx.spawn_in(window, async move |this, cx| {
             let (report, operation, held) = task.await;
             _ = this.update(cx, |this, cx| {
+                outcome.copy_out(cx);
                 this.release(generation, operation, cx);
                 if let Some((generation, operation)) = held {
                     this.release(generation, operation, cx);

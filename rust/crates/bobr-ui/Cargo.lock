@@ -1023,6 +1023,7 @@ dependencies = [
  "futures-util",
  "gpui-kit",
  "image",
+ "jiff 1.1.1",
  "layout-rs",
  "lsp-types",
  "quick-xml",
