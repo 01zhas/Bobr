@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use bobr_data::changes::Dml;
+use bobr_data::changes::{self, Dialect, Dml};
 use bobr_data::{Table, Value};
 use bobr_jdbc::execution::{Event, Execution, Transaction, transaction};
 use bobr_jdbc::script::{Connection as Statements, next_page};
@@ -31,6 +31,7 @@ use super::super::terminal::{self, TerminalPanel};
 use super::super::toolbar::Session;
 use super::{EditorPanel, MainWindow, Shared, Source, history, save};
 use crate::connection::{self, Active, Java, Profile};
+use crate::generate::{self, Generate};
 use crate::grid::{Grid, GridEvent, GridView};
 use crate::i18n::tr;
 use crate::results::panels::Rows;
@@ -1224,7 +1225,7 @@ impl MainWindow {
     }
 
     /// A new script with the statement; nothing is run.
-    fn open_sql(&mut self, sql: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_sql(&mut self, sql: String, window: &mut Window, cx: &mut Context<Self>) {
         let number = self.next_number(cx);
         self.open(Source::New(number), window, cx);
         if let Some(editor) = Self::active_editor(cx) {
@@ -1425,6 +1426,7 @@ impl MainWindow {
             }
             ResultsEvent::Save => self.save_rows(number, window, cx),
             ResultsEvent::Export => self.export_rows(number, window, cx),
+            ResultsEvent::Generate(what) => self.generate_rows(number, *what, window, cx),
             ResultsEvent::Side { panel, sql } => {
                 self.side_query(number, panel, sql.clone(), window, cx)
             }
@@ -1495,6 +1497,101 @@ impl MainWindow {
                 // the query took the next number
                 session.operation += 1;
                 _ = view.update(cx, |view, cx| view.answer(panel, &sql, answer, cx));
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// "Generate SQL" for the selected rows. The key of their table is read on the connection
+    /// of the result, which keeps its unread rows.
+    fn generate_rows(
+        &mut self,
+        number: usize,
+        what: Generate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.console.tab(number) else {
+            return;
+        };
+        let generation = tab.generation;
+        let columns = tab.columns.clone();
+        let table = tab.sql.as_deref().and_then(save::source_table);
+        let grid = tab.grid.upgrade();
+        if self.busy_on(Some(generation), window, cx) {
+            return;
+        }
+        let Some(active) = connection::global(cx).read(cx).of(generation) else {
+            self.report(tr("console.no_profile"), window, cx);
+            return;
+        };
+        let (Some(table), Some(grid)) = (table, grid) else {
+            self.report(tr("console.generate_no_table"), window, cx);
+            return;
+        };
+        // The values are taken now, before anything else happens to the grid
+        let data = &grid.read(cx).state.read(cx).delegate().grid;
+        let shown = data.columns.visible();
+        let selected: Vec<_> = data.selection.as_ref().map_or_else(Vec::new, |selection| {
+            selection.row_ids(&data.table).collect()
+        });
+        let mut rows = Vec::new();
+        for id in selected {
+            let Some(values) = data.table.row(id) else {
+                continue;
+            };
+            let row: Option<Vec<Option<String>>> = shown
+                .iter()
+                .map(|&column| match &values[column] {
+                    Value::Null => Some(None),
+                    value => changes::literal(value, Dialect::Postgres).map(Some),
+                })
+                .collect();
+            let Some(row) = row else {
+                self.report(tr("console.generate_unwritable"), window, cx);
+                return;
+            };
+            rows.push(row);
+        }
+        if rows.is_empty() {
+            self.report(tr("console.generate_no_rows"), window, cx);
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let session = self.console.session(generation);
+        session.operation += 1;
+        let operation = session.operation;
+        session.running = Some(cancel.clone());
+        let task = cx.background_spawn(async move {
+            let cancelled = || cancel.load(Ordering::Relaxed);
+            let target = save::target(
+                &mut statements(&active, operation),
+                &table,
+                &columns,
+                &cancelled,
+            )?;
+            Ok::<_, String>(generate::rows(
+                what,
+                &table,
+                target.as_ref(),
+                &columns,
+                &shown,
+                rows,
+            ))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let script = task.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                let session = this.console.session(generation);
+                session.running = None;
+                // the query of the key took the next number
+                session.operation += 1;
+                match script {
+                    Ok(script) => this.open_sql(script, window, cx),
+                    Err(message) => this.report(message, window, cx),
+                }
                 cx.notify();
             });
         })

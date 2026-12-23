@@ -189,6 +189,11 @@ transfer.duplicates.fail: "Ошибка"
 transfer.duplicates.skip: "Пропустить строку"
 transfer.duplicates.update: "Обновить строку"
 navigator.compare: Сравнить...
+console.generate_no_table: Результат получен не из одной таблицы
+console.generate_no_rows: Сначала выделите строки
+console.generate_unwritable: Выделенное значение нельзя записать в SQL
+navigator.generate_sql: Сгенерировать SQL
+navigator.generate_nothing: Сначала выберите таблицы, представления или процедуры
 transfer.step: "Шаг"
 transfer.back: "Назад"
 transfer.next: "Далее"

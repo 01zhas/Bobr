@@ -190,6 +190,11 @@ transfer.duplicates.fail: "Report an error"
 transfer.duplicates.skip: "Skip the row"
 transfer.duplicates.update: "Update the row"
 navigator.compare: Compare...
+console.generate_no_table: The result does not come from one table
+console.generate_no_rows: Select rows first
+console.generate_unwritable: A selected value cannot be written into SQL
+navigator.generate_sql: Generate SQL
+navigator.generate_nothing: Select tables, views or procedures first
 transfer.step: "Step"
 transfer.back: "Back"
 transfer.next: "Next"

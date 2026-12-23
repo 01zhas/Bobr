@@ -6,6 +6,7 @@ pub mod agent;
 mod ddl;
 pub mod dump;
 mod form;
+pub mod generate;
 mod navigator;
 mod plan;
 mod rows;

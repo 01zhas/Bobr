@@ -8,6 +8,7 @@ use std::fs;
 
 use bobr_data::Value;
 use bobr_ui::connection::{self, Java};
+use bobr_ui::generate::Generate;
 use bobr_ui::grid::Place;
 use bobr_ui::layout::{self, MainWindow, Source, commands, data::Data};
 use bobr_ui::results::{self, panels::Area};
@@ -177,6 +178,7 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(rows(cx, &main)[0], ["Int(1)", "Text(\"it's\")"]);
+
     dispatch(cx, window, commands::ManualCommit);
 
     // Deleting every row is asked about first: nothing is sent without a yes
@@ -345,6 +347,29 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     cx.update(|cx| Area::toggle("references", cx));
     dispatch(cx, window, commands::Rollback);
 
+    script(cx, window, "select * from t order by id");
+    // "Generate SQL" writes the statements of the selected rows into a new script
+    cx.update(|cx| {
+        let view = main.read(cx).result_views(cx).pop().unwrap();
+        let grid = view.read(cx).grid().unwrap().clone();
+        grid.update(cx, |grid, cx| {
+            grid.update(cx, |d| d.grid.select(Place { row: 0, column: 1 }))
+        });
+        view.update(cx, |_, cx| {
+            cx.emit(results::ResultsEvent::Generate(Generate::Update))
+        });
+    });
+    cx.run_until_parked();
+    let written = cx.update(|cx| {
+        let editor = MainWindow::active_editor(cx).expect("a new script");
+        editor.read(cx).text(cx)
+    });
+    assert!(
+        written.starts_with("UPDATE ")
+            && written.contains("\nSET v=")
+            && written.ends_with("\nWHERE id=1;"),
+        "{written}"
+    );
     dispatch(cx, window, commands::Disconnect);
     assert_eq!(pending(cx, &main), (false, 0));
 }

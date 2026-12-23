@@ -37,6 +37,15 @@ actions!(
         CopyName,
         CompareObjects,
         SearchObjects,
+        GenerateSelect,
+        GenerateInsert,
+        GenerateUpdate,
+        GenerateDelete,
+        GenerateMerge,
+        GenerateJoin,
+        GenerateInnerJoin,
+        GenerateCall,
+        GenerateDdl,
     ]
 );
 

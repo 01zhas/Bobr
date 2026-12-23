@@ -18,6 +18,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 mod console;
+mod generate;
 mod history;
 mod monitor;
 pub(crate) mod save;
@@ -92,6 +93,9 @@ impl MainWindow {
                         this.disconnect_of(&project, &id, window, cx)
                     }
                     Request::Object(object) => this.show_object(object, window, cx),
+                    Request::Generate(what, objects) => {
+                        this.generate_sql(what, objects, window, cx)
+                    }
                     Request::Diagram {
                         database,
                         schema,

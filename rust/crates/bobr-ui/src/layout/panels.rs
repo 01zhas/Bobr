@@ -106,6 +106,8 @@ pub(crate) enum Request {
         name: String,
         file: std::path::PathBuf,
     },
+    /// "Generate SQL" for objects of one database.
+    Generate(crate::generate::Generate, Vec<ObjectRef>),
     /// Compare objects of the navigator by their properties.
     Compare(std::sync::Arc<Vec<crate::objects::compare::Target>>),
 }

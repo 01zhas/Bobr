@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use bobr_data::{Filter, SortKey, SortRule};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -28,6 +29,7 @@ use gpui_kit::{
 };
 
 use crate::components::icon;
+use crate::generate::Generate;
 use crate::grid::{Grid, GridEvent, GridView, Place};
 use crate::i18n::tr;
 use crate::layout::value::CellTarget;
@@ -51,12 +53,45 @@ pub enum ResultsEvent {
     FetchMore,
     FetchAll,
     Export,
+    /// "Generate SQL" for the selected rows.
+    Generate(Generate),
     /// A panel asks for rows; the owner answers with [`ResultsView::answer`].
     Side {
         panel: &'static str,
         sql: String,
     },
     Grid(GridEvent),
+}
+
+/// The statements which can be written for the selected rows, named as in DBeaver.
+const GENERATORS: [(&str, Generate); 5] = [
+    ("SELECT .. WHERE .. =", Generate::Select),
+    ("SELECT .. WHERE .. IN", Generate::SelectIn),
+    ("INSERT", Generate::Insert),
+    ("UPDATE", Generate::Update),
+    ("DELETE by Unique Key", Generate::Delete),
+];
+
+fn generate_menu(
+    menu: PopupMenu,
+    view: WeakEntity<ResultsView>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    menu.submenu(
+        tr("navigator.generate_sql"),
+        window,
+        cx,
+        move |mut menu, _, _| {
+            for (label, what) in GENERATORS {
+                let view = view.clone();
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    _ = view.update(cx, |_, cx| cx.emit(ResultsEvent::Generate(what)));
+                }));
+            }
+            menu
+        },
+    )
 }
 
 /// The newest view, for whoever has a result to show.
@@ -703,12 +738,24 @@ impl Render for ResultsView {
             .children(self.hints_view(cx))
             .children(self.settings_view(cx))
             .child(match &self.grid {
-                Some(grid) => div().flex_1().min_h_0().child(grid.clone()),
+                Some(grid) => {
+                    let view = cx.weak_entity();
+                    div()
+                        .id("result-rows")
+                        .flex_1()
+                        .min_h_0()
+                        .child(grid.clone())
+                        .context_menu(move |menu, window, cx| {
+                            generate_menu(menu, view.clone(), window, cx)
+                        })
+                        .into_any_element()
+                }
                 None => div()
                     .flex_1()
                     .p_2()
                     .text_color(cx.theme().muted_foreground)
-                    .child(tr("results.empty")),
+                    .child(tr("results.empty"))
+                    .into_any_element(),
             })
             .child(rows);
         let body = match panels::area(self, window, cx) {

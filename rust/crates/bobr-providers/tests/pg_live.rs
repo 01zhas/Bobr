@@ -1039,3 +1039,96 @@ fn makes_lists_and_deletes_a_job_of_pgagent() {
     assert!(list().is_empty());
     run(&worker, session, "drop extension pgagent cascade");
 }
+
+/// "Generate SQL": what is read of tables, and that the server takes the statements.
+#[test]
+fn generated_statements_are_taken() {
+    let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+        return;
+    };
+    let worker = Supervisor::new(Launch {
+        java: "java".into(),
+        classpath: env("BOBR_JDBC_WORKER_CLASSES").into(),
+        options: vec!["-Xmx256m".to_owned()],
+        start_timeout: TIMEOUT,
+    });
+    let (address, database) = url
+        .trim_start_matches("jdbc:postgresql://")
+        .split_once('/')
+        .expect("jdbc:postgresql://host:port/database");
+    let (host, port) = address.split_once(':').expect("host:port");
+    let user = env("BOBR_JDBC_PG_USER");
+    let session = connect(
+        &worker,
+        &[
+            ("host", host),
+            ("port", port),
+            ("database", database),
+            ("user", user.as_str()),
+            ("sslmode", "disable"),
+        ],
+    )
+    .expect("connected");
+    for sql in [
+        "drop schema if exists bobr_gen cascade",
+        "create schema bobr_gen",
+        "create type bobr_gen.mood as enum ('a', 'b')",
+        "create domain bobr_gen.money2 as numeric(10, 2)",
+        "create table bobr_gen.\"Clients\" (id int generated always as identity primary key, \
+         code int not null unique, paid boolean, mood bobr_gen.mood, doc jsonb, raw bytea)",
+        "create table bobr_gen.orders (a int, b int, total bobr_gen.money2 default 5, \
+         client int references bobr_gen.\"Clients\", double int generated always as (a * 2) \
+         stored, primary key (b, a))",
+        "create table bobr_gen.loose (x int, y text)",
+        "create procedure bobr_gen.go(in n int, inout \"Out\" int) language sql as 'select 1'",
+        "create function bobr_gen.f(int, out r int) language sql as 'select 1'",
+    ] {
+        run(&worker, session, sql);
+    }
+    let wanted: Vec<(String, String)> = ["Clients", "orders", "loose", "gone"]
+        .map(|t| ("bobr_gen".to_owned(), t.to_owned()))
+        .to_vec();
+    let rows = |sql: String| -> Vec<Vec<String>> {
+        query(&worker, session, &sql)
+            .expect(&sql)
+            .into_iter()
+            .map(|row| {
+                row.iter()
+                    .map(|v| v.text().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .collect()
+    };
+    let tables = pg::generate::read(&wanted, &rows(pg::generate::query(&wanted)));
+    assert_eq!(tables.len(), 3);
+    assert_eq!(tables[0].name, "bobr_gen.\"Clients\"");
+    assert_eq!(tables[0].key, [0]);
+    assert!(tables[0].columns[0].auto);
+    assert_eq!(tables[1].key, [1, 0]);
+    assert_eq!(tables[1].columns[2].default.as_deref(), Some("5"));
+    assert_eq!(tables[1].columns[4].default, None);
+    assert_eq!(tables[1].foreign_keys[0].table, tables[0].name);
+    assert!(tables[2].key.is_empty());
+
+    use bobr_sql::generate as sql;
+    let join = sql::join(&tables[..2], true, |_| false);
+    assert!(
+        join.ends_with("ON o.client = C.id") || join.ends_with("ON o.client = c.id"),
+        "{join}"
+    );
+    // What is written for a whole table is meant to be edited; these forms are complete
+    for statement in [
+        sql::select(&tables),
+        join,
+        sql::join(&tables[..2], false, |_| false),
+    ] {
+        for one in statement.split_inclusive(';') {
+            run(&worker, session, &format!("explain {one}"));
+        }
+    }
+    let calls = rows(pg::generate::call_query("bobr_gen", "go"));
+    assert_eq!(calls[0][0], "CALL bobr_gen.go(:n, :Out);");
+    let calls = rows(pg::generate::call_query("bobr_gen", "f"));
+    assert_eq!(calls[0][0], "SELECT bobr_gen.f(:p1);");
+    run(&worker, session, "drop schema bobr_gen cascade");
+}

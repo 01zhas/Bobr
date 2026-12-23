@@ -491,18 +491,9 @@ impl<'a> Pass<'a> {
     /// The name as it has to be written.
     fn quoted(&self, name: &str) -> String {
         let profile = self.completion.profile;
-        let postgres = self.completion.grammar == Grammar::PostgreSql;
-        let plain = name.chars().enumerate().all(|(i, c)| {
-            c == '_'
-                || c.is_alphabetic() && !(postgres && c.is_uppercase())
-                || i > 0 && (c.is_ascii_digit() || c == '$')
-        });
-        let reserved = profile
-            .keywords
-            .iter()
-            .any(|keyword| keyword.eq_ignore_ascii_case(name));
         let typed = self.completion.head.quote;
-        if plain && !reserved && typed.is_none() {
+        let postgres = self.completion.grammar == Grammar::PostgreSql;
+        if typed.is_none() && !crate::needs_quotes(profile, postgres, name) {
             return name.to_owned();
         }
         let (open, close) = match typed {
@@ -575,41 +566,18 @@ impl<'a> Pass<'a> {
 
     /// The initials of the words of a name, as `SQLUtils.generateEntityAlias` takes them.
     fn alias(&self, name: &str, used: &[&TableRef]) -> String {
-        let mut initials = String::new();
-        let mut boundary = true;
-        let mut previous = None::<char>;
-        for c in name.chars() {
-            if !c.is_alphabetic() {
-                boundary = true;
-            } else {
-                let hump = previous.is_some_and(char::is_lowercase) && c.is_uppercase();
-                if boundary || hump {
-                    initials.extend(c.to_lowercase());
-                }
-                boundary = false;
-            }
-            previous = Some(c);
-        }
-        let reserved = self
-            .completion
-            .profile
-            .keywords
-            .iter()
-            .any(|keyword| keyword.eq_ignore_ascii_case(&initials));
-        if initials.is_empty() || reserved {
-            initials = "t".into();
-        }
-        let taken = |alias: &str| {
-            used.iter().any(|t| {
-                t.alias
-                    .as_deref()
-                    .is_some_and(|a| a.eq_ignore_ascii_case(alias))
-            })
-        };
-        std::iter::once(initials.clone())
-            .chain((2..).map(|i| format!("{initials}{i}")))
-            .find(|alias| !taken(alias))
-            .unwrap_or(initials)
+        let keywords = &self.completion.profile.keywords;
+        crate::alias(
+            name,
+            |word| keywords.iter().any(|k| k.eq_ignore_ascii_case(word)),
+            |alias| {
+                used.iter().any(|t| {
+                    t.alias
+                        .as_deref()
+                        .is_some_and(|a| a.eq_ignore_ascii_case(alias))
+                })
+            },
+        )
     }
 
     fn collect(&mut self) {

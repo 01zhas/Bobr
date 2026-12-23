@@ -8,6 +8,7 @@
 pub mod analysis;
 pub mod completion;
 pub mod format;
+pub mod generate;
 mod profile;
 mod scanner;
 pub mod script;
@@ -19,6 +20,60 @@ mod stream;
 /// The tree types of [`analysis::Analysis::tree`].
 pub use sqlparser::ast;
 pub use stream::Stream;
+
+/// Whether a name cannot be written into a statement as it is.
+fn needs_quotes(profile: &Profile, postgres: bool, name: &str) -> bool {
+    let plain = name.chars().enumerate().all(|(i, c)| {
+        c == '_'
+            || c.is_alphabetic() && !(postgres && c.is_uppercase())
+            || i > 0 && (c.is_ascii_digit() || c == '$')
+    });
+    !plain
+        || profile
+            .keywords
+            .iter()
+            .any(|keyword| keyword.eq_ignore_ascii_case(name))
+}
+
+/// The name as the dialect takes it, in quotes only where it needs them.
+pub fn quote(dialect: Dialect, name: &str) -> String {
+    let profile = dialect.profile();
+    if !needs_quotes(profile, dialect == Dialect::PostgreSql, name) {
+        return name.to_owned();
+    }
+    let [open, close] = match profile.identifier_quotes.first() {
+        Some(pair) => [pair[0].as_str(), pair[1].as_str()],
+        None => ["\"", "\""],
+    };
+    format!("{open}{}{close}", name.replace(close, &close.repeat(2)))
+}
+
+/// An alias of a table from the initials of its name, as `SQLUtils.generateEntityAlias` makes
+/// it: `order_items` gives `oi`, and a second one `oi2`.
+fn alias(name: &str, reserved: impl Fn(&str) -> bool, taken: impl Fn(&str) -> bool) -> String {
+    let mut initials = String::new();
+    let mut boundary = true;
+    let mut previous = None::<char>;
+    for c in name.chars() {
+        if !c.is_alphabetic() {
+            boundary = true;
+        } else {
+            let hump = previous.is_some_and(char::is_lowercase) && c.is_uppercase();
+            if boundary || hump {
+                initials.extend(c.to_lowercase());
+            }
+            boundary = false;
+        }
+        previous = Some(c);
+    }
+    if initials.is_empty() || reserved(&initials) {
+        initials = "t".into();
+    }
+    std::iter::once(initials.clone())
+        .chain((2..).map(|i| format!("{initials}{i}")))
+        .find(|alias| !taken(alias))
+        .unwrap_or(initials)
+}
 
 use profile::{Profile, profiles};
 use scanner::{Rules, Scanner, units};

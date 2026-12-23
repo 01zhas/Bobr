@@ -32,12 +32,15 @@ use super::model::{
 };
 use super::{
     BackupDatabase, CONTEXT, CollapseRow, CompareObjects, CopyName, DeleteRows, DisconnectRow,
-    EditConnection, ExpandRow, ExportRows, ImportRows, MoveRow, NewObject, OpenProperties, OpenRow,
-    RefreshRow, RenameRow, RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowDiagram,
-    ShowDiagrams, ShowSessions, ToggleFavorite,
+    EditConnection, ExpandRow, ExportRows, GenerateCall, GenerateDdl, GenerateDelete,
+    GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect, GenerateUpdate,
+    ImportRows, MoveRow, NewObject, OpenProperties, OpenRow, RefreshRow, RenameRow,
+    RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowDiagram, ShowDiagrams, ShowSessions,
+    ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
+use crate::generate::Generate;
 use crate::i18n::tr;
 use crate::layout::commands::NewConnection;
 use crate::layout::panels::{self, Request, Shared, Source};
@@ -589,6 +592,42 @@ impl TreePanel {
         }
     }
 
+    /// "Generate SQL" for the chosen objects it fits, of one database.
+    fn generate(&mut self, what: Generate, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.rows.iter().map(|row| &row.node).filter(|node| {
+            self.tree.selected.contains(*node) || self.tree.cursor.as_ref() == Some(*node)
+        });
+        let mut objects: Vec<ObjectRef> = Vec::new();
+        for node in chosen {
+            let Node::Object { path, .. } = node else {
+                continue;
+            };
+            let Some(object) = object_of(path) else {
+                continue;
+            };
+            let fits = object.under.is_none()
+                && match what {
+                    Generate::Ddl => true,
+                    Generate::Call => object.kind == ObjectKind::Procedure,
+                    _ => matches!(
+                        object.kind,
+                        ObjectKind::Table | ObjectKind::ForeignTable | ObjectKind::View
+                    ),
+                };
+            let same = objects
+                .first()
+                .is_none_or(|first| first.database == object.database);
+            if fits && same {
+                objects.push(object);
+            }
+        }
+        if objects.is_empty() {
+            window.push_notification(tr("navigator.generate_nothing"), cx);
+            return;
+        }
+        panels::request(Request::Generate(what, objects), window, cx);
+    }
+
     /// The diagram of the schema under the cursor, or of the selected tables of one schema.
     fn diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.rows.iter().map(|row| &row.node).filter(|node| {
@@ -1105,10 +1144,7 @@ impl TreePanel {
                 button("search", IconName::Search, "navigator.search")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(SearchObjects), cx)),
             )
-            .child(
-                button("menu", IconName::Ellipsis, "button.menu")
-                    .dropdown_menu(|menu, _, _| commands(menu)),
-            )
+            .child(button("menu", IconName::Ellipsis, "button.menu").dropdown_menu(commands))
             .into_any_element()
     }
 }
@@ -1133,9 +1169,20 @@ fn dragged_table(node: &Node) -> Option<crate::erd::view::DraggedTable> {
 }
 
 /// The context menu and the menu of the toolbar.
-fn commands(menu: PopupMenu) -> PopupMenu {
+fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
     menu.menu(tr("navigator.open"), Box::new(OpenRow))
         .menu(tr("navigator.properties"), Box::new(OpenProperties))
+        .submenu(tr("navigator.generate_sql"), window, cx, |menu, _, _| {
+            menu.menu("SELECT", Box::new(GenerateSelect))
+                .menu("INSERT", Box::new(GenerateInsert))
+                .menu("UPDATE", Box::new(GenerateUpdate))
+                .menu("DELETE", Box::new(GenerateDelete))
+                .menu("MERGE", Box::new(GenerateMerge))
+                .menu("SIMPLE JOIN", Box::new(GenerateJoin))
+                .menu("INNER JOIN", Box::new(GenerateInnerJoin))
+                .menu("CALL", Box::new(GenerateCall))
+                .menu("DDL", Box::new(GenerateDdl))
+        })
         .menu(tr("navigator.new_object"), Box::new(NewObject))
         .menu(tr("navigator.show_sessions"), Box::new(ShowSessions))
         .menu(tr("navigator.backup"), Box::new(BackupDatabase))
@@ -1251,6 +1298,33 @@ impl Render for TreePanel {
             .on_action(cx.listener(|this, _: &CompareObjects, window, cx| this.compare(window, cx)))
             .on_action(cx.listener(|this, _: &ShowDiagram, window, cx| this.diagram(window, cx)))
             .on_action(cx.listener(|this, _: &ShowDiagrams, window, cx| this.diagrams(window, cx)))
+            .on_action(cx.listener(|this, _: &GenerateSelect, window, cx| {
+                this.generate(Generate::Select, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GenerateInsert, window, cx| {
+                this.generate(Generate::Insert, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GenerateUpdate, window, cx| {
+                this.generate(Generate::Update, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GenerateDelete, window, cx| {
+                this.generate(Generate::Delete, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GenerateMerge, window, cx| {
+                this.generate(Generate::Merge, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GenerateJoin, window, cx| {
+                this.generate(Generate::Join, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GenerateInnerJoin, window, cx| {
+                this.generate(Generate::InnerJoin, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GenerateCall, window, cx| {
+                this.generate(Generate::Call, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GenerateDdl, window, cx| {
+                this.generate(Generate::Ddl, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleFavorite, _, cx| this.toggle_favorite(cx)))
             .on_action(
                 cx.listener(|this, _: &RenameRow, window, cx| this.ask_path(false, window, cx)),
@@ -1307,7 +1381,7 @@ impl Render for TreePanel {
                     .id("tree-rows")
                     .flex_1()
                     .min_h_0()
-                    .context_menu(|menu, _, _| commands(menu))
+                    .context_menu(commands)
                     .child(
                         uniform_list(
                             "rows",
