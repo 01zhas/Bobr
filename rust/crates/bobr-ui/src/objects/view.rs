@@ -190,6 +190,9 @@ impl ObjectView {
             .iter()
             .map(|label| {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(label)));
+                if *label == "objects.field.password" {
+                    input.update(cx, |input, cx| input.set_masked(true, window, cx));
+                }
                 subscriptions.push(cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
                         cx.notify();
@@ -230,10 +233,16 @@ impl ObjectView {
         row.map_or("", |row| row[1].as_str())
     }
 
-    /// The statement the open form would run, or why there is none.
+    /// The statement the open form would run, or why there is none. A password is not shown.
     pub fn preview(&self, cx: &App) -> Option<Result<String, String>> {
         let form = self.form.as_ref()?;
-        let sql = statement(&self.object, self.type_name(), form.action, &self.texts(cx));
+        let mut texts = self.texts(cx);
+        if form.action == Action::Password {
+            for text in texts.iter_mut().filter(|text| !text.is_empty()) {
+                *text = "***".to_owned();
+            }
+        }
+        let sql = statement(&self.object, self.type_name(), form.action, &texts);
         Some(sql.map_err(tr))
     }
 
@@ -253,16 +262,18 @@ impl ObjectView {
 
     /// Runs the statement of the preview.
     pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Ok(sql)) = self.preview(cx) else {
+        let Some(action) = self.form.as_ref().map(|form| form.action) else {
             return;
         };
         let texts = self.texts(cx);
+        let Ok(sql) = statement(&self.object, self.type_name(), action, &texts) else {
+            return;
+        };
         let Some(form) = self.form.as_mut().filter(|form| !form.running) else {
             return;
         };
         form.running = true;
         form.error = None;
-        let action = form.action;
         cx.notify();
         let source = self.source.clone();
         let run = cx.background_spawn(async move { source.apply(&sql) });

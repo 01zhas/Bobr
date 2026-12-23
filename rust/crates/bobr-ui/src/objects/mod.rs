@@ -3,6 +3,7 @@
 //! as its statement and runs only after the user says so.
 
 mod changes;
+pub mod create;
 mod diff;
 mod model;
 mod panel;

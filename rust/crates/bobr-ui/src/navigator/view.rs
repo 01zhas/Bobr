@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bobr_catalog::{Answer, ObjectKind, Segment};
 use bobr_core::{Error, ErrorCode};
@@ -31,7 +32,7 @@ use super::model::{
 };
 use super::{
     CONTEXT, CollapseRow, CopyName, DeleteRows, DisconnectRow, EditConnection, ExpandRow, MoveRow,
-    OpenProperties, OpenRow, RefreshRow, RenameRow, SearchObjects, SelectDown, SelectUp,
+    NewObject, OpenProperties, OpenRow, RefreshRow, RenameRow, SearchObjects, SelectDown, SelectUp,
     ToggleFavorite,
 };
 use crate::components::icon;
@@ -39,9 +40,12 @@ use crate::connection::{self, Active, ConnectionEvent};
 use crate::i18n::tr;
 use crate::layout::commands::NewConnection;
 use crate::layout::panels::{self, Request, Shared, Source};
-use crate::objects::ObjectRef;
+use crate::objects::pg::PgSource;
+use crate::objects::{ObjectRef, create};
 
 const FAVORITES: &str = "favorites.json";
+
+const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The object with a properties window, if the path leads to one.
 fn object_of(path: &[Segment]) -> Option<ObjectRef> {
@@ -463,6 +467,74 @@ impl TreePanel {
         }
     }
 
+    /// The dialog of a new object of the group under the cursor.
+    fn new_object(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(node) = self.tree.cursor.clone() else {
+            return;
+        };
+        let Node::Group {
+            project,
+            id,
+            path,
+            kind,
+        } = &node
+        else {
+            return;
+        };
+        let kind = *kind;
+        let hub = self.hub.read(cx);
+        let active = hub.open.iter().find(|open| {
+            open.project == *project && open.id == *id && open.driver.provider == pg::ID
+        });
+        let Some(active) = active.filter(|_| create::creatable(kind)).cloned() else {
+            return;
+        };
+        let (database, inside) = pg::within(path);
+        let database = database.map(str::to_owned);
+        let schema = inside
+            .first()
+            .map_or_else(String::new, |s| s.name.to_string());
+        let from = active.clone();
+        let session = cx.background_spawn(async move { from.session_of(database.as_deref()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let session = session.await;
+            _ = this.update_in(cx, |this, window, cx| match session {
+                Ok(session) => {
+                    let source = Arc::new(PgSource::new(active.worker.clone(), session, TIMEOUT));
+                    let panel = cx.weak_entity();
+                    let done: create::Done = Box::new(move |_, cx| {
+                        _ = panel.update(cx, |panel, cx| {
+                            panel.hub.update(cx, |hub, cx| {
+                                hub.catalogs.refresh(&node);
+                                cx.notify();
+                            });
+                            panel.changed(cx);
+                        });
+                    });
+                    this.create_dialog(kind, schema, source, done, window, cx);
+                }
+                Err(message) => window.push_notification(message, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn create_dialog(
+        &mut self,
+        kind: ObjectKind,
+        schema: String,
+        source: Arc<PgSource>,
+        done: create::Done,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.new(|cx| create::CreateView::new(kind, schema, source, done, window, cx));
+        let title = tr("navigator.new_object");
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title(title.clone()).child(view.clone())
+        });
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let nodes: Vec<Node> = self.tree.cursor.iter().cloned().collect();
         let all = nodes.iter().all(|node| node.connection().is_none());
@@ -863,6 +935,7 @@ impl TreePanel {
 fn commands(menu: PopupMenu) -> PopupMenu {
     menu.menu(tr("navigator.open"), Box::new(OpenRow))
         .menu(tr("navigator.properties"), Box::new(OpenProperties))
+        .menu(tr("navigator.new_object"), Box::new(NewObject))
         .menu(tr("menu.refresh"), Box::new(RefreshRow))
         .menu(tr("menu.copy"), Box::new(CopyName))
         .menu(tr("navigator.favorite"), Box::new(ToggleFavorite))
@@ -939,6 +1012,7 @@ impl Render for TreePanel {
                 }
             }))
             .on_action(cx.listener(|this, _: &RefreshRow, _, cx| this.refresh(cx)))
+            .on_action(cx.listener(|this, _: &NewObject, window, cx| this.new_object(window, cx)))
             .on_action(cx.listener(|this, _: &OpenProperties, window, cx| {
                 if let Some(Node::Object { path, .. }) = this.tree.cursor.as_ref()
                     && let Some(object) = object_of(path)

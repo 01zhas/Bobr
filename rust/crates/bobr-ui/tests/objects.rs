@@ -7,7 +7,8 @@ use bobr_catalog::{Answer, Object, ObjectKind, Request, Segment};
 use bobr_core::{Error, ErrorCode};
 use bobr_ui::layout::{self, MainWindow, data::Data};
 use bobr_ui::objects::{
-    Action, Content, ObjectRef, ObjectView, Page, Sheet, Source, compare, key_columns, statement,
+    Action, Content, ObjectRef, ObjectView, Page, Sheet, Source, compare, create, key_columns,
+    statement,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{Entity, TestAppContext, px, size};
@@ -289,6 +290,116 @@ fn statements_stay_in_the_schema_and_quote_every_name() {
     );
     // the kind of a view is not guessed
     assert!(statement(&view, "", Action::Drop, &[]).is_err());
+}
+
+#[test]
+fn roles_and_server_objects_are_changed_by_their_own_names() {
+    let role = ObjectRef::new(ObjectKind::Role, "", "ann\"");
+    let change = |object: &ObjectRef, action, fields: &[&str]| {
+        let fields: Vec<String> = fields.iter().map(|field| (*field).to_owned()).collect();
+        statement(object, "", action, &fields)
+    };
+    assert_eq!(
+        change(&role, Action::Attributes, &["login  createdb"]).unwrap(),
+        r#"ALTER ROLE "ann""" WITH LOGIN CREATEDB"#
+    );
+    assert!(change(&role, Action::Attributes, &["SUPERUSER; drop role x"]).is_err());
+    assert_eq!(
+        change(&role, Action::Join, &["staff"]).unwrap(),
+        r#"GRANT "staff" TO "ann""""#
+    );
+    assert_eq!(
+        change(&role, Action::Password, &["a'b"]).unwrap(),
+        r#"ALTER ROLE "ann""" PASSWORD E'a''b'"#
+    );
+    let schema = ObjectRef::new(ObjectKind::Schema, "", "s");
+    assert_eq!(
+        change(&schema, Action::Grant, &["usage", "ann"]).unwrap(),
+        r#"GRANT USAGE ON SCHEMA "s" TO "ann""#
+    );
+    assert!(change(&schema, Action::Grant, &["select", "ann"]).is_err());
+    let server = ObjectRef::new(ObjectKind::ForeignServer, "wrapper", "far");
+    assert_eq!(
+        change(&server, Action::Drop, &[]).unwrap(),
+        r#"DROP SERVER "far""#
+    );
+}
+
+#[test]
+fn a_new_object_is_one_statement() {
+    use ObjectKind::*;
+    let make = |kind, schema: &str, values: &[&str]| {
+        let values: Vec<String> = values.iter().map(|value| (*value).to_owned()).collect();
+        create::statement(kind, schema, &values)
+    };
+    assert_eq!(
+        make(Role, "", &["ann", "p'w", "login", "a, b"]).unwrap(),
+        r#"CREATE ROLE "ann" PASSWORD E'p''w' LOGIN IN ROLE "a", "b""#
+    );
+    assert_eq!(
+        make(Schema, "", &["s", ""]).unwrap(),
+        r#"CREATE SCHEMA "s""#
+    );
+    assert_eq!(
+        make(Database, "", &["d", "ann"]).unwrap(),
+        r#"CREATE DATABASE "d" OWNER "ann""#
+    );
+    assert_eq!(
+        make(Table, "s", &["t", "id int primary key"]).unwrap(),
+        r#"CREATE TABLE "s"."t" (id int primary key)"#
+    );
+    assert_eq!(
+        make(View, "s", &["v", "select 1 as a"]).unwrap(),
+        r#"CREATE VIEW "s"."v" AS select 1 as a"#
+    );
+    assert!(make(View, "s", &["v", "delete from t"]).is_err());
+    assert!(make(Table, "s", &["t", "a int); drop table x; --"]).is_err());
+    assert!(make(Sequence, "s", &[" "]).is_err());
+    assert!(!create::creatable(Column));
+}
+
+#[gpui_kit::test]
+fn the_dialog_hides_a_password_and_runs_the_real_statement(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let source = Arc::new(Fake::default());
+    let made = Arc::new(Mutex::new(0));
+    let count = made.clone();
+    let done: create::Done = Box::new(move |_, _| *count.lock().unwrap() += 1);
+    let mut view = None;
+    let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+        let form = cx.new(|cx| {
+            create::CreateView::new(
+                ObjectKind::Role,
+                String::new(),
+                source.clone(),
+                done,
+                window,
+                cx,
+            )
+        });
+        view = Some(form.clone());
+        gpui_kit::base::Root::new(form, window, cx)
+    });
+    let view = view.unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.fill(0, "ann", window, cx);
+            view.fill(1, "secret", window, cx);
+            let shown = view.preview(cx).unwrap();
+            assert!(
+                shown.contains("'***'") && !shown.contains("secret"),
+                "{shown}"
+            );
+            view.confirm(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        *source.applied.lock().unwrap(),
+        [r#"CREATE ROLE "ann" PASSWORD E'secret'"#]
+    );
+    assert_eq!(*made.lock().unwrap(), 1);
 }
 
 #[gpui_kit::test]
