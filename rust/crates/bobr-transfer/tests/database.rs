@@ -15,6 +15,7 @@ use bobr_transfer::csv::{CsvExport, CsvReader, ExportOptions, ImportOptions};
 use bobr_transfer::database::{
     Column, End, Fault, Imported, OnError, Plan, Settings, Target, import,
 };
+use bobr_transfer::formats::{Context, Kind, create};
 use bobr_transfer::{Column as Named, Format};
 
 /// Answers in turn; a statement without an answer writes as many rows as it has.
@@ -322,7 +323,7 @@ fn a_table_exported_to_csv_and_imported_is_the_same() {
         "INSERT INTO source VALUES \
          (1, 12345678901234567890.000000001, '2026-12-31', '2026-01-02 03:04:05.000006', \
           '2026-01-02 03:04:05+05', true, E'a,\"b\"\\nc \\\\ d''e', '\\x00ff'), \
-         (2, -0.10, NULL, NULL, NULL, false, '', ''), \
+         (2, -0.10, NULL, NULL, NULL, false, '', NULL), \
          (9223372036854775807, NULL, '0001-01-01', NULL, NULL, NULL, NULL, NULL)"
             .to_owned(),
     ] {
@@ -376,6 +377,55 @@ fn a_table_exported_to_csv_and_imported_is_the_same() {
     assert_eq!(query(&mut connection, &same), [[Value::Int(0)]]);
     let defaults = "SELECT count(*) FROM target WHERE made = 7";
     assert_eq!(query(&mut connection, defaults), [[Value::Int(3)]]);
+
+    // the SQL export of the same rows gives them back
+    query(
+        &mut connection,
+        "CREATE TEMP TABLE \"Copy of source\" (LIKE source)",
+    );
+    let context = Context {
+        table: "Copy of source".into(),
+        ..Context::default()
+    };
+    let mut format = create(Kind::Sql, &Default::default(), context).unwrap();
+    let mut script = Vec::new();
+    for row in &rows {
+        format.row(&names, row, &mut NoLobs, &mut script).unwrap();
+    }
+    format.footer(&names, &mut script).unwrap();
+    query(&mut connection, std::str::from_utf8(&script).unwrap());
+    let copied = format!(
+        "SELECT count(*) FROM (SELECT {0} FROM source EXCEPT SELECT {0} FROM \"Copy of source\") d",
+        columns.map(|c| c.0).join(", ")
+    );
+    assert_eq!(query(&mut connection, &copied), [[Value::Int(0)]]);
+
+    // arrays go out as literals PostgreSQL reads
+    let arrays = "SELECT ARRAY['a\"b', 'c\\d', NULL, ''] AS t, ARRAY[[1,2],[3,4]] AS n";
+    query(
+        &mut connection,
+        &format!("CREATE TEMP TABLE arrays AS {arrays}"),
+    );
+    query(
+        &mut connection,
+        "CREATE TEMP TABLE arrays_copy (LIKE arrays)",
+    );
+    let found = query(&mut connection, "SELECT * FROM arrays");
+    let context = Context {
+        table: "arrays_copy".into(),
+        ..Context::default()
+    };
+    let mut format = create(Kind::Sql, &Default::default(), context).unwrap();
+    let array_names = ["t", "n"].map(|name| Named { name: name.into() });
+    let mut script = Vec::new();
+    format
+        .row(&array_names, &found[0], &mut NoLobs, &mut script)
+        .unwrap();
+    format.footer(&array_names, &mut script).unwrap();
+    query(&mut connection, std::str::from_utf8(&script).unwrap());
+    let same_arrays = "SELECT count(*) FROM arrays a JOIN arrays_copy b \
+                       ON a.t IS NOT DISTINCT FROM b.t AND a.n = b.n";
+    assert_eq!(query(&mut connection, same_arrays), [[Value::Int(1)]]);
 
     // the keys are taken now: nothing is added
     let mut reader = CsvReader::new(file.as_slice(), options).unwrap();

@@ -1,6 +1,6 @@
 //! CSV and TSV with the settings and the rules of `DataExporterCSV` and `DataImporterCSV`.
 
-mod export;
+pub(crate) mod export;
 mod import;
 
 pub use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};

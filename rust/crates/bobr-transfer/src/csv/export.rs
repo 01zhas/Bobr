@@ -291,8 +291,8 @@ impl Format for CsvExport {
     }
 }
 
-/// The whole text of a large value; binary content as hex, like small values.
-fn whole(lob: &Lob, lobs: &mut dyn LobSource) -> Result<String, Error> {
+/// The whole content of a large value.
+pub(crate) fn content(lob: &Lob, lobs: &mut dyn LobSource) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     let mut piece = vec![0; 64 * 1024];
     loop {
@@ -302,21 +302,27 @@ fn whole(lob: &Lob, lobs: &mut dyn LobSource) -> Result<String, Error> {
         }
         bytes.extend_from_slice(&piece[..count]);
     }
-    let short = || invalid("A large value cannot be read whole");
-    match &lob.preview {
-        LobPreview::Text(preview) => {
-            if bytes.len() < preview.len() {
-                return Err(short());
-            }
-            String::from_utf8(bytes).map_err(|_| short())
-        }
+    let complete = match &lob.preview {
+        LobPreview::Text(preview) => bytes.len() >= preview.len(),
         LobPreview::Bytes(preview) => {
-            let length = lob.length.unwrap_or(preview.len() as u64);
-            if (bytes.len() as u64) < length {
-                return Err(short());
-            }
-            Ok(Value::Bytes(bytes).text().unwrap_or_default())
+            bytes.len() as u64 >= lob.length.unwrap_or(preview.len() as u64)
         }
+    };
+    if complete {
+        Ok(bytes)
+    } else {
+        Err(invalid("A large value cannot be read whole"))
+    }
+}
+
+/// The whole text of a large value; binary content as hex, like small values.
+pub(crate) fn whole(lob: &Lob, lobs: &mut dyn LobSource) -> Result<String, Error> {
+    let bytes = content(lob, lobs)?;
+    match &lob.preview {
+        LobPreview::Text(_) => {
+            String::from_utf8(bytes).map_err(|_| invalid("A large value cannot be read whole"))
+        }
+        LobPreview::Bytes(_) => Ok(Value::Bytes(bytes).text().unwrap_or_default()),
     }
 }
 
@@ -341,7 +347,11 @@ fn with_brackets(text: &str, brackets: Brackets) -> String {
 }
 
 /// A character which the encoding does not have becomes `?`, as in Java.
-fn write_text(text: &str, encoding: &'static Encoding, out: &mut dyn Write) -> Result<(), Error> {
+pub(crate) fn write_text(
+    text: &str,
+    encoding: &'static Encoding,
+    out: &mut dyn Write,
+) -> Result<(), Error> {
     let written = if encoding == UTF_8 {
         out.write_all(text.as_bytes())
     } else if encoding == UTF_16LE {

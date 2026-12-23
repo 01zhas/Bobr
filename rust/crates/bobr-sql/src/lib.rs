@@ -45,6 +45,14 @@ impl Dialect {
         }
     }
 
+    /// Whether a name has to be quoted because the dialect uses the word.
+    pub fn is_keyword(self, name: &str) -> bool {
+        self.profile()
+            .keywords
+            .iter()
+            .any(|keyword| keyword.eq_ignore_ascii_case(name))
+    }
+
     fn profile(self) -> &'static Profile {
         let id = match self {
             Dialect::Basic => "basic",
