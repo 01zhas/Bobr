@@ -1,4 +1,4 @@
-//! A new schema, database, role, table, view, sequence or extension: its fields, the statement
+//! A new object of the server or of a table: its fields, the statement
 //! they make, and the dialog which runs it after the user has seen it.
 
 use std::sync::Arc;
@@ -25,20 +25,74 @@ pub fn creatable(kind: ObjectKind) -> bool {
 /// The catalog keys of the fields of a new object of `kind`; the first one is its name.
 pub fn fields(kind: ObjectKind) -> &'static [&'static str] {
     use ObjectKind::*;
+    const NAME: &str = "objects.field.name";
+    const FUNCTION: &str = "objects.field.function";
+    const OPTIONS: &str = "objects.field.options";
     match kind {
-        Schema | Database => &["objects.field.name", "objects.field.owner"],
+        Schema | Database => &[NAME, "objects.field.owner"],
         Role => &[
-            "objects.field.name",
+            NAME,
             "objects.field.password",
             "objects.field.attributes",
             "objects.field.member_of",
         ],
-        Table => &["objects.field.name", "objects.field.columns"],
-        View => &["objects.field.name", "objects.field.query"],
-        Sequence | Extension => &["objects.field.name"],
+        Table => &[NAME, "objects.field.columns"],
+        View => &[NAME, "objects.field.query"],
+        Sequence | Extension => &[NAME],
+        Index => &[
+            NAME,
+            "objects.field.index_columns",
+            "objects.field.unique",
+            "objects.field.method",
+        ],
+        Key => &[NAME, "objects.field.constraint"],
+        Trigger => &[
+            NAME,
+            "objects.field.event",
+            "objects.field.for_each",
+            FUNCTION,
+        ],
+        Policy => &[
+            NAME,
+            "objects.field.command",
+            "objects.field.role",
+            "objects.field.using",
+            "objects.field.check",
+        ],
+        Partition => &[NAME, "objects.field.bound"],
+        Procedure => &[
+            NAME,
+            "objects.field.arguments",
+            "objects.field.returns",
+            "objects.field.language",
+        ],
+        DataType => &[NAME, "objects.field.definition"],
+        Publication => &[NAME, "objects.field.tables"],
+        Subscription => &[
+            NAME,
+            "objects.field.connection",
+            "objects.field.publications",
+        ],
+        EventTrigger => &[NAME, "objects.field.ddl_event", FUNCTION],
+        Tablespace => &[NAME, "objects.field.location"],
+        ForeignServer => &[NAME, OPTIONS],
+        ForeignTable => &[
+            NAME,
+            "objects.field.columns",
+            "objects.field.server",
+            OPTIONS,
+        ],
         _ => &[],
     }
 }
+
+/// Fields whose text is not shown: it may hold a password.
+fn secret(label: &str) -> bool {
+    matches!(label, "objects.field.password" | "objects.field.connection")
+}
+
+/// What a new function does until its source is edited.
+const BODY: &str = "$function$\nBEGIN\n    -- to be written\nEND\n$function$";
 
 /// SQL of the user's own must not end the statement it is put into.
 fn inside(text: &str) -> Result<&str, Refusal> {
@@ -52,8 +106,14 @@ fn inside(text: &str) -> Result<&str, Refusal> {
     }
 }
 
-/// The statement which makes the object. `schema` is where it goes, for what belongs to one.
-pub fn statement(kind: ObjectKind, schema: &str, values: &[String]) -> Result<String, Refusal> {
+/// The statement which makes the object. `schema` is where it goes, for what belongs to one; a
+/// foreign server has its wrapper there. `relation` is the table of what hangs on a table.
+pub fn statement(
+    kind: ObjectKind,
+    schema: &str,
+    relation: &str,
+    values: &[String],
+) -> Result<String, Refusal> {
     let value = |at: usize| values.get(at).map_or("", |text| text.as_str());
     let name = value(0);
     if name.trim().is_empty() {
@@ -67,6 +127,20 @@ pub fn statement(kind: ObjectKind, schema: &str, values: &[String]) -> Result<St
     let owned = |word: &str| match value(1) {
         "" => String::new(),
         owner => format!(" {word} {}", quote(owner)),
+    };
+    let table = format!("{}.{}", quote(schema), quote(relation));
+    // empty leaves the word of the database
+    let optional = |at: usize, word: &str| -> Result<String, Refusal> {
+        match value(at).trim() {
+            "" => Ok(String::new()),
+            text => Ok(format!(" {word} {}", inside(text)?)),
+        }
+    };
+    let bracketed = |at: usize, word: &str| -> Result<String, Refusal> {
+        match value(at).trim() {
+            "" => Ok(String::new()),
+            text => Ok(format!(" {word} ({})", inside(text)?)),
+        }
     };
     Ok(match kind {
         ObjectKind::Schema => format!("CREATE SCHEMA {}{}", quote(name), owned("AUTHORIZATION")),
@@ -101,6 +175,148 @@ pub fn statement(kind: ObjectKind, schema: &str, values: &[String]) -> Result<St
         }
         ObjectKind::Sequence => format!("CREATE SEQUENCE {target}"),
         ObjectKind::Extension => format!("CREATE EXTENSION {}", quote(name)),
+        ObjectKind::Index => {
+            let unique = match value(2).trim() {
+                "" => "",
+                word if word.eq_ignore_ascii_case("unique") => "UNIQUE ",
+                _ => return Err("objects.refused.unique"),
+            };
+            format!(
+                "CREATE {unique}INDEX {} ON {table}{} ({})",
+                quote(name),
+                optional(3, "USING")?,
+                inside(value(1))?
+            )
+        }
+        ObjectKind::Key => format!(
+            "ALTER TABLE {table} ADD CONSTRAINT {} {}",
+            quote(name),
+            inside(value(1))?
+        ),
+        ObjectKind::Trigger => {
+            let each = match value(2).trim() {
+                "" => "ROW",
+                word => inside(word)?,
+            };
+            format!(
+                "CREATE TRIGGER {} {} ON {table} FOR EACH {each} EXECUTE FUNCTION {}()",
+                quote(name),
+                inside(value(1))?,
+                inside(value(3))?
+            )
+        }
+        ObjectKind::Policy => format!(
+            "CREATE POLICY {} ON {table}{}{}{}{}",
+            quote(name),
+            optional(1, "FOR")?,
+            optional(2, "TO")?,
+            bracketed(3, "USING")?,
+            bracketed(4, "WITH CHECK")?
+        ),
+        ObjectKind::Partition => {
+            format!(
+                "CREATE TABLE {target} PARTITION OF {table} {}",
+                inside(value(1))?
+            )
+        }
+        // without a result type it is a procedure
+        ObjectKind::Procedure => {
+            let arguments = match value(1).trim() {
+                "" => "",
+                text => inside(text)?,
+            };
+            let language = match value(3).trim() {
+                "" => "plpgsql",
+                word => inside(word)?,
+            };
+            let returns = value(2).trim();
+            let (word, returns) = match returns {
+                "" => ("PROCEDURE", String::new()),
+                result => ("FUNCTION", format!(" RETURNS {}", inside(result)?)),
+            };
+            // the server checks that a SQL body gives the type the function promises
+            let body = if !language.eq_ignore_ascii_case("sql") {
+                BODY.to_owned()
+            } else {
+                let result = value(2).trim();
+                let result = match result.split_at_checked(6) {
+                    Some((word, one)) if word.eq_ignore_ascii_case("setof ") => one.trim(),
+                    _ => result,
+                };
+                let cast = match result {
+                    "" => String::new(),
+                    result => format!("::{result}"),
+                };
+                format!("$function$\nSELECT NULL{cast}\n$function$")
+            };
+            format!("CREATE {word} {target}({arguments}){returns} LANGUAGE {language} AS {body}")
+        }
+        ObjectKind::DataType => {
+            let definition = inside(value(1))?;
+            match definition.split_at_checked(7) {
+                Some((word, base)) if word.eq_ignore_ascii_case("domain ") => {
+                    format!("CREATE DOMAIN {target} AS {}", base.trim())
+                }
+                _ => format!("CREATE TYPE {target} AS {definition}"),
+            }
+        }
+        ObjectKind::Publication => {
+            let tables = match value(1).trim() {
+                "" => "ALL TABLES".to_owned(),
+                tables => format!("TABLE {}", inside(tables)?),
+            };
+            format!("CREATE PUBLICATION {} FOR {tables}", quote(name))
+        }
+        ObjectKind::Subscription => {
+            let publications: Vec<String> = value(2)
+                .split(',')
+                .map(str::trim)
+                .filter(|publication| !publication.is_empty())
+                .map(quote)
+                .collect();
+            if value(1).trim().is_empty() || publications.is_empty() {
+                return Err("objects.refused.empty");
+            }
+            format!(
+                "CREATE SUBSCRIPTION {} CONNECTION {} PUBLICATION {}",
+                quote(name),
+                literal(value(1)),
+                publications.join(", ")
+            )
+        }
+        ObjectKind::EventTrigger => format!(
+            "CREATE EVENT TRIGGER {} ON {} EXECUTE FUNCTION {}()",
+            quote(name),
+            inside(value(1))?,
+            inside(value(2))?
+        ),
+        ObjectKind::Tablespace => {
+            if value(1).trim().is_empty() {
+                return Err("objects.refused.empty");
+            }
+            format!(
+                "CREATE TABLESPACE {} LOCATION {}",
+                quote(name),
+                literal(value(1))
+            )
+        }
+        ObjectKind::ForeignServer => format!(
+            "CREATE SERVER {} FOREIGN DATA WRAPPER {}{}",
+            quote(name),
+            quote(schema),
+            bracketed(1, "OPTIONS")?
+        ),
+        ObjectKind::ForeignTable => {
+            if value(2).trim().is_empty() {
+                return Err("objects.refused.empty");
+            }
+            format!(
+                "CREATE FOREIGN TABLE {target} ({}) SERVER {}{}",
+                inside(value(1))?,
+                quote(value(2).trim()),
+                bracketed(3, "OPTIONS")?
+            )
+        }
         _ => return Err("objects.refused.unread"),
     })
 }
@@ -112,6 +328,7 @@ pub type Done = Box<dyn Fn(&mut Window, &mut App)>;
 pub struct CreateView {
     kind: ObjectKind,
     schema: String,
+    relation: String,
     source: Arc<dyn Source>,
     fields: Vec<Entity<InputState>>,
     running: bool,
@@ -124,6 +341,7 @@ impl CreateView {
     pub fn new(
         kind: ObjectKind,
         schema: String,
+        relation: String,
         source: Arc<dyn Source>,
         done: Done,
         window: &mut Window,
@@ -134,7 +352,7 @@ impl CreateView {
             .iter()
             .map(|label| {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(label)));
-                if *label == "objects.field.password" {
+                if secret(label) {
                     input.update(cx, |input, cx| input.set_masked(true, window, cx));
                 }
                 subscriptions.push(cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
@@ -148,6 +366,7 @@ impl CreateView {
         Self {
             kind,
             schema,
+            relation,
             source,
             fields,
             running: false,
@@ -174,12 +393,12 @@ impl CreateView {
     /// The statement the form would run, or why there is none. A password is not shown.
     pub fn preview(&self, cx: &App) -> Result<String, String> {
         let mut texts = self.texts(cx);
-        if self.kind == ObjectKind::Role
-            && let Some(password) = texts.get_mut(1).filter(|text| !text.is_empty())
-        {
-            *password = "***".to_owned();
+        for (text, label) in texts.iter_mut().zip(fields(self.kind)) {
+            if secret(label) && !text.is_empty() {
+                *text = "***".to_owned();
+            }
         }
-        statement(self.kind, &self.schema, &texts).map_err(tr)
+        statement(self.kind, &self.schema, &self.relation, &texts).map_err(tr)
     }
 
     /// What the database said about the last try.
@@ -189,7 +408,7 @@ impl CreateView {
 
     /// Runs the statement of the preview.
     pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(sql) = statement(self.kind, &self.schema, &self.texts(cx)) else {
+        let Ok(sql) = statement(self.kind, &self.schema, &self.relation, &self.texts(cx)) else {
             return;
         };
         if self.running {

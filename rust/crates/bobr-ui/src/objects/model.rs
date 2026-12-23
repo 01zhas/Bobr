@@ -1,6 +1,7 @@
 //! What the pages of an object show, without a window.
 
 use bobr_catalog::{Answer, Object, ObjectKind, Request, Segment};
+use bobr_providers::pg::quote_identifier;
 
 /// An object of the server, by the exact names of the database. What belongs to no schema has
 /// an empty one; a foreign server has the name of its wrapper there.
@@ -234,6 +235,45 @@ impl Content {
             }
         };
         Content::Rows { sheet, partial }
+    }
+}
+
+/// The statement which makes the view, function or trigger of the properties page again, for
+/// the user to edit. The overloads of a function follow each other.
+pub fn source_text(object: &ObjectRef, properties: &Sheet) -> String {
+    let form = properties.columns.first().is_some_and(|c| c == "property");
+    let value = |name: &str| -> Vec<&str> {
+        let found: Vec<&str> = if form {
+            let rows = properties.rows.iter().filter(|row| row[0] == name);
+            rows.map(|row| row[1].as_str()).collect()
+        } else {
+            let at = properties.columns.iter().position(|c| c == name);
+            let rows = properties.rows.iter();
+            at.map_or_else(Vec::new, |at| rows.map(|row| row[at].as_str()).collect())
+        };
+        found.into_iter().filter(|text| !text.is_empty()).collect()
+    };
+    let definitions = value("definition");
+    let Some(definition) = definitions.first() else {
+        return String::new();
+    };
+    match object.kind {
+        ObjectKind::View => {
+            // without its options the view would lose them
+            let options = value("options");
+            let options = options
+                .first()
+                .map_or_else(String::new, |options| format!(" WITH ({options})"));
+            format!(
+                "CREATE OR REPLACE VIEW {}.{}{options} AS\n{definition}",
+                quote_identifier(&object.schema),
+                quote_identifier(&object.name)
+            )
+        }
+        ObjectKind::Trigger => {
+            definition.replacen("CREATE TRIGGER", "CREATE OR REPLACE TRIGGER", 1)
+        }
+        _ => definitions.join(";\n\n"),
     }
 }
 

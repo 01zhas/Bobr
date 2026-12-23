@@ -8,7 +8,7 @@ use bobr_core::{Error, ErrorCode};
 use bobr_ui::layout::{self, MainWindow, data::Data};
 use bobr_ui::objects::{
     Action, Content, ObjectRef, ObjectView, Page, Sheet, Source, compare, create, key_columns,
-    statement,
+    source_text, statement,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{Entity, TestAppContext, px, size};
@@ -330,7 +330,7 @@ fn a_new_object_is_one_statement() {
     use ObjectKind::*;
     let make = |kind, schema: &str, values: &[&str]| {
         let values: Vec<String> = values.iter().map(|value| (*value).to_owned()).collect();
-        create::statement(kind, schema, &values)
+        create::statement(kind, schema, "orders", &values)
     };
     assert_eq!(
         make(Role, "", &["ann", "p'w", "login", "a, b"]).unwrap(),
@@ -370,6 +370,7 @@ fn the_dialog_hides_a_password_and_runs_the_real_statement(cx: &mut TestAppConte
         let form = cx.new(|cx| {
             create::CreateView::new(
                 ObjectKind::Role,
+                String::new(),
                 String::new(),
                 source.clone(),
                 done,
@@ -601,4 +602,88 @@ fn a_column_and_what_hangs_on_a_table_are_changed_on_their_table() {
     let shut = ["1; drop table x".to_owned()];
     assert!(statement(&column, "", Action::Default, &shut).is_err());
     assert!(Action::Truncate.irreversible());
+}
+
+#[test]
+fn what_hangs_on_a_table_and_the_rest_of_the_server_can_be_made() {
+    use ObjectKind::*;
+    let made = |kind, values: &[&str]| {
+        let values: Vec<String> = values.iter().map(|value| (*value).to_owned()).collect();
+        assert!(create::creatable(kind), "{kind:?}");
+        create::statement(kind, "public", "orders", &values).unwrap()
+    };
+    assert_eq!(
+        [
+            made(Index, &["i", "lower(note)", "unique", "btree"]),
+            made(Key, &["positive", "CHECK (id > 0)"]),
+            made(Trigger, &["audit", "BEFORE INSERT", "", "public.f"]),
+            made(Policy, &["own", "SELECT", "", "id > 0", ""]),
+            made(Partition, &["orders_1", "DEFAULT"]),
+            made(Procedure, &["f", "a integer", "integer", "sql"]),
+            made(DataType, &["mood", "ENUM ('a', 'b')"]),
+            made(DataType, &["count", "domain integer CHECK (VALUE > 0)"]),
+            made(Publication, &["p", ""]),
+            made(Subscription, &["s", "password=x", "p, q"]),
+            made(EventTrigger, &["e", "sql_drop", "public.g"]),
+            made(Tablespace, &["fast", "/srv/fast"]),
+            made(
+                ForeignTable,
+                &["far", "id integer", "srv", "table_name 't'"]
+            ),
+        ],
+        [
+            r#"CREATE UNIQUE INDEX "i" ON "public"."orders" USING btree (lower(note))"#,
+            r#"ALTER TABLE "public"."orders" ADD CONSTRAINT "positive" CHECK (id > 0)"#,
+            r#"CREATE TRIGGER "audit" BEFORE INSERT ON "public"."orders" FOR EACH ROW EXECUTE FUNCTION public.f()"#,
+            r#"CREATE POLICY "own" ON "public"."orders" FOR SELECT USING (id > 0)"#,
+            r#"CREATE TABLE "public"."orders_1" PARTITION OF "public"."orders" DEFAULT"#,
+            "CREATE FUNCTION \"public\".\"f\"(a integer) RETURNS integer LANGUAGE sql AS $function$\nSELECT NULL::integer\n$function$",
+            r#"CREATE TYPE "public"."mood" AS ENUM ('a', 'b')"#,
+            r#"CREATE DOMAIN "public"."count" AS integer CHECK (VALUE > 0)"#,
+            r#"CREATE PUBLICATION "p" FOR ALL TABLES"#,
+            r#"CREATE SUBSCRIPTION "s" CONNECTION E'password=x' PUBLICATION "p", "q""#,
+            r#"CREATE EVENT TRIGGER "e" ON sql_drop EXECUTE FUNCTION public.g()"#,
+            r#"CREATE TABLESPACE "fast" LOCATION E'/srv/fast'"#,
+            r#"CREATE FOREIGN TABLE "public"."far" (id integer) SERVER "srv" OPTIONS (table_name 't')"#,
+        ]
+    );
+    let server: Vec<String> = vec!["srv".into(), "host 'h'".into()];
+    assert_eq!(
+        create::statement(ForeignServer, "postgres_fdw", "", &server).unwrap(),
+        r#"CREATE SERVER "srv" FOREIGN DATA WRAPPER "postgres_fdw" OPTIONS (host 'h')"#
+    );
+}
+
+#[test]
+fn the_source_of_a_view_and_of_a_trigger_is_edited_and_run_as_written() {
+    let pairs = |rows: &[(&str, &str)]| Sheet {
+        columns: vec!["property".into(), "value".into()],
+        rows: rows
+            .iter()
+            .map(|(name, value)| vec![(*name).into(), (*value).into()])
+            .collect(),
+    };
+    let view = ObjectRef::new(ObjectKind::View, "public", "Totals");
+    let properties = pairs(&[
+        ("definition", " SELECT 1;"),
+        ("options", "security_invoker=true"),
+    ]);
+    assert_eq!(
+        source_text(&view, &properties),
+        "CREATE OR REPLACE VIEW \"public\".\"Totals\" WITH (security_invoker=true) AS\n SELECT 1;"
+    );
+    let trigger = ObjectRef::new(ObjectKind::Trigger, "public", "audit")
+        .under(Segment::new(ObjectKind::Table, "orders"));
+    let properties = pairs(&[("definition", "CREATE TRIGGER audit BEFORE INSERT ON orders")]);
+    let text = source_text(&trigger, &properties);
+    assert!(
+        text.starts_with("CREATE OR REPLACE TRIGGER audit"),
+        "{text}"
+    );
+    assert!(Action::of(&trigger, "").contains(&Action::Source));
+    let fields = [text.clone()];
+    assert_eq!(
+        statement(&trigger, "", Action::Source, &fields).unwrap(),
+        text
+    );
 }

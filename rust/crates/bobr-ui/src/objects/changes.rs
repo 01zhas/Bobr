@@ -35,6 +35,10 @@ pub enum Action {
     Refresh,
     Enable,
     Disable,
+    /// The text of a view, function or trigger, which the user edits and runs.
+    Source,
+    /// Tells a foreign server which user of it a role is.
+    UserMapping,
     Drop,
 }
 
@@ -55,7 +59,7 @@ impl Action {
                     Default,
                     Drop,
                 ],
-                Kind::Trigger => &[Rename, Comment, Enable, Disable, Drop],
+                Kind::Trigger => &[Source, Rename, Comment, Enable, Disable, Drop],
                 Kind::Key | Kind::Index | Kind::Rule | Kind::Policy => &[Rename, Comment, Drop],
                 _ => &[],
             };
@@ -76,18 +80,16 @@ impl Action {
             Kind::View if type_name == "MATERIALIZED VIEW" => &[
                 Rename, Comment, Owner, Grant, Revoke, Refresh, Vacuum, Analyze, Drop,
             ],
-            Kind::View
-            | Kind::Procedure
-            | Kind::Aggregate
-            | Kind::Schema
-            | Kind::Database
-            | Kind::Sequence => &[Rename, Comment, Owner, Grant, Revoke, Drop],
+            Kind::View => &[Source, Rename, Comment, Owner, Grant, Revoke, Drop],
+            Kind::Procedure => &[Source, Rename, Comment, Owner, Grant, Revoke, Drop],
+            Kind::Aggregate | Kind::Schema | Kind::Database | Kind::Sequence => {
+                &[Rename, Comment, Owner, Grant, Revoke, Drop]
+            }
             Kind::Role => &[Rename, Comment, Attributes, Password, Join, Leave, Drop],
-            Kind::DataType
-            | Kind::Tablespace
-            | Kind::Publication
-            | Kind::ForeignWrapper
-            | Kind::ForeignServer => &[Rename, Comment, Owner, Drop],
+            Kind::DataType | Kind::Tablespace | Kind::Publication | Kind::ForeignWrapper => {
+                &[Rename, Comment, Owner, Drop]
+            }
+            Kind::ForeignServer => &[Rename, Comment, Owner, UserMapping, Drop],
             Kind::Extension => &[Comment, Drop],
             Kind::EventTrigger => &[Comment, Owner, Enable, Disable, Drop],
             Kind::Subscription => &[Owner, Refresh, Enable, Disable, Drop],
@@ -118,6 +120,8 @@ impl Action {
             Action::Refresh => "objects.action.refresh",
             Action::Enable => "objects.action.enable",
             Action::Disable => "objects.action.disable",
+            Action::Source => "objects.action.source",
+            Action::UserMapping => "objects.action.user_mapping",
             Action::Drop => "objects.action.drop",
         }
     }
@@ -133,6 +137,7 @@ impl Action {
             Action::Join | Action::Leave | Action::Owner => &["objects.field.role"],
             Action::Type => &["objects.field.type"],
             Action::Default => &["objects.field.default"],
+            Action::UserMapping => &["objects.field.role", "objects.field.mapping_options"],
             Action::Attributes => &["objects.field.attributes"],
             Action::Password => &["objects.field.password"],
             _ => &[],
@@ -190,6 +195,10 @@ pub fn statement(
     fields: &[String],
 ) -> Result<String, Refusal> {
     use ObjectKind as Kind;
+    // the user's own text, shown whole before it runs
+    if action == Action::Source {
+        return Ok(filled(fields, 0)?.to_owned());
+    }
     if let Some(relation) = &object.under {
         return child_statement(object, &relation.name, action, fields);
     }
@@ -295,8 +304,23 @@ pub fn statement(
         Action::Enable => format!("ALTER {keyword} {target} ENABLE"),
         Action::Disable => format!("ALTER {keyword} {target} DISABLE"),
         Action::Drop => format!("DROP {keyword} {target}"),
-        // these are of a column, which `child_statement` takes
-        Action::Type | Action::Default | Action::SetNotNull | Action::DropNotNull => {
+        Action::UserMapping => {
+            let options = fields.get(1).map(|text| text.trim()).unwrap_or_default();
+            let options = match options {
+                "" => String::new(),
+                options => format!(" OPTIONS ({})", fragment(options)?),
+            };
+            format!(
+                "CREATE USER MAPPING FOR {} SERVER {target}{options}",
+                role(field(0)?)
+            )
+        }
+        // these are of a column, which `child_statement` takes, and the source is above
+        Action::Source
+        | Action::Type
+        | Action::Default
+        | Action::SetNotNull
+        | Action::DropNotNull => {
             return Err("objects.refused.unread");
         }
     })

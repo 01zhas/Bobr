@@ -17,7 +17,7 @@ use bobr_core::Error;
 
 pub use changes::{Action, Refusal, statement};
 pub use diff::compare;
-pub use model::{Content, ObjectRef, Page, Sheet, key_columns};
+pub use model::{Content, ObjectRef, Page, Sheet, key_columns, source_text};
 pub use panel::ObjectPanel;
 pub(crate) use panel::register;
 pub use view::ObjectView;

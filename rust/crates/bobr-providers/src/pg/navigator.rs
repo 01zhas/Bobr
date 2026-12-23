@@ -302,7 +302,8 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
         ObjectKind::View => (
             relations(
                 "'v', 'm'",
-                &source("definition", "pg_catalog.pg_get_viewdef(c.oid, true)"),
+                &(source("definition", "pg_catalog.pg_get_viewdef(c.oid, true)")
+                    + &source("options", "pg_catalog.array_to_string(c.reloptions, ', ')")),
             ),
             "c.relname",
             "1",

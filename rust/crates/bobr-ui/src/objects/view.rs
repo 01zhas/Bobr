@@ -16,7 +16,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global, Subscription, Window, div, px};
 
-use super::{Action, Content, ObjectRef, Page, Sheet, Source, compare, key_columns, statement};
+use super::{
+    Action, Content, ObjectRef, Page, Sheet, Source, compare, key_columns, source_text, statement,
+};
 use crate::components::icon;
 use crate::i18n::tr;
 
@@ -86,6 +88,8 @@ fn property(name: &str) -> String {
 struct Form {
     action: Action,
     fields: Vec<Entity<InputState>>,
+    /// The text being edited, for [`Action::Source`].
+    editor: Option<Entity<EditorState>>,
     /// The statement is at the database.
     running: bool,
     /// What the database said about the last try.
@@ -190,7 +194,10 @@ impl ObjectView {
             .iter()
             .map(|label| {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(label)));
-                if *label == "objects.field.password" {
+                if matches!(
+                    *label,
+                    "objects.field.password" | "objects.field.mapping_options"
+                ) {
                     input.update(cx, |input, cx| input.set_masked(true, window, cx));
                 }
                 subscriptions.push(cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
@@ -201,9 +208,23 @@ impl ObjectView {
                 input
             })
             .collect();
+        let editor = (action == Action::Source).then(|| {
+            let text = match self.pages.get(&Page::Properties) {
+                Some(Content::Rows { sheet, .. }) => source_text(&self.object, sheet),
+                _ => String::new(),
+            };
+            cx.new(|cx| {
+                EditorState::new(window, cx)
+                    .language("sql")
+                    .line_number(true)
+                    .soft_wrap(false)
+                    .default_value(text)
+            })
+        });
         self.form = Some(Form {
             action,
             fields,
+            editor,
             running: false,
             error: None,
             _subscriptions: subscriptions,
@@ -212,13 +233,21 @@ impl ObjectView {
     }
 
     pub fn fill(&mut self, field: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(input) = self.form.as_ref().and_then(|form| form.fields.get(field)) {
+        if let Some(editor) = self.form.as_ref().and_then(|form| form.editor.as_ref()) {
+            editor.update(cx, |editor, cx| {
+                editor.set_value(text.to_owned(), window, cx)
+            });
+            cx.notify();
+        } else if let Some(input) = self.form.as_ref().and_then(|form| form.fields.get(field)) {
             input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
             cx.notify();
         }
     }
 
     fn texts(&self, cx: &App) -> Vec<String> {
+        if let Some(editor) = self.form.as_ref().and_then(|form| form.editor.as_ref()) {
+            return vec![editor.read(cx).value().to_string()];
+        }
         let fields = self.form.iter().flat_map(|form| &form.fields);
         fields
             .map(|field| field.read(cx).value().to_string())
@@ -237,10 +266,16 @@ impl ObjectView {
     pub fn preview(&self, cx: &App) -> Option<Result<String, String>> {
         let form = self.form.as_ref()?;
         let mut texts = self.texts(cx);
-        if form.action == Action::Password {
-            for text in texts.iter_mut().filter(|text| !text.is_empty()) {
-                *text = "***".to_owned();
-            }
+        let secret = match form.action {
+            Action::Password => Some(0),
+            Action::UserMapping => Some(1),
+            _ => None,
+        };
+        if let Some(text) = secret
+            .and_then(|at| texts.get_mut(at))
+            .filter(|t| !t.is_empty())
+        {
+            *text = "***".to_owned();
         }
         let sql = statement(&self.object, self.type_name(), form.action, &texts);
         Some(sql.map_err(tr))
@@ -334,8 +369,10 @@ impl ObjectView {
 
     fn form_view(&self, form: &Form, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let preview = self.preview(cx);
-        let ready = matches!(preview, Some(Ok(_))) && !form.running;
+        // an editor shows its own text, and does not tell of each change
+        let ready = (form.editor.is_some() || matches!(preview, Some(Ok(_)))) && !form.running;
         let text = match preview {
+            _ if form.editor.is_some() => String::new(),
             Some(Ok(sql)) => sql,
             Some(Err(why)) => why,
             None => String::new(),
@@ -355,6 +392,14 @@ impl ObjectView {
                     .child(tr(form.action.title()))
                     .children(fields),
             )
+            .when_some(form.editor.as_ref(), |view, editor| {
+                view.child(
+                    div()
+                        .h(px(320.))
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .child(Editor::new(editor).h_full()),
+                )
+            })
             .child(
                 div()
                     .font_family(cx.theme().mono_font_family.clone())

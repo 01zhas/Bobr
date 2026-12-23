@@ -523,9 +523,11 @@ impl TreePanel {
         };
         let (database, inside) = pg::within(path);
         let database = database.map(str::to_owned);
-        let schema = inside
-            .first()
-            .map_or_else(String::new, |s| s.name.to_string());
+        let name_at = |at: usize| {
+            let segment = inside.get(at);
+            segment.map_or_else(String::new, |s| s.name.to_string())
+        };
+        let (schema, relation) = (name_at(0), name_at(1));
         let from = active.clone();
         let session = cx.background_spawn(async move { from.session_of(database.as_deref()) });
         cx.spawn_in(window, async move |this, cx| {
@@ -543,7 +545,7 @@ impl TreePanel {
                             panel.changed(cx);
                         });
                     });
-                    this.create_dialog(kind, schema, source, done, window, cx);
+                    this.create_dialog(kind, (schema, relation), source, done, window, cx);
                 }
                 Err(message) => window.push_notification(message, cx),
             });
@@ -554,13 +556,14 @@ impl TreePanel {
     fn create_dialog(
         &mut self,
         kind: ObjectKind,
-        schema: String,
+        (schema, relation): (String, String),
         source: Arc<PgSource>,
         done: create::Done,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view = cx.new(|cx| create::CreateView::new(kind, schema, source, done, window, cx));
+        let view =
+            cx.new(|cx| create::CreateView::new(kind, schema, relation, source, done, window, cx));
         let title = tr("navigator.new_object");
         window.open_dialog(cx, move |dialog, _, _| {
             dialog.title(title.clone()).child(view.clone())
