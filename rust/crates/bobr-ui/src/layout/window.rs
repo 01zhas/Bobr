@@ -29,6 +29,7 @@ use super::status::status_line;
 use super::toolbar::{Session, toolbar};
 use super::value::ValuePanel;
 use crate::admin::{AdminPanel, PgAdmin};
+use crate::erd;
 use crate::i18n::{self, tr};
 use crate::navigator;
 use crate::objects::{self, ObjectPanel, ObjectRef};
@@ -52,6 +53,7 @@ pub struct MainWindow {
     save_layout: Option<Task<()>>,
     /// The tabs of database objects which were opened.
     objects: Vec<WeakEntity<ObjectPanel>>,
+    diagrams: Vec<WeakEntity<erd::view::DiagramPanel>>,
     exporting: Option<WeakEntity<ExportForm>>,
     importing: Option<WeakEntity<ImportForm>>,
     admin: Vec<WeakEntity<AdminPanel>>,
@@ -86,6 +88,11 @@ impl MainWindow {
                         this.disconnect_of(&project, &id, window, cx)
                     }
                     Request::Object(object) => this.show_object(object, window, cx),
+                    Request::Diagram {
+                        database,
+                        schema,
+                        tables,
+                    } => this.show_diagram(database, schema, tables, window, cx),
                     Request::Transfer { object, into } => {
                         this.transfer_table(object, into, window, cx)
                     }
@@ -142,6 +149,7 @@ impl MainWindow {
             console: console::Console::new(java),
             save_layout: None,
             objects: Vec::new(),
+            diagrams: Vec::new(),
             exporting: None,
             importing: None,
             admin: Vec::new(),
@@ -562,6 +570,76 @@ impl MainWindow {
                         Duration::from_secs(60),
                     ));
                     this.open_object(object, source, window, cx);
+                }
+                Err(message) => this.report(message, window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The ER diagram of the active connection. Like the properties it reads on the main
+    /// session of its database.
+    fn show_diagram(
+        &mut self,
+        database: Option<String>,
+        schema: String,
+        tables: Option<Vec<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = crate::connection::active(cx) else {
+            return;
+        };
+        if self.busy(window, cx) {
+            return;
+        }
+        let root = Self::data(cx).root().to_owned();
+        let file = erd::model::file(&root, &active.id, database.as_deref(), &schema);
+        let target = erd::view::Target {
+            title: match &tables {
+                Some(names) => format!("{schema}: {}", names.join(", ")),
+                None => schema.clone(),
+            },
+            database: database.clone(),
+            tables: tables.clone(),
+            file,
+        };
+        self.diagrams.retain(|panel| panel.upgrade().is_some());
+        let open = self
+            .diagrams
+            .iter()
+            .filter_map(WeakEntity::upgrade)
+            .find(|panel| panel.read(cx).target() == Some(&target));
+        if let Some(panel) = open {
+            let view = panel_handle(panel).panel_id(cx);
+            self.area
+                .update(cx, |area, cx| area.select_panel(view, window, cx));
+            return;
+        }
+        let from = active.clone();
+        let session = cx.background_spawn(async move { from.session_of(database.as_deref()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let session = session.await;
+            _ = this.update_in(cx, |this, window, cx| match session {
+                Ok(session) => {
+                    let source = objects::pg::PgSource::new(
+                        active.worker.clone(),
+                        session,
+                        Duration::from_secs(60),
+                    );
+                    let load: erd::view::Load = Arc::new(move || {
+                        let sql = erd::model::query(&schema, tables.as_deref());
+                        let rows = source.rows(sql).map_err(|error| error.to_string())?;
+                        Ok(erd::model::read(&schema, &rows))
+                    });
+                    let panel = cx.new(|cx| erd::view::DiagramPanel::new(target, load, cx));
+                    this.diagrams.push(panel.downgrade());
+                    let view = panel_handle(panel);
+                    let id = view.panel_id(cx);
+                    this.area.update(cx, |area, cx| {
+                        area.add_panel_view(view, DockPlacement::Center, None, window, cx);
+                        area.select_panel(id, window, cx);
+                    });
                 }
                 Err(message) => this.report(message, window, cx),
             });

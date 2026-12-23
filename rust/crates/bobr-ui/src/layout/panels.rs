@@ -89,6 +89,12 @@ pub(crate) enum Request {
         project: String,
         id: String,
     },
+    /// An ER diagram of a schema, or of the named tables of it.
+    Diagram {
+        database: Option<String>,
+        schema: String,
+        tables: Option<Vec<String>>,
+    },
     /// Compare objects of the navigator by their properties.
     Compare(std::sync::Arc<Vec<crate::objects::compare::Target>>),
 }

@@ -1,0 +1,31 @@
+_version: 2
+navigator.diagram:
+  en: "View diagram"
+  ru: "Показать диаграмму"
+erd.title:
+  en: "Diagram"
+  ru: "Диаграмма"
+erd.loading:
+  en: "Reading the schema…"
+  ru: "Читаю схему…"
+erd.arrange:
+  en: "Arrange"
+  ru: "Разложить"
+erd.export:
+  en: "Export SVG"
+  ru: "Экспорт в SVG"
+erd.exported:
+  en: "Saved"
+  ru: "Сохранено"
+erd.show_hidden:
+  en: "Show hidden"
+  ru: "Показать скрытые"
+erd.missing:
+  en: "Not in the database"
+  ru: "Нет в базе"
+erd.broken:
+  en: "The saved places cannot be read and are left as they are"
+  ru: "Сохранённую раскладку не прочитать, файл не меняется"
+erd.select:
+  en: "Select a schema or tables of one schema"
+  ru: "Выберите схему или таблицы одной схемы"

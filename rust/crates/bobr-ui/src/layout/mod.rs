@@ -23,6 +23,7 @@ pub fn init(cx: &mut App) {
     crate::objects::register(cx);
     crate::admin::register(cx);
     crate::tasks::register(cx);
+    crate::erd::view::register(cx);
     commands::bind_keys(cx);
     crate::navigator::init(cx);
 }

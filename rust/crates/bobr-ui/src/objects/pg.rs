@@ -39,7 +39,7 @@ impl PgSource {
 
 impl PgSource {
     /// Every row of a query as text, `NULL` as an empty text, the way the snapshot reads them.
-    fn rows(&self, sql: String) -> Result<Vec<Vec<String>>, Error> {
+    pub(crate) fn rows(&self, sql: String) -> Result<Vec<Vec<String>>, Error> {
         let failed = |what: String| Error::new(ErrorCode::Database, what);
         let mut request = self
             .worker

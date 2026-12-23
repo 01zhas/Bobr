@@ -6,6 +6,7 @@ pub mod admin;
 pub mod components;
 pub mod connection;
 pub mod editor;
+pub mod erd;
 pub mod grid;
 pub mod i18n;
 pub mod layout;

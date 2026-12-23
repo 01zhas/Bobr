@@ -33,8 +33,8 @@ use super::model::{
 use super::{
     BackupDatabase, CONTEXT, CollapseRow, CompareObjects, CopyName, DeleteRows, DisconnectRow,
     EditConnection, ExpandRow, ExportRows, ImportRows, MoveRow, NewObject, OpenProperties, OpenRow,
-    RefreshRow, RenameRow, RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowSessions,
-    ToggleFavorite,
+    RefreshRow, RenameRow, RestoreDatabase, SearchObjects, SelectDown, SelectUp, ShowDiagram,
+    ShowSessions, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -586,6 +586,50 @@ impl TreePanel {
         }
     }
 
+    /// The diagram of the schema under the cursor, or of the selected tables of one schema.
+    fn diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.rows.iter().map(|row| &row.node).filter(|node| {
+            self.tree.selected.contains(*node) || self.tree.cursor.as_ref() == Some(*node)
+        });
+        let mut found: Option<(Option<String>, String)> = None;
+        let mut tables = Vec::new();
+        let mut whole = false;
+        for node in chosen {
+            let (path, folder) = match node {
+                Node::Object { path, .. } => (path, false),
+                Node::Group { path, .. } => (path, true),
+                _ => continue,
+            };
+            let Some(object) = object_of(path) else {
+                continue;
+            };
+            let schema = match object.kind {
+                ObjectKind::Schema => object.name.clone(),
+                ObjectKind::Table | ObjectKind::ForeignTable => object.schema.clone(),
+                _ => continue,
+            };
+            let place = (object.database.clone(), schema);
+            if *found.get_or_insert_with(|| place.clone()) != place {
+                continue;
+            }
+            match object.kind {
+                ObjectKind::Schema => whole |= folder || tables.is_empty(),
+                _ => tables.push(object.name),
+            }
+        }
+        let Some((database, schema)) = found else {
+            window.push_notification(tr("erd.select"), cx);
+            return;
+        };
+        let tables = (!whole && !tables.is_empty()).then_some(tables);
+        let request = Request::Diagram {
+            database,
+            schema,
+            tables,
+        };
+        panels::request(request, window, cx);
+    }
+
     /// The selected objects and folders of open PostgreSQL connections, in the order of the
     /// tree, are what gets compared.
     fn compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1045,6 +1089,7 @@ fn commands(menu: PopupMenu) -> PopupMenu {
         .menu(tr("menu.refresh"), Box::new(RefreshRow))
         .menu(tr("menu.copy"), Box::new(CopyName))
         .menu(tr("navigator.compare"), Box::new(CompareObjects))
+        .menu(tr("navigator.diagram"), Box::new(ShowDiagram))
         .menu(tr("navigator.favorite"), Box::new(ToggleFavorite))
         .menu(tr("transfer.export_menu"), Box::new(ExportRows))
         .menu(tr("transfer.import_menu"), Box::new(ImportRows))
@@ -1149,6 +1194,7 @@ impl Render for TreePanel {
                 this.transfer(true, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CompareObjects, window, cx| this.compare(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowDiagram, window, cx| this.diagram(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleFavorite, _, cx| this.toggle_favorite(cx)))
             .on_action(
                 cx.listener(|this, _: &RenameRow, window, cx| this.ask_path(false, window, cx)),
