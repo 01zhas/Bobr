@@ -106,6 +106,8 @@ pub(crate) enum Request {
         id: String,
         database: Option<String>,
         restore: bool,
+        /// The file the dialog starts with.
+        file: Option<std::path::PathBuf>,
     },
     /// The dashboards of the server of an open connection.
     Dashboard {

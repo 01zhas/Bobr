@@ -146,9 +146,10 @@ impl MainWindow {
                         id,
                         database,
                         restore,
+                        file,
                     } => {
                         let kind = if restore { Kind::Restore } else { Kind::Backup };
-                        this.show_tool(&project, &id, database, kind, window, cx)
+                        this.show_tool(&project, &id, database, kind, file, window, cx)
                     }
                     Request::Dashboard { project, id } => {
                         this.show_dashboard(&project, &id, None, window, cx)
@@ -644,12 +645,14 @@ impl MainWindow {
     }
 
     /// One tab for each database and kind of job, so that opening it again starts nothing.
+    #[allow(clippy::too_many_arguments)]
     fn show_tool(
         &mut self,
         project: &str,
         id: &str,
         database: Option<String>,
         kind: Kind,
+        file: Option<std::path::PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -665,13 +668,19 @@ impl MainWindow {
             .filter(|(of, _)| *of == generation)
             .filter_map(|(_, panel)| panel.upgrade())
             .find(|panel| {
-                let view = panel.read(cx).view();
+                let view = panel.read(cx).view().cloned();
                 view.is_some_and(|view| {
                     let view = view.read(cx);
                     view.kind() == kind && view.database() == database
                 })
             });
         if let Some(panel) = open {
+            let view = panel.read(cx).view().cloned();
+            if let (Some(file), Some(view)) = (&file, view) {
+                view.update(cx, |view, cx| {
+                    view.set_file(&file.display().to_string(), window, cx)
+                });
+            }
             self.select_panel(panel_handle(panel), window, cx);
             return;
         }
@@ -692,6 +701,11 @@ impl MainWindow {
                         DumpView::new(kind, database, name, Arc::new(programs), window, cx)
                     });
                     view.update(cx, |view, cx| view.set_saver(saver, cx));
+                    if let Some(file) = &file {
+                        view.update(cx, |view, cx| {
+                            view.set_file(&file.display().to_string(), window, cx)
+                        });
+                    }
                     let panel = cx.new(|cx| DumpPanel::new(view, cx));
                     this.tools.push((generation, panel.downgrade()));
                     let view = panel_handle(panel);

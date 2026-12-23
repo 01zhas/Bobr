@@ -476,6 +476,16 @@ impl Saved {
         Ok((id, network_kept.or(kept)))
     }
 
+    /// Puts one connection into a folder of its project; `folder` is empty for the top.
+    pub fn move_connection(&mut self, id: &str, folder: &str) -> Result<(), Error> {
+        let mut profiles = self.profiles.clone();
+        let profile = profiles.profile(id).ok_or_else(|| unknown("connection"))?;
+        let (name, project) = (profile.name.clone(), profile.project.clone());
+        let folder = Some(folder).filter(|folder| !folder.is_empty());
+        profiles.move_to(id, &name, &project, folder)?;
+        self.store(profiles)
+    }
+
     /// Puts the connections of a folder of `project`, and of its subfolders, under `to`.
     pub fn move_folder(
         &mut self,

@@ -236,7 +236,7 @@ impl TreePanel {
     }
 
     /// The list which "Filter" on the node under the cursor is about.
-    fn filtered_list(&self) -> Option<List> {
+    pub(super) fn filtered_list(&self) -> Option<List> {
         match self.tree.cursor.as_ref()? {
             Node::Group {
                 project,
@@ -271,7 +271,7 @@ impl TreePanel {
     }
 
     /// The masks which the list has now, and where they are written.
-    fn filter_of(&self, list: &List) -> Option<(String, Option<String>, ObjectFilter)> {
+    pub(super) fn filter_of(&self, list: &List) -> Option<(String, Option<String>, ObjectFilter)> {
         let profile = self.snapshot.profile(&list.project, &list.id)?;
         let database = profile.configuration["database"].as_str();
         let (class, parent) = filtering::key(

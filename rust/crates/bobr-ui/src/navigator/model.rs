@@ -16,6 +16,33 @@ use crate::layout::data::Data;
 /// The top folders of a project in the Files view, as in CE.
 pub const FILE_FOLDERS: [&str; 4] = ["Bookmarks", "Dashboards", "Diagrams", "Scripts"];
 
+/// The rows the text filter is about, `DatabaseNavigatorTreeFilterObjectType` of CE.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filtered {
+    #[default]
+    All,
+    Connections,
+    /// Databases and schemas.
+    Containers,
+    /// What lies inside a schema.
+    Objects,
+}
+
+impl Filtered {
+    fn covers(self, node: &Node) -> bool {
+        let container = |path: &[Segment]| {
+            path.last()
+                .is_some_and(|s| matches!(s.kind, ObjectKind::Database | ObjectKind::Schema))
+        };
+        match self {
+            Filtered::All => true,
+            Filtered::Connections => matches!(node, Node::Connection { .. }),
+            Filtered::Containers => matches!(node, Node::Object { path, .. } if container(path)),
+            Filtered::Objects => matches!(node, Node::Object { path, .. } if !container(path)),
+        }
+    }
+}
+
 /// What a row is. It does not change when the tree is read again, so expansion, selection and
 /// favorites are kept by it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -473,6 +500,7 @@ pub struct Tree {
     pub cursor: Option<Node>,
     pub selected: HashSet<Node>,
     pub filter: String,
+    pub filtered: Filtered,
     pub favorites_only: bool,
 }
 
@@ -942,7 +970,8 @@ impl Walk<'_> {
             let open = self.tree.expanded.contains(&item.node);
             let favorite = self.favorites.contains(&item.node.to_json().to_string());
             let matches = (self.filter.is_empty()
-                || item.name.to_lowercase().contains(&self.filter))
+                || self.tree.filtered.covers(&item.node)
+                    && item.name.to_lowercase().contains(&self.filter))
                 && (!self.tree.favorites_only || within || favorite);
             let at = self.rows.len();
             self.rows.push(Row {

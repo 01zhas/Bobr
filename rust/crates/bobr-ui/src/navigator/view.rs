@@ -20,24 +20,26 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Global, MouseButton, ScrollStrategy, SharedString, Subscription,
-    UniformListScrollHandle, WeakEntity, Window, div, px, uniform_list,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    MouseButton, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, WeakEntity,
+    Window, div, px, uniform_list,
 };
 use serde_json::Value;
 
 use super::backend::{ActiveBackend, Backend};
 use super::model::{
-    Catalogs, FILE_FOLDERS, List, Node, Note, Row, Snapshot, Tree, View, moved_node,
+    Catalogs, FILE_FOLDERS, Filtered, List, Node, Note, Row, Snapshot, Tree, View, moved_node,
 };
 use super::{
-    BackupDatabase, BindConnection, CONTEXT, CollapseRow, CompareObjects, CopyName, DebugFunction,
-    DeleteRows, DisconnectRow, EditConnection, ExpandRow, ExportRows, FilterObjects, GenerateCall,
-    GenerateCheck, GenerateDdl, GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin,
-    GenerateMerge, GenerateSelect, GenerateUpdate, ImportRows, LoadFiles, MoveRow, NewFile,
-    NewFolder, NewObject, NewProject, OpenProperties, OpenRow, RefreshRow, RenameRow,
-    RestoreDatabase, RevealFile, SaveFileAs, SearchObjects, SelectDown, SelectUp, SetActiveProject,
-    ShowDashboard, ShowDiagram, ShowDiagrams, ShowSessions, ShowTasks, ShowTools, ToggleFavorite,
+    BackupDatabase, BindConnection, CONTEXT, ClearFilter, CollapseRow, CompareObjects,
+    ConstraintFromColumns, CopyName, CopyQualifiedName, DebugFunction, DeleteRows, DisconnectRow,
+    EditConnection, ExpandRow, ExportRows, FilterAll, FilterConnections, FilterContainers,
+    FilterNames, FilterObjects, GenerateCall, GenerateCheck, GenerateDdl, GenerateDelete,
+    GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect, GenerateUpdate,
+    HideSelected, ImportRows, IndexFromColumns, LoadFiles, MoveRow, NewFile, NewFolder, NewObject,
+    NewProject, OpenProperties, OpenRow, RefreshRow, RenameRow, RestoreDatabase, RevealFile,
+    RunNative, SaveFileAs, SearchObjects, SelectDown, SelectUp, SetActiveProject, ShowDashboard,
+    ShowDiagram, ShowDiagrams, ShowSelected, ShowSessions, ShowTasks, ShowTools, ToggleFavorite,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -49,6 +51,7 @@ use crate::layout::panels::{self, Request, Shared, Source};
 use crate::objects::pg::PgSource;
 use crate::objects::{ObjectRef, compare, create};
 
+mod commands;
 mod files;
 mod manage;
 
@@ -398,6 +401,12 @@ impl TreePanel {
         }
     }
 
+    /// Which rows the text of the filter is compared with.
+    pub fn set_filtered(&mut self, filtered: Filtered, cx: &mut Context<Self>) {
+        self.tree.filtered = filtered;
+        self.changed(cx);
+    }
+
     pub fn set_linked(&mut self, linked: bool, cx: &mut Context<Self>) {
         self.linked = linked;
         self.last_linked = None;
@@ -503,15 +512,26 @@ impl TreePanel {
             id: id.to_owned(),
             database,
             restore,
+            file: None,
         };
         panels::request(request, window, cx);
     }
 
     /// The dialog of a new object of the group under the cursor.
     fn new_object(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(node) = self.tree.cursor.clone() else {
-            return;
-        };
+        if let Some(node) = self.tree.cursor.clone() {
+            self.new_object_in(node, None, window, cx);
+        }
+    }
+
+    /// The same for the group `node`, with one field filled in.
+    fn new_object_in(
+        &mut self,
+        node: Node,
+        fill: Option<(usize, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Node::Group {
             project,
             id,
@@ -553,7 +573,11 @@ impl TreePanel {
                             panel.changed(cx);
                         });
                     });
-                    this.create_dialog(kind, (schema, relation), source, done, window, cx);
+                    let view =
+                        this.create_dialog(kind, (schema, relation), source, done, window, cx);
+                    if let Some((field, text)) = fill {
+                        view.update(cx, |view, cx| view.fill(field, &text, window, cx));
+                    }
                 }
                 Err(message) => window.push_notification(message, cx),
             });
@@ -569,7 +593,7 @@ impl TreePanel {
         done: create::Done,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Entity<create::CreateView> {
         let view =
             cx.new(|cx| create::CreateView::new(kind, schema, relation, source, done, window, cx));
         if let Some(shared) = cx.try_global::<Shared>() {
@@ -577,9 +601,11 @@ impl TreePanel {
             view.update(cx, |view, _| view.offer(&profiles));
         }
         let title = tr("navigator.new_object");
+        let shown = view.clone();
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog.title(title.clone()).child(view.clone())
+            dialog.title(title.clone()).child(shown.clone())
         });
+        view
     }
 
     /// Export of the rows of the table under the cursor, or import into it. A view has no
@@ -1110,6 +1136,22 @@ impl TreePanel {
         let right = node.clone();
         let hover = cx.theme().list_hover;
         let dragged = dragged_table(&node);
+        let moved = matches!(
+            node,
+            Node::Connection { .. } | Node::File { .. } | Node::Dir { .. }
+        )
+        .then(|| DraggedRow {
+            node: node.clone(),
+            name: row.name.clone().into(),
+        });
+        let takes = matches!(
+            node,
+            Node::Project(_)
+                | Node::Connections(_)
+                | Node::ConnectionFolder { .. }
+                | Node::Dir { .. }
+        );
+        let onto = node.clone();
         h_flex()
             .id(at)
             .w_full()
@@ -1133,6 +1175,15 @@ impl TreePanel {
             .child(div().text_color(muted).child(row.detail.clone()))
             .when_some(dragged, |this, dragged| {
                 this.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+            })
+            .when_some(moved, |this, moved| {
+                this.on_drag(moved, |moved, _, _, cx| cx.new(|_| moved.clone()))
+            })
+            .when(takes, |this| {
+                this.drag_over::<DraggedRow>(move |style, _, _, _| style.bg(hover))
+                    .on_drop(cx.listener(move |this, dragged: &DraggedRow, window, cx| {
+                        this.drop_row(&dragged.node, &onto, window, cx)
+                    }))
             })
             .on_mouse_down(
                 MouseButton::Right,
@@ -1218,6 +1269,22 @@ fn dragged_table(node: &Node) -> Option<crate::erd::view::DraggedTable> {
     })
 }
 
+/// A connection, file or folder on its way to a folder.
+#[derive(Clone)]
+struct DraggedRow {
+    node: Node,
+    name: SharedString,
+}
+
+impl Render for DraggedRow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .bg(cx.theme().list_active)
+            .child(self.name.clone())
+    }
+}
+
 /// The context menu and the menu of the toolbar.
 fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
     menu.menu(tr("navigator.open"), Box::new(OpenRow))
@@ -1256,12 +1323,39 @@ fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -
         .menu(tr("menu.delete"), Box::new(DeleteRows))
         .menu(tr("navigator.new_folder"), Box::new(NewFolder))
         .menu(tr("navigator.filter_objects"), Box::new(FilterObjects))
+        .submenu(
+            tr("navigator.filter_applies_to"),
+            window,
+            cx,
+            |menu, _, _| {
+                menu.menu(tr("navigator.filtered_all"), Box::new(FilterAll))
+                    .menu(tr("navigator.connections"), Box::new(FilterConnections))
+                    .menu(
+                        tr("navigator.filtered_containers"),
+                        Box::new(FilterContainers),
+                    )
+                    .menu(tr("navigator.filtered_objects"), Box::new(FilterNames))
+            },
+        )
+        .menu(tr("navigator.hide_selected"), Box::new(HideSelected))
+        .menu(tr("navigator.show_selected"), Box::new(ShowSelected))
+        .menu(tr("navigator.clear_filter"), Box::new(ClearFilter))
+        .menu(tr("navigator.copy_qualified"), Box::new(CopyQualifiedName))
+        .menu(
+            tr("navigator.index_from_columns"),
+            Box::new(IndexFromColumns),
+        )
+        .menu(
+            tr("navigator.constraint_from_columns"),
+            Box::new(ConstraintFromColumns),
+        )
         .submenu(tr("navigator.files"), window, cx, |menu, _, _| {
             menu.menu(tr("navigator.new_file"), Box::new(NewFile))
                 .menu(tr("navigator.load_files"), Box::new(LoadFiles))
                 .menu(tr("navigator.save_copy"), Box::new(SaveFileAs))
                 .menu(tr("navigator.bind"), Box::new(BindConnection))
                 .menu(tr("navigator.reveal"), Box::new(RevealFile))
+                .menu(tr("navigator.run_native"), Box::new(RunNative))
         })
         .menu(tr("navigator.new_project"), Box::new(NewProject))
         .menu(
@@ -1466,17 +1560,32 @@ impl Render for TreePanel {
                     panels::request(Request::Disconnect { project, id }, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &CopyName, _, cx| {
-                let name = this
-                    .tree
-                    .cursor
-                    .as_ref()
-                    .and_then(|node| this.position(node))
-                    .map(|at| this.rows[at].name.clone());
-                if let Some(name) = name {
-                    cx.write_to_clipboard(ClipboardItem::new_string(name));
-                }
+            .on_action(cx.listener(|this, _: &CopyName, _, cx| this.copy_names(false, cx)))
+            .on_action(cx.listener(|this, _: &CopyQualifiedName, _, cx| this.copy_names(true, cx)))
+            .on_action(
+                cx.listener(|this, _: &FilterAll, _, cx| this.set_filtered(Filtered::All, cx)),
+            )
+            .on_action(cx.listener(|this, _: &FilterConnections, _, cx| {
+                this.set_filtered(Filtered::Connections, cx)
             }))
+            .on_action(cx.listener(|this, _: &FilterContainers, _, cx| {
+                this.set_filtered(Filtered::Containers, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &FilterNames, _, cx| {
+                    this.set_filtered(Filtered::Objects, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &HideSelected, _, cx| this.filter_selected(true, cx)))
+            .on_action(cx.listener(|this, _: &ShowSelected, _, cx| this.filter_selected(false, cx)))
+            .on_action(cx.listener(|this, _: &ClearFilter, _, cx| this.clear_filter(cx)))
+            .on_action(cx.listener(|this, _: &IndexFromColumns, window, cx| {
+                this.new_from_columns(ObjectKind::Index, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ConstraintFromColumns, window, cx| {
+                this.new_from_columns(ObjectKind::Key, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &RunNative, window, cx| this.run_native(window, cx)))
             .child(toolbar)
             .when(self.view == View::Files, |this| {
                 this.child(

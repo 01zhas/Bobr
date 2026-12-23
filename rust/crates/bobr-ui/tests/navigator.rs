@@ -6,11 +6,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bobr_catalog::{Answer, Key, Object, ObjectKind, Request};
+use bobr_catalog::{Answer, Key, Object, ObjectKind, Request, Segment};
 use bobr_ui::connection::Active;
 use bobr_ui::layout::{self, MainWindow, Source, data::Data};
 use bobr_ui::navigator::backend::{Backend, Reply};
-use bobr_ui::navigator::model::{Catalogs, List, Node, Note, View};
+use bobr_ui::navigator::model::{Catalogs, Filtered, List, Node, Note, Snapshot, Tree, View};
 use bobr_ui::navigator::{self, TreePanel};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
@@ -36,6 +36,7 @@ fn answer_of(key: &Key) -> Answer {
         ObjectKind::Schema => &["a", "b"],
         ObjectKind::Table => &["orders"],
         ObjectKind::Database => &["closed", "other"],
+        ObjectKind::Column => &["id", "Total"],
         _ => &[],
     };
     Answer::Complete(
@@ -607,5 +608,112 @@ fn projects_and_files_are_made_bound_and_copied_from_the_tree(cx: &mut TestAppCo
         panel.set_active_project(cx);
     });
     assert_eq!(data().default_project(), Some("Work".into()));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui_kit::test]
+fn commands_on_the_selected_rows_filter_copy_and_move(cx: &mut TestAppContext) {
+    let (root, window, _, fake) = start(cx, "selected");
+    let tree = panel(cx, View::Connections);
+    connect(cx);
+    shown(cx, window, &tree);
+    answer_all(cx, &fake);
+    let schema = |name: &str| Node::Object {
+        project: "General".into(),
+        id: "pg-1".into(),
+        path: vec![Segment::new(ObjectKind::Schema, name)],
+    };
+
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.reveal(schema("b"), cx);
+        assert_eq!(panel.selected_names(true), "b");
+        panel.filter_selected(true, cx);
+    });
+    let rows = shown(cx, window, &tree);
+    assert!(
+        rows.contains(&"  a".to_owned()) && !rows.contains(&"  b".to_owned()),
+        "{rows:?}"
+    );
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.reveal(connection(), cx);
+        panel.clear_filter(cx);
+    });
+    assert!(shown(cx, window, &tree).contains(&"  b".to_owned()));
+
+    // A connection dropped on a folder goes into it, and back when dropped on the project
+    update(cx, window, &tree, |panel, window, cx| {
+        panel.add_folder("General", "", "work", cx);
+        let work = Node::ConnectionFolder {
+            project: "General".into(),
+            folder: "work".into(),
+        };
+        panel.drop_row(&connection(), &work, window, cx);
+        panel.set_expanded(&work, true, window, cx);
+    });
+    let rows = shown(cx, window, &tree);
+    assert_eq!(rows[..2], ["work", "  Local"], "{rows:?}");
+    update(cx, window, &tree, |panel, window, cx| {
+        panel.drop_row(&connection(), &Node::Project("General".into()), window, cx);
+    });
+    assert_eq!(
+        shown(cx, window, &tree)[..3],
+        ["work", "  (empty)", "Local"]
+    );
+
+    // A column becomes the list of a new index, quoted as a statement needs it
+    let column = Node::Object {
+        project: "General".into(),
+        id: "pg-1".into(),
+        path: vec![
+            Segment::new(ObjectKind::Schema, "a"),
+            Segment::new(ObjectKind::Table, "orders"),
+            Segment::new(ObjectKind::Column, "Total"),
+        ],
+    };
+    update(cx, window, &tree, |panel, _, cx| {
+        assert_eq!(panel.selected_columns(), None);
+        panel.reveal(column, cx);
+    });
+    shown(cx, window, &tree);
+    answer_all(cx, &fake);
+    update(cx, window, &tree, |panel, _, _| {
+        let columns = panel.selected_columns().map(|(_, text)| text);
+        assert_eq!(columns, Some("\"Total\"".to_owned()));
+        assert_eq!(panel.selected_names(true), "a.orders.\"Total\"");
+    });
+
+    // The text of the filter can be compared with one kind of rows only
+    let data = Data::open(root.join("data")).unwrap();
+    let snapshot = Snapshot::read(&data);
+    for (filtered, found) in [(Filtered::Connections, true), (Filtered::Containers, false)] {
+        let filter = Tree {
+            filter: "loc".into(),
+            filtered,
+            ..Tree::default()
+        };
+        let (rows, _) = filter.rows(
+            View::Connections,
+            &snapshot,
+            &Catalogs::default(),
+            &Default::default(),
+        );
+        assert_eq!(rows.iter().any(|row| row.name == "Local"), found);
+    }
+
+    // A file dropped on a folder of files moves there
+    let files = panel(cx, View::Files);
+    update(cx, window, &files, |panel, window, cx| {
+        let folder = Node::Dir {
+            project: "General".into(),
+            path: "Scripts/old".into(),
+        };
+        panel.drop_row(&file("Scripts/report.sql"), &folder, window, cx);
+        // a folder does not go into itself
+        panel.drop_row(&folder, &folder, window, cx);
+    });
+    assert!(
+        root.join("data/workspace/projects/General/Scripts/old/report.sql")
+            .exists()
+    );
     fs::remove_dir_all(root).unwrap();
 }
