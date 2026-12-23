@@ -1277,6 +1277,7 @@ dependencies = [
  "portable-atomic-util",
  "serde_core",
  "wasm-bindgen",
+ "windows-link 0.2.1",
 ]
 
 [[package]]

@@ -174,6 +174,11 @@ impl UtcOffset {
 }
 
 impl TimeZone {
+    /// The zone of the computer, UTC when it cannot be told.
+    pub fn system() -> Self {
+        Self(jiff::tz::TimeZone::system())
+    }
+
     /// Finds a zone by its IANA name.
     pub fn named(name: &str) -> Result<Self, Error> {
         jiff::tz::TimeZone::get(name)

@@ -5,8 +5,11 @@
 //! [`GridEvent::NeedRows`].
 
 mod edit;
+mod format;
 mod model;
 
+pub use format::Formats;
+use model::one_line_of;
 pub use model::{Columns, CopyFormat, CopyRefused, Grid, NULL_LABEL, Place, Selection, one_line};
 
 use bobr_data::{RowId, SortKey, SortRule, Value};
@@ -243,7 +246,10 @@ impl TableDelegate for GridDelegate {
                         cell.bg(cx.theme().table_active)
                     })
             })
-            .child(value.map_or_else(|| "…".to_owned(), |value| one_line(&value)))
+            .child(value.map_or_else(
+                || "…".to_owned(),
+                |value| one_line_of(self.grid.formats.text(&value)),
+            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |table, event: &MouseDownEvent, window, cx| {

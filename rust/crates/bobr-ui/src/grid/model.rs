@@ -9,6 +9,7 @@ use std::ops::RangeInclusive;
 use bobr_data::{Filter, RowId, SortKey, SortRule, Table, Value};
 
 use super::edit::Step;
+use super::format::Formats;
 
 /// What a NULL cell shows, `DBConstants.NULL_VALUE_LABEL`. An empty text shows nothing.
 pub const NULL_LABEL: &str = "[NULL]";
@@ -173,6 +174,8 @@ pub struct Grid {
     pub selection: Option<Selection>,
     /// Columns of geometries: their WKB hex is read and edited as EWKT, as DBeaver shows it.
     pub geometry: Vec<usize>,
+    /// How numbers, dates and times are shown and copied.
+    pub formats: Formats,
     pub(super) undo: Vec<Step>,
 }
 
@@ -180,6 +183,7 @@ impl Grid {
     pub fn new(table: Table, names: Vec<String>) -> Self {
         Self {
             table,
+            formats: Formats::default(),
             columns: Columns::new(names),
             selection: None,
             geometry: Vec::new(),
@@ -337,7 +341,7 @@ impl Grid {
                     return Err(CopyRefused::Partial { row: id, column });
                 }
                 let value = self.readable(column, row[column].clone());
-                cells.push(field(value.text().unwrap_or_default()));
+                cells.push(field(self.formats.text(&value).unwrap_or_default()));
             }
             lines.push(cells.join(separator));
         }
@@ -369,7 +373,7 @@ impl Grid {
             }
             let column = visible[place.column];
             let value = row.as_ref()?.1.as_ref()?[column].clone();
-            let text = self.readable(column, value).text()?;
+            let text = self.formats.text(&self.readable(column, value))?;
             filter.matches(&text).then_some(place)
         })
     }
@@ -389,7 +393,7 @@ impl Grid {
             .into_iter()
             .map(|c| {
                 let value = self.readable(c, values[c].clone());
-                (self.columns.names[c].as_str(), value.text())
+                (self.columns.names[c].as_str(), self.formats.text(&value))
             })
             .collect()
     }
@@ -412,7 +416,8 @@ impl Grid {
             let Some(values) = self.table.row(id) else {
                 continue;
             };
-            let line = |&c: &usize| one_line(&self.readable(c, values[c].clone()));
+            let line =
+                |&c: &usize| one_line_of(self.formats.text(&self.readable(c, values[c].clone())));
             table.push(visible.iter().map(line).collect());
         }
         let widths: Vec<usize> = (0..visible.len())
@@ -440,7 +445,12 @@ impl Grid {
 
 /// The text of a cell as one line, for drawing.
 pub fn one_line(value: &Value) -> String {
-    match value.text() {
+    one_line_of(value.text())
+}
+
+/// The same for a text which is already made; `None` is NULL.
+pub(super) fn one_line_of(text: Option<String>) -> String {
+    match text {
         Some(text) if text.contains(['\n', '\r']) => text.replace(['\n', '\r'], " "),
         Some(text) => text,
         None => NULL_LABEL.to_owned(),

@@ -12,7 +12,7 @@ base64 = "0.23.1"
 bobr-core = { path = "../bobr-core" }
 const-hex = "1.20.0"
 # The bundled time zone rules give the same result on every machine
-jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 num-bigint = "0.5.1"
 regex = "1"
 

@@ -24,6 +24,21 @@
 use serde_json::{Map, Value, json};
 
 pub const FETCH_SIZE: &str = "results.fetch_size";
+pub const NUMBER_GROUPING: &str = "results.number.grouping";
+pub const NUMBER_GROUPING_SIZE: &str = "results.number.grouping_size";
+pub const NUMBER_MIN_FRACTION: &str = "results.number.min_fraction";
+pub const NUMBER_MAX_FRACTION: &str = "results.number.max_fraction";
+pub const NUMBER_ROUNDING: &str = "results.number.rounding";
+pub const NUMBER_DECIMAL_SEPARATOR: &str = "results.number.decimal_separator";
+pub const NUMBER_GROUPING_SEPARATOR: &str = "results.number.grouping_separator";
+pub const NUMBER_SPECIAL_VALUES: &str = "results.number.special_values";
+pub const NUMBER_NATIVE: &str = "results.number.native";
+pub const DATE_PATTERN: &str = "results.date_pattern";
+pub const TIME_PATTERN: &str = "results.time_pattern";
+pub const TIME_TZ_PATTERN: &str = "results.time_tz_pattern";
+pub const TIMESTAMP_PATTERN: &str = "results.timestamp_pattern";
+pub const TIMESTAMP_TZ_PATTERN: &str = "results.timestamp_tz_pattern";
+pub const TIME_ZONE: &str = "results.time_zone";
 pub const CONFIRM_DANGEROUS: &str = "sql.confirm_dangerous";
 pub const DEVELOPER: &str = "general.developer_tools";
 pub const SCRIPT_ERRORS: &str = "sql.script.errors";
@@ -106,6 +121,131 @@ pub const PARAMS: &[Param] = &[
             min: 1,
             max: 100_000,
         },
+        scoped: true,
+    },
+    Param {
+        key: NUMBER_GROUPING,
+        group: "settings.group_formats",
+        title: "settings.number_grouping",
+        kind: Kind::Switch(true),
+        scoped: true,
+    },
+    Param {
+        key: NUMBER_GROUPING_SIZE,
+        group: "settings.group_formats",
+        title: "settings.number_grouping_size",
+        kind: Kind::Number {
+            default: 3,
+            min: 1,
+            max: 127,
+        },
+        scoped: true,
+    },
+    Param {
+        key: NUMBER_GROUPING_SEPARATOR,
+        group: "settings.group_formats",
+        title: "settings.number_grouping_separator",
+        kind: Kind::Text,
+        scoped: true,
+    },
+    Param {
+        key: NUMBER_DECIMAL_SEPARATOR,
+        group: "settings.group_formats",
+        title: "settings.number_decimal_separator",
+        kind: Kind::Text,
+        scoped: true,
+    },
+    Param {
+        key: NUMBER_MIN_FRACTION,
+        group: "settings.group_formats",
+        title: "settings.number_min_fraction",
+        kind: Kind::Number {
+            default: 0,
+            min: 0,
+            max: 340,
+        },
+        scoped: true,
+    },
+    Param {
+        key: NUMBER_MAX_FRACTION,
+        group: "settings.group_formats",
+        title: "settings.number_max_fraction",
+        kind: Kind::Number {
+            default: 10,
+            min: 0,
+            max: 340,
+        },
+        scoped: true,
+    },
+    Param {
+        key: NUMBER_ROUNDING,
+        group: "settings.group_formats",
+        title: "settings.number_rounding",
+        kind: Kind::Choice(&[
+            ("half_even", "settings.half_even"),
+            ("half_up", "settings.half_up"),
+            ("half_down", "settings.half_down"),
+            ("up", "settings.round_up"),
+            ("down", "settings.round_down"),
+            ("ceiling", "settings.round_ceiling"),
+            ("floor", "settings.round_floor"),
+        ]),
+        scoped: true,
+    },
+    Param {
+        key: NUMBER_SPECIAL_VALUES,
+        group: "settings.group_formats",
+        title: "settings.number_special_values",
+        kind: Kind::Switch(false),
+        scoped: true,
+    },
+    Param {
+        key: NUMBER_NATIVE,
+        group: "settings.group_formats",
+        title: "settings.number_native",
+        kind: Kind::Switch(false),
+        scoped: true,
+    },
+    Param {
+        key: DATE_PATTERN,
+        group: "settings.group_formats",
+        title: "settings.date_pattern",
+        kind: Kind::Text,
+        scoped: true,
+    },
+    Param {
+        key: TIME_PATTERN,
+        group: "settings.group_formats",
+        title: "settings.time_pattern",
+        kind: Kind::Text,
+        scoped: true,
+    },
+    Param {
+        key: TIME_TZ_PATTERN,
+        group: "settings.group_formats",
+        title: "settings.time_tz_pattern",
+        kind: Kind::Text,
+        scoped: true,
+    },
+    Param {
+        key: TIMESTAMP_PATTERN,
+        group: "settings.group_formats",
+        title: "settings.timestamp_pattern",
+        kind: Kind::Text,
+        scoped: true,
+    },
+    Param {
+        key: TIMESTAMP_TZ_PATTERN,
+        group: "settings.group_formats",
+        title: "settings.timestamp_tz_pattern",
+        kind: Kind::Text,
+        scoped: true,
+    },
+    Param {
+        key: TIME_ZONE,
+        group: "settings.group_formats",
+        title: "settings.time_zone",
+        kind: Kind::Text,
         scoped: true,
     },
     Param {

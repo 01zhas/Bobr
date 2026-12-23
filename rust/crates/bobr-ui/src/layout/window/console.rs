@@ -37,6 +37,7 @@ use super::{EditorPanel, MainWindow, Shared, Source, history, save};
 use crate::connection::events::{self, Hooks};
 use crate::connection::{self, Active, Java, Profile};
 use crate::generate::{self, Generate};
+use crate::grid::Formats;
 use crate::grid::{Grid, GridEvent, GridView};
 use crate::i18n::tr;
 use crate::layout::value::CellTarget;
@@ -1318,11 +1319,15 @@ impl MainWindow {
         let names = columns.iter().map(|(name, _)| name.clone()).collect();
         let types = columns.iter().map(|(_, kind)| kind.clone()).collect();
         let more = open.is_some();
+        let mut shown = Grid::new(table, names);
+        if let Some(active) = connection::global(cx).read(cx).of(generation) {
+            shown.formats = Formats::new(&Self::data(cx).values(), &Self::scope(&active));
+        }
         let grid = view.update(cx, |view, cx| {
             if !again {
                 view.new_statement(window, cx);
             }
-            let grid = view.show(Grid::new(table, names), elapsed, !writable, window, cx);
+            let grid = view.show(shown, elapsed, !writable, window, cx);
             view.set_source(sql.clone(), types, cx);
             grid
         });
