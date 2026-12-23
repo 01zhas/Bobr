@@ -23,7 +23,7 @@ on:
       - plugins/org.jkiss.dbeaver.model/icons/**
       - plugins/org.jkiss.dbeaver.ui/icons/**
   push:
-    branches: [devel, claude/project-thread-egz6i3]
+    branches: [devel]
     paths: *paths
 
 permissions:
