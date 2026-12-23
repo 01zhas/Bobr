@@ -8,6 +8,7 @@ use std::time::Duration;
 use bobr_data::{Table, Value};
 use bobr_ui::grid::{Grid, GridView, Place};
 use bobr_ui::layout::value::ValuePanel;
+use bobr_ui::results::panels::{Area, Rows};
 use bobr_ui::results::{ResultsEvent, ResultsView, condition, hints};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px, size};
@@ -173,5 +174,81 @@ fn a_change_of_the_value_panel_reaches_its_cell(cx: &mut TestAppContext) {
                 .table
                 .is_dirty()
         );
+    });
+}
+
+/// Draws the window, which is when an open panel reads its result.
+fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn panels_open_close_and_ask_only_for_other_rows(cx: &mut TestAppContext) {
+    let (window, results, events) = open(cx);
+    let grid = show(cx, window, &results);
+    cx.update_window(window, |_, _, cx| {
+        results.update(cx, |view, cx| {
+            view.set_source("select * from t".into(), vec!["int4".into(); 2], cx)
+        });
+    })
+    .unwrap();
+    for id in ["value", "calc", "metadata", "grouping", "references"] {
+        cx.update(|cx| Area::toggle(id, cx));
+        draw(cx, window);
+    }
+    let asked = |events: &Events| -> Vec<String> {
+        let events = events.borrow();
+        let sql = events.iter().filter_map(|event| match event {
+            ResultsEvent::Side { sql, .. } => Some(sql.clone()),
+            _ => None,
+        });
+        sql.collect()
+    };
+    // of all the panels only References needs the database: the keys of the table
+    assert_eq!(asked(&events).len(), 1);
+    let keys = asked(&events).remove(0);
+    let text = |t: &str| Value::Text(t.to_owned());
+    cx.update(|cx| {
+        results.update(cx, |view, cx| {
+            let rows = Rows {
+                columns: Vec::new(),
+                rows: vec![vec![
+                    text("fk"),
+                    Value::Bool(false),
+                    text("parent"),
+                    text("n"),
+                    text("id"),
+                ]],
+            };
+            view.answer("references.keys", &keys, Ok(rows), cx);
+        });
+    });
+    let select = |cx: &mut TestAppContext, row, column| {
+        cx.update(|cx| {
+            grid.update(cx, |view, cx| {
+                view.update(cx, |delegate| delegate.grid.select(Place { row, column }))
+            })
+        });
+        draw(cx, window);
+    };
+    select(cx, 0, 0);
+    select(cx, 0, 1);
+    assert_eq!(
+        asked(&events)[1..],
+        ["SELECT * FROM parent WHERE (\"id\" = 2) LIMIT 200"],
+        "another column of the same row asks nothing"
+    );
+    select(cx, 1, 1);
+    assert_eq!(asked(&events).len(), 3);
+
+    cx.update(|cx| {
+        Area::toggle("references", cx);
+        assert_eq!(Area::get(cx).active.as_deref(), Some("grouping"));
+        let area = Area::get(cx);
+        assert_eq!(area.open, ["value", "calc", "metadata", "grouping"]);
+        assert_eq!(Area::from_json(&area.to_json()), area);
     });
 }

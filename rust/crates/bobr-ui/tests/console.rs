@@ -8,8 +8,9 @@ use std::fs;
 
 use bobr_data::Value;
 use bobr_ui::connection::{self, Java};
+use bobr_ui::grid::Place;
 use bobr_ui::layout::{self, MainWindow, Source, commands, data::Data};
-use bobr_ui::results;
+use bobr_ui::results::{self, panels::Area};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{Action, AnyWindowHandle, Entity, TestAppContext, px, size};
@@ -290,6 +291,58 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     assert!(text.contains("seven|\n-----+\n7    |\n"), "{text}");
     assert!(text.contains("Updated rows: 0"), "{text}");
     dispatch(cx, window, commands::SqlTerminal);
+    dispatch(cx, window, commands::Rollback);
+
+    // The panels of a result ask the same connection
+    script(
+        cx,
+        window,
+        "create temporary table parent(id int primary key, name text);\n\
+         create temporary table child(n int primary key, parent int references parent);\n\
+         insert into parent values (1, 'one'), (2, 'two');\n\
+         insert into child values (10, 2);\n\
+         select * from child;",
+    );
+    let view = cx.update(|cx| main.read(cx).result_views(cx).remove(0));
+    cx.update(|cx| {
+        let grid = view.read(cx).grid().unwrap().clone();
+        grid.update(cx, |grid, cx| {
+            grid.update(cx, |d| d.grid.select(Place { row: 0, column: 0 }))
+        });
+        Area::toggle("references", cx);
+    });
+    // the keys are read with one drawing, the rows with the next
+    for _ in 0..3 {
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    let answer = |cx: &mut TestAppContext, panel: &'static str, sql: &str| {
+        let asked = cx.update(|cx| view.update(cx, |view, cx| view.side(panel, sql.into(), cx)));
+        cx.run_until_parked();
+        let asked = asked.or_else(|| {
+            cx.update(|cx| view.update(cx, |view, cx| view.side(panel, sql.into(), cx)))
+        });
+        let rows = asked.expect("an answer").expect("rows").rows;
+        rows.iter()
+            .map(|row| row.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    };
+    let found = cx.update(|cx| {
+        view.update(cx, |view, cx| {
+            let sql = "SELECT * FROM parent WHERE (\"id\" = 2) LIMIT 200";
+            view.side("references.rows", sql.into(), cx)
+        })
+    });
+    let found = found.expect("the panel has asked").expect("rows");
+    assert_eq!(found.rows, [[Value::Int(2), Value::Text("two".into())]]);
+    let grouped = answer(
+        cx,
+        "grouping",
+        "SELECT parent, count(*) FROM child GROUP BY 1",
+    );
+    assert_eq!(grouped, [["Int(2)", "Int(1)"]]);
+    cx.update(|cx| Area::toggle("references", cx));
     dispatch(cx, window, commands::Rollback);
 
     dispatch(cx, window, commands::Disconnect);

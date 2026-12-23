@@ -32,6 +32,7 @@ use super::{EditorPanel, MainWindow, Shared, Source, history, save};
 use crate::connection::{self, Active, Java, Profile};
 use crate::grid::{Grid, GridEvent, GridView};
 use crate::i18n::tr;
+use crate::results::panels::Rows;
 use crate::results::{ResultsEvent, ResultsView};
 
 /// How long a commit or rollback may take before the worker is stopped.
@@ -934,9 +935,12 @@ impl MainWindow {
         };
         let writable = save::source_table(&sql).is_some();
         let names = columns.iter().map(|(name, _)| name.clone()).collect();
+        let types = columns.iter().map(|(_, kind)| kind.clone()).collect();
         let more = open.is_some();
         let grid = view.update(cx, |view, cx| {
-            view.show(Grid::new(table, names), elapsed, !writable, window, cx)
+            let grid = view.show(Grid::new(table, names), elapsed, !writable, window, cx);
+            view.set_source(sql.clone(), types, cx);
+            grid
         });
         grid.update(cx, |grid, cx| grid.update(cx, |d| d.more = more));
         if let Some(open) = open {
@@ -1273,11 +1277,81 @@ impl MainWindow {
             }
             ResultsEvent::Save => self.save_rows(number, window, cx),
             ResultsEvent::Export => self.export_rows(number, window, cx),
+            ResultsEvent::Side { panel, sql } => {
+                self.side_query(number, panel, sql.clone(), window, cx)
+            }
             ResultsEvent::Grid(GridEvent::EditRefused(message)) => {
                 self.report(message.clone(), window, cx)
             }
             _ => {}
         }
+    }
+
+    /// Runs the query of a panel of a result on the connection of that result, which keeps its
+    /// unread rows. With a manual transaction the query is part of it, as in DBeaver.
+    fn side_query(
+        &mut self,
+        number: usize,
+        panel: &'static str,
+        sql: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.console.tab(number) else {
+            return;
+        };
+        let (view, generation) = (tab.view.clone(), tab.generation);
+        let active = connection::global(cx).read(cx).of(generation);
+        let problem = match &active {
+            None => Some(tr("console.no_profile")),
+            Some(_) if self.console.running(generation) => Some(tr("console.busy")),
+            Some(_) => None,
+        };
+        let (Some(active), None) = (active, &problem) else {
+            let problem = problem.unwrap_or_default();
+            _ = view.update(cx, |view, cx| view.answer(panel, &sql, Err(problem), cx));
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let session = self.console.session(generation);
+        session.operation += 1;
+        let operation = session.operation;
+        session.running = Some(cancel.clone());
+        let text = sql.clone();
+        let task =
+            cx.background_spawn(async move {
+                let cancelled = || cancel.load(Ordering::Relaxed);
+                let mut answer = Rows::default();
+                let outcome =
+                    statements(&active, operation).execute(&text, &cancelled, &mut |event| {
+                        match event {
+                            Event::Columns(columns) => {
+                                answer.columns = columns.into_iter().map(|c| c.name).collect();
+                            }
+                            Event::Rows(page) => answer.rows.extend(page),
+                            _ => {}
+                        }
+                    });
+                match outcome {
+                    Outcome::Completed { .. } => Ok(answer),
+                    Outcome::Failed(failure) => Err(failure.message),
+                    Outcome::Unknown(message) => Err(message),
+                    Outcome::Canceled => Err(tr("results.panel.cancelled")),
+                }
+            });
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = task.await;
+            _ = this.update(cx, |this, cx| {
+                let session = this.console.session(generation);
+                session.running = None;
+                // the query took the next number
+                session.operation += 1;
+                _ = view.update(cx, |view, cx| view.answer(panel, &sql, answer, cx));
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Finds the table of the result and shows the statements before any of them is sent.

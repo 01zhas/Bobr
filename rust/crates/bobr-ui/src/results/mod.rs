@@ -4,8 +4,10 @@
 //! The view changes only the loaded rows. Whatever needs the database is asked of the owner with
 //! a [`ResultsEvent`].
 
+pub mod panels;
 mod settings;
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use bobr_data::{Filter, SortKey, SortRule};
@@ -16,12 +18,13 @@ use gpui_kit::component::{
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     input::{Input, InputEvent, InputState},
+    resizable::{ResizablePanelEvent, ResizableState, h_resizable, resizable_panel},
     v_flex,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, SharedString,
-    Subscription, WeakEntity, Window, div, px,
+    AnyView, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    SharedString, Subscription, WeakEntity, Window, div, px,
 };
 
 use crate::components::icon;
@@ -29,6 +32,7 @@ use crate::grid::{Grid, GridEvent, GridView, Place};
 use crate::i18n::tr;
 use crate::layout::value::CellTarget;
 
+use panels::{Area, Rows, SideQuery};
 use settings::Settings;
 pub use settings::{condition, hints};
 
@@ -47,6 +51,11 @@ pub enum ResultsEvent {
     FetchMore,
     FetchAll,
     Export,
+    /// A panel asks for rows; the owner answers with [`ResultsView::answer`].
+    Side {
+        panel: &'static str,
+        sql: String,
+    },
     Grid(GridEvent),
 }
 
@@ -75,6 +84,15 @@ pub struct ResultsView {
     /// Rows cannot be changed, for example without a key.
     read_only: bool,
     settings: Option<Settings>,
+    /// The query the result came from and the type of each column, as the owner told.
+    source: Option<String>,
+    types: Vec<String>,
+    /// Grows with each result shown, so that panels do not mix two of them.
+    serial: u64,
+    /// The panels made so far, by id.
+    panels: HashMap<&'static str, AnyView>,
+    side: HashMap<&'static str, SideQuery>,
+    split: Entity<ResizableState>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -92,7 +110,15 @@ impl ResultsView {
         let local = field("results.local", window, cx);
         let fetch_size =
             cx.new(|cx| InputState::new(window, cx).default_value(FETCH_SIZE.to_string()));
+        let split = cx.new(|_| ResizableState::default());
         let subscriptions = vec![
+            cx.observe_global::<Area>(|_, cx| cx.notify()),
+            cx.subscribe(&split, |_, split, _: &ResizablePanelEvent, cx| {
+                if let Some(width) = split.read(cx).sizes().last() {
+                    let width = f32::from(*width);
+                    cx.default_global::<Area>().width = width;
+                }
+            }),
             cx.subscribe(&condition, |this, input, event: &InputEvent, cx| {
                 // the hints follow what is typed
                 if matches!(event, InputEvent::Change) {
@@ -123,6 +149,12 @@ impl ResultsView {
             elapsed: None,
             read_only: false,
             settings: None,
+            source: None,
+            types: Vec::new(),
+            serial: 0,
+            panels: HashMap::new(),
+            side: HashMap::new(),
+            split,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -173,11 +205,75 @@ impl ResultsView {
         .detach();
         crate::layout::value::select_cell(None, None, cx);
         self.grid = Some(grid.clone());
+        self.source = None;
+        self.types.clear();
+        self.serial += 1;
+        self.side.clear();
         self.elapsed = Some(elapsed);
         self.read_only = read_only;
         self.arrange(cx);
         cx.notify();
         grid
+    }
+
+    /// Tells where the shown result came from, for the panels.
+    pub fn set_source(&mut self, sql: String, types: Vec<String>, cx: &mut Context<Self>) {
+        self.source = Some(sql);
+        self.types = types;
+        cx.notify();
+    }
+
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_deref()
+    }
+
+    pub fn types(&self) -> &[String] {
+        &self.types
+    }
+
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// The answer to the query of a panel, which is asked of the owner when it is new.
+    pub fn side(
+        &mut self,
+        panel: &'static str,
+        sql: String,
+        cx: &mut Context<Self>,
+    ) -> Option<Result<Rows, String>> {
+        match self.side.get(panel) {
+            Some(query) if query.sql == sql => query.answer.clone(),
+            _ => {
+                self.side.insert(
+                    panel,
+                    SideQuery {
+                        sql: sql.clone(),
+                        answer: None,
+                    },
+                );
+                cx.emit(ResultsEvent::Side { panel, sql });
+                None
+            }
+        }
+    }
+
+    /// The next [`Self::side`] of the panel asks the database again.
+    pub fn forget_side(&mut self, panel: &'static str) {
+        self.side.remove(panel);
+    }
+
+    pub fn answer(
+        &mut self,
+        panel: &'static str,
+        sql: &str,
+        answer: Result<Rows, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(query) = self.side.get_mut(panel).filter(|query| query.sql == sql) {
+            query.answer = Some(answer);
+            cx.notify();
+        }
     }
 
     /// Opens or closes the filter settings.
@@ -510,7 +606,7 @@ fn image(key: &str) -> Option<&'static str> {
 }
 
 impl Render for ResultsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.grid.as_ref().map(|g| g.read(cx).state.read(cx));
         let shown = state.is_some();
         let dirty = state.is_some_and(|s| s.delegate().grid.table.is_dirty());
@@ -596,9 +692,7 @@ impl Render for ResultsView {
                     .child(Input::new(&self.fetch_size).xsmall()),
             )
             .child(div().ml_auto().text_sm().child(self.status(cx)));
-        v_flex()
-            .id(PANEL)
-            .track_focus(&self.focus)
+        let table = v_flex()
             .size_full()
             .child(filters)
             .children(self.hints_view(cx))
@@ -611,7 +705,22 @@ impl Render for ResultsView {
                     .text_color(cx.theme().muted_foreground)
                     .child(tr("results.empty")),
             })
-            .child(rows)
+            .child(rows);
+        let body = match panels::area(self, window, cx) {
+            Some(area) => h_resizable(("panels", cx.entity_id()))
+                .with_state(&self.split)
+                .child(resizable_panel().child(table))
+                .child(resizable_panel().size(px(Area::get(cx).width)).child(area))
+                .into_any_element(),
+            None => table.into_any_element(),
+        };
+        h_flex()
+            .id(PANEL)
+            .track_focus(&self.focus)
+            .size_full()
+            .items_stretch()
+            .child(div().flex_1().min_w_0().child(body))
+            .child(panels::strip(cx))
     }
 }
 

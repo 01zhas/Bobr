@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 mod console;
 mod export;
 mod history;
-mod save;
+pub(crate) mod save;
 
 use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
@@ -31,6 +31,7 @@ use super::value::ValuePanel;
 use crate::i18n::{self, tr};
 use crate::navigator;
 use crate::objects::{self, ObjectPanel, ObjectRef};
+use crate::results::panels::Area;
 use crate::theme;
 
 /// The default size of the left column and of its lower part, as in the DBeaver perspective.
@@ -92,6 +93,7 @@ impl MainWindow {
                     this.layout_changed(cx);
                 }
             }),
+            cx.observe_global::<Area>(|this, cx| this.layout_changed(cx)),
             cx.observe_window_appearance(window, |this, window, cx| {
                 if this.settings.appearance == Appearance::System {
                     apply(&this.settings, window, cx);
@@ -146,6 +148,9 @@ impl MainWindow {
     fn restore_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let data = Self::data(cx);
         let saved = data.layout();
+        if let Some(layout) = &saved {
+            cx.set_global(Area::from_json(&layout["resultPanels"]));
+        }
         let loaded = saved
             .as_ref()
             .and_then(|layout| serde_json::from_value(layout["dock"].clone()).ok())
@@ -245,6 +250,7 @@ impl MainWindow {
         let dock = serde_json::to_value(self.area.read(cx).dump(cx)).unwrap_or_default();
         let mut layout = data.layout().filter(Value::is_object).unwrap_or(json!({}));
         layout["dock"] = dock;
+        layout["resultPanels"] = Area::get(cx).to_json();
         if let Some(bounds) = window {
             layout["window"] = json!([
                 f32::from(bounds.origin.x),

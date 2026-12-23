@@ -8,7 +8,7 @@ pub mod status;
 mod terminal;
 pub mod toolbar;
 pub mod value;
-mod window;
+pub(crate) mod window;
 
 pub use panels::{EditorPanel, Source, ToolPanel};
 pub use window::MainWindow;

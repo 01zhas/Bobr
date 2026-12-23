@@ -12,7 +12,7 @@ use bobr_sql::ast::{Expr, GroupByExpr, ObjectName, SelectItem, SetExpr, Statemen
 use bobr_sql::script::Outcome;
 
 /// The table of `sql` as written there, when its rows are rows of that table.
-pub(super) fn source_table(sql: &str) -> Option<String> {
+pub(crate) fn source_table(sql: &str) -> Option<String> {
     let statements = parse(Grammar::PostgreSql, sql).ok()??;
     let [Statement::Query(query)] = statements.as_slice() else {
         return None;

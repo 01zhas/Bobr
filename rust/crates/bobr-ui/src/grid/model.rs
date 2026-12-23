@@ -235,7 +235,18 @@ impl Grid {
         self.clamp(place).unwrap_or(cursor)
     }
 
-    pub(super) fn selected_columns(&self) -> Vec<usize> {
+    /// The selected cells which are shown, row by row.
+    pub fn selected_cells(&self) -> Vec<(RowId, usize)> {
+        let Some(selection) = &self.selection else {
+            return Vec::new();
+        };
+        selection
+            .row_ids(&self.table)
+            .flat_map(|row| selection.columns().iter().map(move |&column| (row, column)))
+            .collect()
+    }
+
+    pub fn selected_columns(&self) -> Vec<usize> {
         self.selection
             .as_ref()
             .map_or_else(Vec::new, |s| s.columns().to_vec())

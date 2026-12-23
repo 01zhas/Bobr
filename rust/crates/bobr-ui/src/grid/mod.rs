@@ -121,6 +121,8 @@ pub struct GridDelegate {
     widths: Vec<Pixels>,
     /// The column the rows are sorted by, and whether descending.
     sorted: Option<(usize, bool)>,
+    /// Grows with each change of rows or columns.
+    pub revision: u64,
     /// Cells built so far, to check that only those in the window are.
     pub built: usize,
     need_rows: bool,
@@ -323,6 +325,7 @@ impl GridView {
             widths: Vec::new(),
             sorted: None,
             built: 0,
+            revision: 0,
             need_rows: false,
             editor: None,
         };
@@ -365,6 +368,7 @@ impl GridView {
     ) -> R {
         self.state.update(cx, |state, cx| {
             state.delegate_mut().need_rows = false;
+            state.delegate_mut().revision += 1;
             let result = change(state.delegate_mut());
             state.refresh(cx);
             cx.notify();
