@@ -208,6 +208,17 @@ fn tabs_without_edits_keep_the_bytes(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).draft.bytes(), text.as_bytes()));
+
+    // what a file holds replaces the value, and one which is too long does not
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |viewer, cx| {
+            viewer.replace(b"from a file".to_vec(), window, cx);
+            viewer.replace(vec![0; 16 << 20], window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).draft.bytes(), b"from a file"));
 }
 
 #[gpui_kit::test]

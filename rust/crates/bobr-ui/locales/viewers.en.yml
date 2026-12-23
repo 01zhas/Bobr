@@ -6,6 +6,7 @@ viewer.image: Image
 viewer.formatted: Formatted (read only)
 viewer.revert: Revert
 viewer.export: Save to file
+viewer.import: Load from file
 viewer.find: Find bytes or text, Enter for the next one
 viewer.not_found: Not found
 viewer.not_text: The value is not UTF-8 text. Use the Binary tab.

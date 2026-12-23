@@ -5,6 +5,7 @@ viewer.tree: Дерево
 viewer.image: Изображение
 viewer.formatted: С отступами (только чтение)
 viewer.revert: Отменить правки
+viewer.import: Загрузить из файла
 viewer.export: Сохранить в файл
 viewer.find: Найти байты или текст, Enter ищет дальше
 viewer.not_found: Не найдено

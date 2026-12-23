@@ -1,5 +1,6 @@
 //! The panel of one value: tabs for text, bytes, tree and image.
 
+use std::io::Read as _;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -18,8 +19,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Entity, FocusHandle, Image, ImageFormat, KeyDownEvent, MouseButton,
-    MouseDownEvent, ObjectFit, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle,
-    Window, div, img, px, uniform_list,
+    MouseDownEvent, ObjectFit, PathPromptOptions, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, div, img, px, uniform_list,
 };
 
 use super::draft::{Draft, Format};
@@ -27,6 +28,9 @@ use super::hex::{self, HexEditor, ROW};
 use super::markup;
 use super::picture::{self, Picture, Refusal};
 use crate::i18n::tr;
+
+/// The longest value which is taken from a file, as long as what the value panel reads.
+const LONGEST: usize = 15 << 20;
 
 /// The most nodes of the tree.
 const TREE_LIMIT: usize = 20_000;
@@ -243,6 +247,49 @@ impl ValueViewer {
     pub fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draft.revert();
         self.set_mode(self.mode, window, cx);
+    }
+
+    /// Replaces the value with these bytes, as "Load from File" does.
+    pub fn replace(&mut self, bytes: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) {
+        if bytes.len() > LONGEST {
+            self.message = tr("viewer.too_large").to_string();
+        } else {
+            self.message.clear();
+            self.draft.set(bytes);
+            self.set_mode(self.mode, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            // one byte more than is taken tells a longer file apart without reading it all
+            let read = std::fs::File::open(path).and_then(|file| {
+                let mut bytes = Vec::new();
+                file.take(LONGEST as u64 + 1).read_to_end(&mut bytes)?;
+                Ok(bytes)
+            });
+            _ = this.update_in(cx, |this, window, cx| match read {
+                Ok(bytes) => this.replace(bytes, window, cx),
+                Err(error) => {
+                    this.message = error.to_string();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Puts the keyboard into the grid of bytes.
@@ -557,6 +604,12 @@ impl Render for ValueViewer {
                             .label(tr("viewer.revert"))
                             .disabled(!self.draft.is_changed())
                             .on_click(cx.listener(|this, _, window, cx| this.revert(window, cx))),
+                    )
+                    .child(
+                        Button::new("import")
+                            .label(tr("viewer.import"))
+                            .disabled(!self.draft.editable())
+                            .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
                     )
                     .child(
                         Button::new("export")
