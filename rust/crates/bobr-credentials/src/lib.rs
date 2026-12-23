@@ -75,3 +75,20 @@ impl SecretStore for SystemStore {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "writes to the credential store of the system"]
+    fn the_system_store_keeps_and_forgets() {
+        let store = system_store();
+        let account = format!("test-{}", std::process::id());
+        store.set(&account, &Secret::new("x")).unwrap();
+        let kept = store.get(&account).unwrap();
+        assert_eq!(kept.as_ref().map(Secret::expose), Some("x"));
+        store.delete(&account).unwrap();
+        assert!(store.get(&account).unwrap().is_none());
+    }
+}

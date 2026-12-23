@@ -159,7 +159,7 @@ fn typing_undo_and_save(cx: &mut TestAppContext) {
     let text = |cx: &mut TestAppContext| cx.read(|cx| editor.read(cx).snapshot(cx).1.to_string());
     assert_eq!(text(cx), "выбор 😀x\ny\nfrom t\n");
     assert!(cx.read(|cx| editor.read(cx).is_dirty()));
-    cx.simulate_keystrokes(window, "ctrl-s");
+    cx.simulate_keystrokes(window, "secondary-s");
     cx.run_until_parked();
     assert_eq!(
         fs::read(&path).expect("read"),
@@ -167,7 +167,7 @@ fn typing_undo_and_save(cx: &mut TestAppContext) {
     );
     assert!(!cx.read(|cx| editor.read(cx).is_dirty()));
     for _ in 0..8 {
-        cx.simulate_keystrokes(window, "ctrl-z");
+        cx.simulate_keystrokes(window, "secondary-z");
     }
     cx.run_until_parked();
     assert_eq!(text(cx), "выбор 😀\nfrom t\n");
@@ -181,7 +181,7 @@ fn bookmarks_move_with_their_lines(cx: &mut TestAppContext) {
     let path = file("marks", b"a\nb\nc\n");
     load(cx, window, &editor, path.clone());
     cx.update(|cx| editor.update(cx, |editor, cx| editor.set_cursor(2, cx)));
-    cx.simulate_keystrokes(window, "ctrl-f2");
+    cx.simulate_keystrokes(window, "secondary-f2");
     cx.run_until_parked();
     assert_eq!(cx.read(|cx| editor.read(cx).bookmarks(cx)), [1]);
     cx.update(|cx| editor.update(cx, |editor, cx| editor.set_cursor(0, cx)));
@@ -193,7 +193,7 @@ fn bookmarks_move_with_their_lines(cx: &mut TestAppContext) {
     assert_eq!(cx.read(|cx| editor.read(cx).cursor(cx)), 3);
     // undo back to the saved text is not a change any more
     for _ in 0..4 {
-        cx.simulate_keystrokes(window, "ctrl-z");
+        cx.simulate_keystrokes(window, "secondary-z");
     }
     cx.run_until_parked();
     assert!(!cx.read(|cx| editor.read(cx).is_dirty()));

@@ -54,15 +54,21 @@ impl Data {
         Ok(Self { root, store })
     }
 
-    /// `$XDG_DATA_HOME/bobr`, or `~/.local/share/bobr`.
+    /// `$XDG_DATA_HOME/bobr`, or `~/.local/share/bobr`; on macOS
+    /// `~/Library/Application Support/bobr`.
     pub fn default_root() -> Option<PathBuf> {
         let absolute = |name: &str| {
             std::env::var_os(name)
                 .map(PathBuf::from)
                 .filter(|path| path.is_absolute())
         };
+        let user = if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ".local/share"
+        };
         absolute("XDG_DATA_HOME")
-            .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
+            .or_else(|| absolute("HOME").map(|home| home.join(user)))
             .map(|data| data.join("bobr"))
     }
 

@@ -244,7 +244,7 @@ fn every_kind_of_value_opens_on_its_tab_and_hex_keys_edit(cx: &mut TestAppContex
     cx.simulate_keystrokes(window, "a b");
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).draft.bytes(), [0xAB, 0x00]));
-    cx.simulate_keystrokes(window, "ctrl-z ctrl-z");
+    cx.simulate_keystrokes(window, "secondary-z secondary-z");
     cx.run_until_parked();
     cx.update(|cx| assert!(!view.read(cx).draft.is_changed()));
 }
