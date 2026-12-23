@@ -380,7 +380,13 @@ create policy mine on bobr_ddl.child for select to bobr_reader using (n > 0);
 create policy writes on bobr_ddl.child as restrictive for insert with check (name <> '');
 create rule keep as on delete to bobr_ddl.child do instead nothing;
 alter table bobr_ddl."Parent" replica identity full;
-create statistics bobr_ddl.together on n, parent from bobr_ddl.child
+create statistics bobr_ddl.together on n, parent from bobr_ddl.child;
+create aggregate bobr_ddl.total (int) (sfunc = int4pl, stype = int, initcond = '0', parallel = safe);
+comment on aggregate bobr_ddl.total(int) is 'sum';
+create aggregate bobr_ddl.last (int) (sfunc = int4larger, stype = int, parallel = safe);
+create foreign table bobr_ddl.far (n int options (column_name 'it''s') not null)
+    server bobr_ddl_server options (table_name 't');
+grant select on bobr_ddl.far to bobr_reader
 "#;
 
 fn split(script: &str) -> Vec<String> {
@@ -437,6 +443,13 @@ fn roles_rights_and_ddl_of_postgresql() {
             run(&worker, session, &statement);
         }
     };
+    for statement in [
+        "drop foreign data wrapper if exists bobr_ddl_wrapper cascade",
+        "create foreign data wrapper bobr_ddl_wrapper",
+        "create server bobr_ddl_server foreign data wrapper bobr_ddl_wrapper",
+    ] {
+        run(&worker, session, statement);
+    }
     build(session);
 
     use ObjectKind::*;
@@ -505,6 +518,9 @@ fn roles_rights_and_ddl_of_postgresql() {
         (DataType, "span"),
         (DataType, "positive"),
         (Schema, "bobr_ddl"),
+        (Procedure, "total"),
+        (Table, "far"),
+        (Procedure, "last"),
     ];
     let script =
         |kind, name| pg::ddl(&worker, session, kind, "bobr_ddl", name, TIMEOUT).expect("ddl");
@@ -518,7 +534,7 @@ fn roles_rights_and_ddl_of_postgresql() {
     // Made again from their DDL, the objects have the same DDL.
     run(&worker, session, "drop schema bobr_ddl cascade");
     // In the order of their dependencies: the trigger of `child` needs `touch`.
-    for at in [14, 9, 10, 11, 12, 13, 0, 7, 1, 8, 2, 3, 4, 5, 6] {
+    for at in [14, 9, 10, 11, 12, 13, 0, 7, 1, 8, 2, 3, 4, 5, 6, 15, 16, 17] {
         for statement in split(&before[at]) {
             run(&worker, session, &statement);
         }
@@ -534,6 +550,7 @@ fn roles_rights_and_ddl_of_postgresql() {
         assert!(before[1].contains(part), "{}", before[1]);
     }
     assert!(before[1].contains("CREATE STATISTICS bobr_ddl.together"));
+    assert!(before[17].contains("PARALLEL = SAFE"), "{}", before[17]);
 
     // A source longer than a preview of a value is still whole.
     let long = "x".repeat(100_000);
@@ -544,6 +561,11 @@ fn roles_rights_and_ddl_of_postgresql() {
     );
     assert!(script(View, "long").contains(&long));
     run(&worker, session, "drop schema bobr_ddl cascade");
+    run(
+        &worker,
+        session,
+        "drop foreign data wrapper bobr_ddl_wrapper cascade",
+    );
     run(&worker, session, "drop role bobr_reader");
     run(&worker, session, "drop role bobr_group");
 }

@@ -46,7 +46,7 @@ fn grants(
 
 /// A table, view or materialized view: rows of `(place, order within it, statement)`.
 fn relation(schema: &str, name: &str, view: bool) -> String {
-    let kinds = if view { "'v', 'm'" } else { "'r', 'p'" };
+    let kinds = if view { "'v', 'm'" } else { "'r', 'p', 'f'" };
     // The relation itself, with its qualified name.
     let t = format!(
         "(select c.*, pg_catalog.format('%I.%I', n.nspname, c.relname) as q \
@@ -56,7 +56,7 @@ fn relation(schema: &str, name: &str, view: bool) -> String {
         literal(name)
     );
     let word = "case t.relkind when 'v' then 'VIEW' when 'm' then 'MATERIALIZED VIEW' \
-                else 'TABLE' end";
+                when 'f' then 'FOREIGN TABLE' else 'TABLE' end";
     let options = "case when t.reloptions is not null then \
                    ' WITH (' || pg_catalog.array_to_string(t.reloptions, ', ') || ')' \
                    else '' end";
@@ -109,6 +109,10 @@ fn relation(schema: &str, name: &str, view: bool) -> String {
              join pg_catalog.pg_namespace cn on cn.oid = co.collnamespace \
              join pg_catalog.pg_type y on y.oid = a.atttypid \
              where co.oid = a.attcollation and a.attcollation <> y.typcollation), '') \
+             || coalesce(' OPTIONS (' || (select pg_catalog.string_agg(pg_catalog.format('%I %L', \
+             pg_catalog.split_part(z.o, '=', 1), pg_catalog.substr(z.o, \
+             pg_catalog.strpos(z.o, '=') + 1)), ', ') \
+             from pg_catalog.unnest(a.attfdwoptions) z(o)) || ')', '') \
              || {identity} \
              || coalesce((select case when a.attgenerated = '' then ' DEFAULT ' || e \
              else ' GENERATED ALWAYS AS (' || e || ')' || \
@@ -135,6 +139,7 @@ fn relation(schema: &str, name: &str, view: bool) -> String {
              where h.inhrelid = t.oid)";
         parts.push(format!(
             "select 2, '', case when t.relpersistence = 'u' then 'CREATE UNLOGGED TABLE ' \
+             when t.relkind = 'f' then 'CREATE FOREIGN TABLE ' \
              else 'CREATE TABLE ' end || t.q \
              || case when t.relispartition then ' PARTITION OF ' || {parents} \
              || coalesce(E' (\\n    ' || {body} || E'\\n)', '') || ' ' \
@@ -143,7 +148,14 @@ fn relation(schema: &str, name: &str, view: bool) -> String {
              || coalesce(' INHERITS (' || {parents} || ')', '') end \
              || case when t.relkind = 'p' then \
              ' PARTITION BY ' || pg_catalog.pg_get_partkeydef(t.oid) else '' end \
-             || {options} || {space} from {t}"
+             || {options} || {space} || coalesce((select ' SERVER ' \
+             || pg_catalog.quote_ident(fs.srvname) || coalesce(' OPTIONS (' \
+             || (select pg_catalog.string_agg(pg_catalog.format('%I %L', \
+             pg_catalog.split_part(z.o, '=', 1), pg_catalog.substr(z.o, \
+             pg_catalog.strpos(z.o, '=') + 1)), ', ') \
+             from pg_catalog.unnest(f.ftoptions) z(o)) || ')', '') \
+             from pg_catalog.pg_foreign_table f join pg_catalog.pg_foreign_server fs \
+             on fs.oid = f.ftserver where f.ftrelid = t.oid), '') from {t}"
         ));
     }
     parts.push(format!(
@@ -259,14 +271,20 @@ fn relation(schema: &str, name: &str, view: bool) -> String {
     parts.join(" union all ")
 }
 
-/// Every overload of a function or procedure.
+/// Every overload of a function, procedure or aggregate. Ordered-set aggregates and those with a
+/// moving mode are left out, so that no script makes something else than what there is.
 fn function(schema: &str, name: &str) -> String {
     let p = format!(
         "(select p.*, pg_catalog.format('%I.%I(%s)', n.nspname, p.proname, \
-         pg_catalog.pg_get_function_identity_arguments(p.oid)) as q, \
-         case p.prokind when 'p' then 'PROCEDURE' else 'FUNCTION' end as word \
+         coalesce(nullif(pg_catalog.pg_get_function_identity_arguments(p.oid), ''), \
+         case p.prokind when 'a' then '*' else '' end)) as q, \
+         case p.prokind when 'p' then 'PROCEDURE' when 'a' then 'AGGREGATE' \
+         else 'FUNCTION' end as word \
          from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace \
-         where n.nspname = {} and p.proname = {}) p",
+         where n.nspname = {} and p.proname = {} and not exists (select 1 \
+         from pg_catalog.pg_aggregate g where g.aggfnoid = p.oid \
+         and (g.aggkind <> 'n' or g.aggmtransfn::oid <> 0 or g.aggsortop <> 0 \
+         or g.aggserialfn::oid <> 0))) p",
         literal(schema),
         literal(name)
     );
@@ -277,20 +295,37 @@ fn function(schema: &str, name: &str) -> String {
              from {p} where p.prokind <> 'a'"
         ),
         format!(
+            "select 1, p.q || '1', pg_catalog.format('CREATE AGGREGATE %s (SFUNC = %s, \
+             STYPE = %s%s%s%s%s%s%s)', p.q, g.aggtransfn::pg_catalog.regproc, \
+             pg_catalog.format_type(g.aggtranstype, null), \
+             ', SSPACE = ' || nullif(g.aggtransspace, 0), \
+             case when g.aggfinalfn::oid <> 0 then ', FINALFUNC = ' \
+             || g.aggfinalfn::pg_catalog.regproc::text end, \
+             case when g.aggfinalextra then ', FINALFUNC_EXTRA' end, \
+             case when g.aggcombinefn::oid <> 0 then ', COMBINEFUNC = ' \
+             || g.aggcombinefn::pg_catalog.regproc::text end, \
+             ', INITCOND = ' || pg_catalog.quote_literal(g.agginitval), \
+             case p.proparallel when 's' then ', PARALLEL = SAFE' \
+             when 'r' then ', PARALLEL = RESTRICTED' else '' end) \
+             from {p} join pg_catalog.pg_aggregate g on g.aggfnoid = p.oid"
+        ),
+        format!(
             "select 1, p.q || '2', pg_catalog.format('COMMENT ON %s %s IS %L', p.word, p.q, \
              d.description) from {p} join pg_catalog.pg_description d on d.objoid = p.oid \
-             and d.classoid = 'pg_catalog.pg_proc'::pg_catalog.regclass where p.prokind <> 'a'"
+             and d.classoid = 'pg_catalog.pg_proc'::pg_catalog.regclass"
         ),
         format!(
             "select 1, p.q || '3', pg_catalog.format('ALTER %s %s OWNER TO %I', p.word, p.q, \
-             pg_catalog.pg_get_userbyid(p.proowner)) from {p} where p.prokind <> 'a'"
+             pg_catalog.pg_get_userbyid(p.proowner)) from {p}"
         ),
+        // Rights on an aggregate are granted as on a function, which `GRANT` takes by the
+        // same name; `*` stands for no arguments only in `AGGREGATE`.
         grants(
             2,
             &p,
-            "p.prokind <> 'a'",
-            "p.word",
-            "p.q",
+            "true",
+            "case p.word when 'PROCEDURE' then 'PROCEDURE' else 'FUNCTION' end",
+            "pg_catalog.replace(p.q, '(*)', '()')",
             "p.proacl",
             "p.proowner",
         ),
@@ -479,7 +514,7 @@ fn script(rows: &[Vec<Value>]) -> Option<String> {
     made.then(|| script.trim_end().to_owned() + "\n")
 }
 
-/// The script of the object called `name` in `schema`: a table, view, sequence, type or every
+/// The script of the object called `name` in `schema`: a table (also a foreign one), view, sequence, type or every
 /// overload of a function. For a schema `name` is the schema itself. The session's search path
 /// is empty while it is read and then put back.
 pub fn ddl(
@@ -515,7 +550,7 @@ pub fn ddl(
     script(&found.rows).ok_or_else(|| {
         Error::new(
             ErrorCode::Database,
-            "No DDL: there is no such object, or it is a foreign table or an aggregate",
+            "No DDL: there is no such object, or it is an aggregate of a kind which is not repeated",
         )
     })
 }
