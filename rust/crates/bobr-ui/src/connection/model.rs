@@ -24,7 +24,7 @@ use bobr_core::Error;
 use bobr_core::credentials::{Kept, Secret, SecretStore, Vault};
 use bobr_core::profiles::{Profile, Profiles, Scope};
 use bobr_providers::pg;
-use bobr_workspace::behavior::behavior;
+use bobr_workspace::behavior::{Behavior, behavior, connection_types};
 
 use crate::connection::Profile as Target;
 use crate::connection::network::{Network, SOCKS, SSH};
@@ -52,6 +52,23 @@ const NETWORK: &[(&str, &str)] = &[
 ];
 /// Secrets of the network handlers, which the credential store keeps under these names.
 pub const NETWORK_SECRETS: [&str; 2] = ["ssh.password", "proxy.password"];
+/// The values of the connection tab after their `behavior.` prefix. All are empty for a new
+/// connection, which then behaves as its type says.
+pub const BEHAVIOR: [&str; 13] = [
+    "behavior.type",
+    "behavior.read-only",
+    "behavior.autocommit",
+    "behavior.defaultSchema",
+    "behavior.query",
+    "behavior.ignoreErrors",
+    "behavior.keepAlive",
+    "behavior.closeIdle",
+    "behavior.command.BEFORE_CONNECT",
+    "behavior.command.AFTER_CONNECT",
+    "behavior.command.BEFORE_DISCONNECT",
+    "behavior.command.AFTER_DISCONNECT",
+    "behavior.commandWait",
+];
 /// Driver properties of the user, one `name=value` a line.
 pub const PROPERTIES: &str = "properties";
 /// The prefix of a driver property in the profile file.
@@ -98,6 +115,56 @@ fn properties(text: &str) -> Result<Vec<(String, String)>, Error> {
         .collect()
 }
 
+/// The behaviour values as a profile of a `data-sources.json` holds them.
+fn configured(values: &BTreeMap<String, String>) -> (bool, Map<String, Value>) {
+    let given = |key: &str| values.get(key).filter(|value| !value.is_empty());
+    let mut configuration = Map::new();
+    let mut bootstrap = Map::new();
+    for key in ["type", "keepAlive", "closeIdle"] {
+        if let Some(value) = given(&format!("behavior.{key}")) {
+            configuration.insert(key.to_owned(), value.clone().into());
+        }
+    }
+    for key in ["autocommit", "defaultSchema", "ignoreErrors"] {
+        if let Some(value) = given(&format!("behavior.{key}")) {
+            bootstrap.insert(key.to_owned(), value.clone().into());
+        }
+    }
+    if let Some(queries) = given("behavior.query") {
+        let lines = queries.lines().filter(|line| !line.trim().is_empty());
+        bootstrap.insert("query".to_owned(), lines.collect::<Vec<_>>().into());
+    }
+    configuration.insert("bootstrap".to_owned(), bootstrap.into());
+    let wait = given("behavior.commandWait").is_some_and(|v| v == "true");
+    let mut events = Map::new();
+    for key in BEHAVIOR {
+        let Some(event) = key.strip_prefix("behavior.command.") else {
+            continue;
+        };
+        if let Some(command) = given(key) {
+            // what a command started while connecting lives as long as the connection
+            events.insert(
+                event.to_owned(),
+                json!({"enabled": true, "command": command, "wait-process": wait,
+                    "wait-process-timeout": -1,
+                    "terminate-at-disconnect": event.ends_with("_CONNECT")}),
+            );
+        }
+    }
+    configuration.insert("events".to_owned(), events.into());
+    let read_only = given("behavior.read-only").is_some_and(|v| v == "true");
+    (read_only, configuration)
+}
+
+/// How a connection of the wizard behaves. It has the system types only.
+fn behaves(values: &BTreeMap<String, String>) -> Behavior {
+    let (read_only, configuration) = configured(values);
+    behavior(
+        &json!({"read-only": read_only, "configuration": configuration}),
+        &connection_types(&Value::Null),
+    )
+}
+
 /// The form of PostgreSQL does not know the other values.
 fn form_values(values: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let form = pg::form();
@@ -132,7 +199,12 @@ pub fn merge(root: &Path, state: &mut Value) {
         let mut configuration = Map::new();
         let mut properties = Map::new();
         let mut network = BTreeMap::new();
+        let (read_only, behaviour) = configured(&profile.settings);
+        configuration.extend(behaviour);
         for (key, value) in &profile.settings {
+            if key.starts_with("behavior.") {
+                continue;
+            }
             if key.starts_with("ssh.") || key.starts_with("proxy.") {
                 network.insert(key.clone(), value.clone());
                 continue;
@@ -154,6 +226,7 @@ pub fn merge(root: &Path, state: &mut Value) {
             "provider": profile.provider,
             "driver": profile.driver,
             "folder": profile.folder,
+            "read-only": read_only,
             "configuration": configuration,
         });
     }
@@ -207,6 +280,7 @@ impl Saved {
             .chain(NETWORK.iter().copied())
             .chain(NETWORK_SECRETS.map(|name| (name, "")))
             .chain([(PROPERTIES, "")])
+            .chain(BEHAVIOR.map(|name| (name, "")))
             .map(|(id, default)| (id.to_owned(), default.to_owned()))
             .collect();
         let Some(id) = id else {
@@ -285,8 +359,8 @@ impl Saved {
                 None => profiles.reset(Scope::Connection(&id), field.id),
             }
         }
-        for (key, _) in NETWORK {
-            match draft.values.get(*key).filter(|v| !v.is_empty()) {
+        for key in NETWORK.iter().map(|(key, _)| *key).chain(BEHAVIOR) {
+            match draft.values.get(key).filter(|v| !v.is_empty()) {
                 Some(value) => profiles.set(Scope::Connection(&id), key, value)?,
                 None => profiles.reset(Scope::Connection(&id), key),
             }
@@ -366,8 +440,7 @@ impl Saved {
             driver: draft.driver.clone(),
             settings,
             network,
-            // a connection under test is a development one
-            behavior: behavior(&Value::Null, &Default::default()),
+            behavior: behaves(&draft.values),
         };
         Ok((target, typed.or_else(saved)))
     }
@@ -398,7 +471,7 @@ impl Saved {
                 driver: profile.driver.clone(),
                 settings,
                 network: Network::read(&json!({ "handlers": handlers(&draft.values) })),
-                behavior: behavior(&Value::Null, &Default::default()),
+                behavior: behaves(&draft.values),
             })
         });
         targets.collect()

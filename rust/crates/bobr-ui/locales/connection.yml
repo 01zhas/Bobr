@@ -170,3 +170,66 @@ import.scripts:
 import.passwords:
   en: "Passwords saved"
   ru: "Паролей сохранено"
+connection.tab.behavior:
+  en: "Connection"
+  ru: "Подключение"
+connection.field.behavior.type:
+  en: "Connection type"
+  ru: "Тип подключения"
+connection.type.dev:
+  en: "Development"
+  ru: "Разработка"
+connection.type.test:
+  en: "Test"
+  ru: "Тестирование"
+connection.type.prod:
+  en: "Production"
+  ru: "Продакшн"
+connection.read_only:
+  en: "Read-only connection"
+  ru: "Подключение только для чтения"
+connection.field.behavior.autocommit:
+  en: "Auto-commit"
+  ru: "Auto-commit"
+connection.autocommit.true:
+  en: "On"
+  ru: "Включён"
+connection.autocommit.false:
+  en: "Off"
+  ru: "Выключен"
+connection.field.behavior.defaultSchema:
+  en: "Default schema"
+  ru: "Схема по умолчанию"
+connection.field.behavior.keepAlive:
+  en: "Keep-alive, seconds"
+  ru: "Keep-alive, секунды"
+connection.field.behavior.closeIdle:
+  en: "Close when idle, seconds"
+  ru: "Закрыть при простое, секунды"
+connection.queries_hint:
+  en: "Statements to run after connecting, one a line"
+  ru: "Запросы после подключения, по одному в строке"
+connection.ignore_errors:
+  en: "Go on when one of them fails"
+  ru: "Продолжать, если запрос не выполнился"
+connection.tab.commands:
+  en: "Commands"
+  ru: "Команды"
+connection.commands_hint:
+  en: "Run without a shell. ${host}, ${port}, ${database}, ${user} and ${datasource} are replaced."
+  ru: "Запускаются без оболочки. Подставляются ${host}, ${port}, ${database}, ${user} и ${datasource}."
+connection.field.behavior.command.BEFORE_CONNECT:
+  en: "Before connect"
+  ru: "Перед подключением"
+connection.field.behavior.command.AFTER_CONNECT:
+  en: "After connect"
+  ru: "После подключения"
+connection.field.behavior.command.BEFORE_DISCONNECT:
+  en: "Before disconnect"
+  ru: "Перед отключением"
+connection.field.behavior.command.AFTER_DISCONNECT:
+  en: "After disconnect"
+  ru: "После отключения"
+connection.command_wait:
+  en: "Wait until each command ends"
+  ru: "Ждать завершения каждой команды"

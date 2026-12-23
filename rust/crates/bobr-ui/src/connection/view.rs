@@ -43,11 +43,26 @@ use crate::i18n::tr;
 /// Tries to connect. It may block. [`tester`] does it with the JDBC worker.
 pub type Tester = Arc<dyn Fn(Profile, Option<Password>) -> Result<(), Refusal> + Send + Sync>;
 
-const TABS: [&str; 4] = [
+const TABS: [&str; 6] = [
     "connection.tab.main",
     "connection.tab.ssh",
     "connection.tab.proxy",
     "connection.tab.properties",
+    "connection.tab.behavior",
+    "connection.tab.commands",
+];
+/// The commands of the connection events, in the order they run.
+const COMMAND_FIELDS: &[&str] = &[
+    "behavior.command.BEFORE_CONNECT",
+    "behavior.command.AFTER_CONNECT",
+    "behavior.command.BEFORE_DISCONNECT",
+    "behavior.command.AFTER_DISCONNECT",
+];
+/// The text fields of the connection tab.
+const BEHAVIOR_FIELDS: &[&str] = &[
+    "behavior.defaultSchema",
+    "behavior.keepAlive",
+    "behavior.closeIdle",
 ];
 /// The `authType` values of the SSH handler of DBeaver.
 const AUTH_TYPES: &[&str] = &["PASSWORD", "PUBLIC_KEY", "AGENT"];
@@ -93,6 +108,8 @@ pub struct Wizard {
     others: BTreeMap<&'static str, Entity<InputState>>,
     /// The driver properties, one `name=value` a line.
     properties: Entity<TextareaState>,
+    /// The bootstrap statements, one a line.
+    queries: Entity<TextareaState>,
     tab: usize,
     /// An unknown SSH server key which the last test met.
     host_key: Option<Box<Offer>>,
@@ -206,7 +223,12 @@ impl Wizard {
             .collect();
         let jar = input("", false, tr("connection.jar_path"));
         let mut others = BTreeMap::new();
-        for &key in SSH_FIELDS.iter().chain(PROXY_FIELDS) {
+        for &key in SSH_FIELDS
+            .iter()
+            .chain(PROXY_FIELDS)
+            .chain(BEHAVIOR_FIELDS)
+            .chain(COMMAND_FIELDS)
+        {
             let secret = NETWORK_SECRETS.contains(&key);
             let value = draft.values.get(key).map_or("", String::as_str);
             let hint = if secret && draft.id.is_some() {
@@ -223,6 +245,12 @@ impl Wizard {
                 .placeholder("name=value")
                 .default_value(text)
         });
+        let text = draft.values.get("behavior.query").cloned();
+        let queries = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(4)
+                .default_value(text.unwrap_or_default())
+        });
         Self {
             connections,
             draft,
@@ -231,6 +259,7 @@ impl Wizard {
             jar,
             others,
             properties,
+            queries,
             tab: 0,
             host_key: None,
             java,
@@ -251,6 +280,8 @@ impl Wizard {
         }
         let text = self.properties.read(cx).value().to_string();
         values.insert(PROPERTIES.to_owned(), text);
+        let text = self.queries.read(cx).value().to_string();
+        values.insert("behavior.query".to_owned(), text);
         for (field, input) in pg::form().iter().zip(&self.fields) {
             let value = match input {
                 Some(input) => input.read(cx).value().to_string(),
@@ -400,6 +431,18 @@ impl Wizard {
     }
 
     fn network_tab(&self, cx: &Context<Self>) -> gpui_kit::Div {
+        if self.tab == 4 {
+            return self.behavior_tab(cx);
+        }
+        if self.tab == 5 {
+            let mut form = v_flex()
+                .gap_2()
+                .child(div().text_xs().child(tr("connection.commands_hint")));
+            for &key in COMMAND_FIELDS {
+                form = form.child(self.text_row(key));
+            }
+            return form.child(self.check("behavior.commandWait", "connection.command_wait", cx));
+        }
         if self.tab == 3 {
             return v_flex()
                 .gap_2()
@@ -421,6 +464,26 @@ impl Wizard {
             form = form.child(self.text_row(key));
         }
         form
+    }
+
+    fn behavior_tab(&self, cx: &Context<Self>) -> gpui_kit::Div {
+        let mut form = v_flex()
+            .gap_2()
+            .child(Self::row(
+                label("behavior.type"),
+                self.choice("behavior.type", &["dev", "test", "prod"], true, cx),
+            ))
+            .child(self.check("behavior.read-only", "connection.read_only", cx))
+            .child(Self::row(
+                label("behavior.autocommit"),
+                self.choice("behavior.autocommit", &["true", "false"], true, cx),
+            ));
+        for &key in BEHAVIOR_FIELDS {
+            form = form.child(self.text_row(key));
+        }
+        form.child(div().text_xs().child(tr("connection.queries_hint")))
+            .child(Textarea::new(&self.queries).h(px(100.)))
+            .child(self.check("behavior.ignoreErrors", "connection.ignore_errors", cx))
     }
 
     fn remove(&mut self, cx: &mut Context<Self>) {
@@ -452,6 +515,12 @@ impl Wizard {
         let name = move |value: &str| match value {
             "" => tr("connection.default"),
             "PASSWORD" | "PUBLIC_KEY" | "AGENT" => tr(&format!("connection.auth.{value}")),
+            "dev" | "test" | "prod" if id == "behavior.type" => {
+                tr(&format!("connection.type.{value}"))
+            }
+            "true" | "false" if id == "behavior.autocommit" => {
+                tr(&format!("connection.autocommit.{value}"))
+            }
             _ => value.to_owned(),
         };
         let label = name(&current);

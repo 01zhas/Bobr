@@ -412,3 +412,40 @@ fn a_live_connection_gives_the_window_its_proposals(cx: &mut TestAppContext) {
     cx.run_until_parked();
     fs::remove_dir_all(root).expect("clean");
 }
+
+#[test]
+fn the_behaviour_of_a_connection_is_saved_and_reaches_the_state() {
+    let root = root("behaviour");
+    let mut connections = Saved::open(&root, Box::new(Store::default())).expect("open");
+    let mut draft = connections.draft(None, "General").expect("draft");
+    for (key, value) in [
+        ("behavior.type", "prod"),
+        ("behavior.read-only", "true"),
+        ("behavior.autocommit", "true"),
+        ("behavior.defaultSchema", "app"),
+        ("behavior.query", "set a.b = 1\n\nset a.c = 2"),
+        ("behavior.keepAlive", "60"),
+        ("behavior.command.AFTER_CONNECT", "notify ${datasource}"),
+    ] {
+        draft.values.insert(key.into(), value.into());
+    }
+    let (id, _) = connections.save(&draft).expect("save");
+    let reopened = Saved::open(&root, Box::new(Store::default())).expect("open");
+    let shown = reopened.draft(Some(&id), "").expect("draft");
+    assert_eq!(shown.values["behavior.defaultSchema"], "app");
+
+    let mut state = serde_json::Value::Null;
+    merge(&root, &mut state);
+    let profile = &connection::profiles(&state)[0];
+    let behaviour = &profile.behavior;
+    assert_eq!(behaviour.kind.id, "prod");
+    assert!(behaviour.read_only && behaviour.auto_commit);
+    assert_eq!(behaviour.default_schema.as_deref(), Some("app"));
+    assert_eq!(behaviour.init_queries, ["set a.b = 1", "set a.c = 2"]);
+    assert_eq!(behaviour.keep_alive, Some(60));
+    let command = &behaviour.commands[0];
+    assert_eq!(command.command, "notify ${datasource}");
+    assert!(command.terminate_at_disconnect && !command.wait);
+    // nothing of it is taken for a property of the driver
+    assert!(profile.settings.properties.is_empty());
+}
