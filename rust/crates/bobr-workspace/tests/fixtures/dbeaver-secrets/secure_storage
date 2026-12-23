@@ -1,0 +1,9 @@
+#Equinox secure storage version 1.0
+#Wed Dec 23 03:41:04 UTC 2026
+/dbeaver/global/network-profile/jump=org.eclipse.equinox.security.noModule\tkO3GNvx2tUj0soj31Bdk/A\=\=;lyXuNwVvSxs\=,TZ8yD5KvZ25N4inKEi87Aj3VKTAv/xqX4HPS28xNucgsJ0of8QFNr6cNsVfJrHb91lmcz/ALcymwbXjlxJCS44twiVMQkRB86dADUZcxyLzFrhiotK0vgHUEAYAe0d+ZlYp/1Ju5fPZb4M2B6g/0lAuR4aP0yShW5KC2qTm0sadt3io4bHaBRO6jq9z0XS/bBXFglut760LFsyGhLlIvE+VYrwDN1jX6SPBzBXC+itP4R8sebtPG5tWtK1Cv6OeR
+/dbeaver/values/empty=org.eclipse.equinox.security.noModule\tvt1nMrFJLzl/fcpM7B/RcQ\=\=;dltwMaDTHrU\=,45/+GdpNQMuXL590+PpkMQ\=\=
+/dbeaver/values/plain=\t,bm90LWVuY3J5cHRlZA\=\=
+/dbeaver/values/\u043A\u043B\u044E\u0447\=\u0438\ \u043F\u0440\u043E\u0431\u0435\u043B=org.eclipse.equinox.security.noModule\tweHkXvXbMOAX+4LtA+muqg\=\=;8anS0wFr+Wg\=,R0JP79v06jyBoctPd8z9QQ\=\=
+org.eclipse.equinox.security.preferences.cipher=PBEWithHmacSHA512AndAES_256
+org.eclipse.equinox.security.preferences.keyFactory=PBEWithHmacSHA512AndAES_256
+org.eclipse.equinox.security.preferences.version=1

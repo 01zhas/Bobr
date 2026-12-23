@@ -1,5 +1,5 @@
 //! Reads a DBeaver workspace. Nothing here opens a file for writing, and nothing reads
-//! `credentials-config.json` or the secure storage.
+//! `credentials-config.json` or the secure storage: that is [`crate::secrets`].
 //!
 //! The formats are those of the contract recorded in BOBR-67.
 

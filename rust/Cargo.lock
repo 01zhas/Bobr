@@ -342,6 +342,7 @@ dependencies = [
  "bobr-core",
  "keyring-core",
  "windows-native-keyring-store",
+ "zbus",
  "zbus-secret-service-keyring-store",
 ]
 
@@ -429,9 +430,14 @@ dependencies = [
 name = "bobr-workspace"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "base64",
  "bobr-core",
+ "cbc",
+ "pbkdf2",
  "roxmltree",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

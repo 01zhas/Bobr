@@ -3,8 +3,17 @@
 //!
 //! Errors of the library are dropped on purpose: some of them carry the stored bytes.
 //! The calls may block while the system asks the user to unlock the store, so they belong to a job.
+//!
+//! On a KDE session without Secret Service the store is KWallet. [`dbeaver_master_passwords`]
+//! finds what DBeaver encrypts its secure storage with.
+
+mod dbeaver;
+#[cfg(target_os = "linux")]
+pub mod kwallet;
 
 use std::sync::Arc;
+
+pub use dbeaver::dbeaver_master_passwords;
 
 use bobr_core::credentials::{NoStore, Secret, SecretStore, StoreUnavailable};
 use keyring_core::{CredentialStore, Entry, Error};
@@ -14,10 +23,14 @@ const SERVICE: &str = "Bobr";
 /// The store of this system, or [`NoStore`] when it cannot be opened: then every password is
 /// asked again.
 pub fn system_store() -> Box<dyn SecretStore> {
-    match open() {
-        Some(store) => Box::new(SystemStore(store)),
-        None => Box::new(NoStore),
+    if let Some(store) = open() {
+        return Box::new(SystemStore(store));
     }
+    #[cfg(target_os = "linux")]
+    if let Some(store) = kwallet::session_store() {
+        return Box::new(store);
+    }
+    Box::new(NoStore)
 }
 
 #[cfg(target_os = "linux")]

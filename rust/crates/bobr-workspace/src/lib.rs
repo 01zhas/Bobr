@@ -2,10 +2,12 @@
 //!
 //! [`legacy`] reads a DBeaver workspace without writing anything into it. [`Store`] keeps the
 //! client's own copy in another directory: what was imported, script files, the open tabs and the
-//! buffers which were not saved. Secure storage is never opened.
+//! buffers which were not saved. [`secrets`] reads the passwords DBeaver saved, and only when the
+//! user asks to take them over.
 
 mod files;
 pub mod legacy;
+pub mod secrets;
 mod store;
 
 pub use files::{Buffer, Stamp, write_atomic};

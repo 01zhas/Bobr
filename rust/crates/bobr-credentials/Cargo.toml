@@ -12,6 +12,7 @@ bobr-core = { path = "../bobr-core" }
 keyring-core = "1.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]

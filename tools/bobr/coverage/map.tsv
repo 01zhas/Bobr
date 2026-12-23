@@ -110,7 +110,7 @@ bundle	org.jkiss.dbeaver.model.lsm	core	BOBR-78,BOBR-85,BOBR-92,BOBR-190	rust/cr
 bundle	org.jkiss.dbeaver.model.lsp	core	BOBR-85,BOBR-92,BOBR-122,BOBR-212		java
 bundle	org.jkiss.dbeaver.model.nio	core	BOBR-84,BOBR-193		java
 bundle	org.jkiss.dbeaver.model.rcp	infra	BOBR-76,BOBR-105,BOBR-143		java
-bundle	org.jkiss.dbeaver.model.security	core	BOBR-83,BOBR-100,BOBR-191	rust/crates/bobr-core/tests/profiles.rs	partial
+bundle	org.jkiss.dbeaver.model.security	core	BOBR-83,BOBR-100,BOBR-191	rust/crates/bobr-core/tests/profiles.rs,rust/crates/bobr-credentials/tests/kwallet.rs,rust/crates/bobr-workspace/tests/secrets.rs	rust
 bundle	org.jkiss.dbeaver.model.sm	core	BOBR-77,BOBR-194		excluded
 bundle	org.jkiss.dbeaver.model.sql	core	BOBR-78,BOBR-85,BOBR-89,BOBR-91,BOBR-92,BOBR-108,BOBR-211	rust/crates/bobr-sql/tests/java_parity.rs,rust/crates/bobr-sql/tests/completion.rs,rust/crates/bobr-sql/tests/script.rs	partial
 bundle	org.jkiss.dbeaver.model.sql.jdbc	jdbc	BOBR-82,BOBR-85,BOBR-98,BOBR-110,BOBR-211		java
@@ -211,7 +211,7 @@ test	org.jkiss.dbeaver.model.datadam.test	test	BOBR-136		java
 test	org.jkiss.dbeaver.model.lsm.test	test	BOBR-85		java
 test	org.jkiss.dbeaver.model.navigator.test	test	BOBR-80,BOBR-103		java
 test	org.jkiss.dbeaver.model.net.test	test	BOBR-100		java
-test	org.jkiss.dbeaver.model.security.test	test	BOBR-83,BOBR-191		java
+test	org.jkiss.dbeaver.model.security.test	test	BOBR-83,BOBR-191	rust/crates/bobr-credentials/tests/dbeaver.rs,rust/crates/bobr-credentials/tests/kwallet.rs	rust
 test	org.jkiss.dbeaver.model.sql.test	test	BOBR-78,BOBR-85,BOBR-91,BOBR-92		java
 test	org.jkiss.dbeaver.model.test	test	BOBR-77,BOBR-80		java
 test	org.jkiss.dbeaver.net.ssh.jsch.test	test	BOBR-100,BOBR-189		java
