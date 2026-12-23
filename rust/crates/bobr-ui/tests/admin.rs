@@ -19,6 +19,10 @@ struct Fake {
 }
 
 impl Source for Fake {
+    fn explain(&self, target: &ServerSession) -> Result<Vec<String>, Error> {
+        Ok(vec![format!("Result of {}", target.pid)])
+    }
+
     fn load(&self) -> Result<(Vec<ServerSession>, Vec<Lock>), Error> {
         *self.loads.lock().unwrap() += 1;
         Ok((self.sessions.lock().unwrap().clone(), Vec::new()))
@@ -118,6 +122,61 @@ fn the_selection_stays_with_its_session_and_is_not_passed_on(cx: &mut TestAppCon
     assert_eq!(view.read_with(cx, |view, _| view.selected().cloned()), None);
     view.update(cx, |view, cx| view.ask(Stop::Terminate, cx));
     assert!(view.read_with(cx, |view, _| view.asked().is_none()));
+}
+
+#[gpui_kit::test]
+fn sessions_are_filtered_and_read_as_often_as_chosen(cx: &mut TestAppContext) {
+    let source = Arc::new(Fake::default());
+    let idle = ServerSession {
+        state: "idle".into(),
+        ..session("1", "a", "ann")
+    };
+    *source.sessions.lock().unwrap() = vec![idle, session("2", "b", "Bob")];
+    let (window, view) = open(cx, &source, None);
+    let shown = |cx: &mut TestAppContext| {
+        view.read_with(cx, |view, _| {
+            view.shown()
+                .iter()
+                .map(|found| found.pid.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    view.update(cx, |view, cx| view.toggle_idle(cx));
+    assert_eq!(shown(cx), ["2"]);
+    // the first row is now the second session
+    view.update(cx, |view, cx| view.select(0, cx));
+    assert_eq!(
+        view.read_with(cx, |view, _| view.selected().map(|found| found.pid.clone())),
+        Some("2".to_owned())
+    );
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.explain(window, cx));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |view, _| view.plan().to_vec()),
+        ["Result of 2"]
+    );
+    view.update(cx, |view, cx| view.toggle_idle(cx));
+    assert_eq!(shown(cx), ["1", "2"]);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.filter("ANN", window, cx));
+    })
+    .unwrap();
+    assert_eq!(shown(cx), ["1"]);
+    // a hidden session cannot be stopped by mistake
+    assert_eq!(view.read_with(cx, |view, _| view.selected().cloned()), None);
+
+    // 5 seconds, then 10, 30, 60 and by hand
+    for _ in 0..4 {
+        view.update(cx, |view, cx| view.next_interval(cx));
+    }
+    cx.run_until_parked();
+    let loads = *source.loads.lock().unwrap();
+    later(cx);
+    later(cx);
+    assert_eq!(*source.loads.lock().unwrap(), loads);
 }
 
 #[gpui_kit::test]

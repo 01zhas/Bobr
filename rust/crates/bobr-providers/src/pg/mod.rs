@@ -14,7 +14,7 @@ mod rows;
 mod server_ddl;
 mod sql;
 
-pub use admin::{Lock, ServerSession, Stop, locks, sessions, stop};
+pub use admin::{Lock, ServerSession, Stop, database, locks, sessions, stop};
 pub use ddl::ddl;
 pub use form::{Field, FieldKind, form, prefer, settings};
 pub use navigator::{KINDS, children, load, within};

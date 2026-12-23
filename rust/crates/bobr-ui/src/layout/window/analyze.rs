@@ -77,42 +77,6 @@ fn run(reserved: &Reserved, sql: &str) -> (Result<pg::Plan, String>, u64) {
     (plan, connection.operation)
 }
 
-/// The tree as lines: a node below its parent, indented, with what the server says about it.
-fn lines(plan: &pg::Plan) -> Vec<String> {
-    fn add(node: &pg::Node, depth: usize, lines: &mut Vec<String>) {
-        let property = |name: &str| {
-            let found = node.properties.iter().find(|(key, _)| key == name);
-            found.map(|(_, value)| value.as_str())
-        };
-        let mut label = "  ".repeat(depth) + &node.kind;
-        if let Some(relation) = property("Relation Name") {
-            label = format!("{label} on {relation}");
-        }
-        let rest: Vec<String> = node
-            .properties
-            .iter()
-            .filter(|(key, value)| {
-                !["Relation Name", "Parent Relationship"].contains(&key.as_str())
-                    && value != "false"
-                    && value != "0"
-            })
-            .map(|(key, value)| format!("{key}: {value}"))
-            .collect();
-        lines.push(format!("{label}  ({})", rest.join("; ")));
-        for child in &node.children {
-            add(child, depth + 1, lines);
-        }
-    }
-    let mut found = Vec::new();
-    add(&plan.root, 0, &mut found);
-    found.extend(
-        plan.summary
-            .iter()
-            .map(|(key, value)| format!("{key}: {value}")),
-    );
-    found
-}
-
 impl MainWindow {
     pub(super) fn explain_analyze(
         &mut self,
@@ -169,7 +133,7 @@ impl MainWindow {
             _ = this.update_in(cx, |this, window, cx| {
                 this.release(generation, operation, cx);
                 match plan {
-                    Ok(plan) => show(lines(&plan), window, cx),
+                    Ok(plan) => show(plan.lines(), window, cx),
                     Err(message) => this.report(message, window, cx),
                 }
             });

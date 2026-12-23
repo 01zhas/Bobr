@@ -8,7 +8,7 @@ mod view;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bobr_core::Error;
+use bobr_core::{Error, ErrorCode};
 use bobr_jdbc::supervisor::{Session, Supervisor};
 use bobr_providers::pg::agent::{self, AgentJob, JobChange};
 use bobr_providers::pg::{self, Lock, ServerSession, Stop};
@@ -23,6 +23,11 @@ pub trait Source: Send + Sync + 'static {
     fn load(&self) -> Result<(Vec<ServerSession>, Vec<Lock>), Error>;
 
     fn stop(&self, how: Stop, target: &ServerSession) -> Result<(), Error>;
+
+    /// The plan of the statement of `target`, as lines. The statement does not run.
+    fn explain(&self, _: &ServerSession) -> Result<Vec<String>, Error> {
+        Ok(Vec::new())
+    }
 
     /// The jobs of pgAgent.
     fn jobs(&self) -> Result<Vec<AgentJob>, Error> {
@@ -56,6 +61,25 @@ impl Source for PgAdmin {
 
     fn stop(&self, how: Stop, target: &ServerSession) -> Result<(), Error> {
         pg::stop(&self.worker, self.session, how, target, TIMEOUT)
+    }
+
+    fn explain(&self, target: &ServerSession) -> Result<Vec<String>, Error> {
+        // a table of the same name in another database would give a wrong plan
+        if pg::database(&self.worker, self.session, TIMEOUT)? != target.database {
+            return Err(Error::new(
+                ErrorCode::InvalidArgument,
+                "The session works in another database",
+            ));
+        }
+        let plan = pg::explain(
+            &self.worker,
+            self.session,
+            &target.query,
+            false,
+            true,
+            TIMEOUT,
+        )?;
+        Ok(plan.lines())
     }
 
     fn jobs(&self) -> Result<Vec<AgentJob>, Error> {

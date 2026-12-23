@@ -7,7 +7,7 @@ use bobr_providers::pg::agent::{AgentJob, JobChange, NewJob};
 use bobr_providers::pg::{Lock, ServerSession, Stop};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, panel_handle, register_panel};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
@@ -23,7 +23,8 @@ use crate::i18n::tr;
 /// Written into the layout file. A restored tab is empty: there is no connection yet.
 pub const PANEL: &str = "sessions";
 
-const INTERVAL: Duration = Duration::from_secs(5);
+/// The seconds between two reads which the user can choose; 0 reads only on demand.
+const INTERVALS: [u64; 6] = [5, 10, 30, 60, 0, 1];
 
 pub(crate) fn register(cx: &mut App) {
     register_panel(cx, PANEL, |_, _, cx| {
@@ -194,6 +195,11 @@ fn lock_row(lock: &Lock, sessions: &[ServerSession]) -> Vec<String> {
     ]
 }
 
+/// Whether the row has the text of the filter, which is in small letters.
+fn found(row: &[String], filter: &str) -> bool {
+    filter.is_empty() || row.iter().any(|cell| cell.to_lowercase().contains(filter))
+}
+
 /// What is told apart from one read to the next: a process number is given out again.
 fn identity(session: &ServerSession) -> (&str, &str) {
     (&session.pid, &session.started)
@@ -224,6 +230,14 @@ pub struct AdminView {
     /// A job which waits for the user to confirm that it is to be deleted.
     deleting: Option<AgentJob>,
     selected: Option<(String, String)>,
+    /// The place in `sessions` of each shown row.
+    shown: Vec<usize>,
+    filter: Entity<InputState>,
+    hide_idle: bool,
+    /// The place of the chosen time in `INTERVALS`.
+    interval: usize,
+    /// The plan of the statement of the selected session.
+    plan: Vec<String>,
     /// A stop which waits for the user to confirm it.
     asked: Option<(Stop, ServerSession)>,
     message: Option<String>,
@@ -263,6 +277,12 @@ impl AdminView {
                 }
             }),
         ];
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(tr("admin.filter")));
+        subscriptions.push(cx.subscribe(&filter, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::Change = event {
+                this.refill(cx);
+            }
+        }));
         if let Some(generation) = generation {
             let connections = connection::global(cx);
             subscriptions.push(cx.subscribe(
@@ -288,6 +308,11 @@ impl AdminView {
             job_form: None,
             deleting: None,
             selected: None,
+            shown: Vec::new(),
+            filter,
+            hide_idle: false,
+            interval: 0,
+            plan: Vec::new(),
             asked: None,
             message: None,
             stopping: false,
@@ -496,11 +521,75 @@ impl AdminView {
     }
 
     pub fn select(&mut self, row: usize, cx: &mut Context<Self>) {
-        self.selected = self.sessions.get(row).map(|found| {
+        let found = self.shown.get(row).and_then(|at| self.sessions.get(*at));
+        let selected = found.map(|found| {
             let (pid, started) = identity(found);
             (pid.to_owned(), started.to_owned())
         });
+        if selected != self.selected {
+            self.plan.clear();
+        }
+        self.selected = selected;
         cx.notify();
+    }
+
+    /// The sessions of the shown rows.
+    pub fn shown(&self) -> Vec<&ServerSession> {
+        self.shown.iter().map(|at| &self.sessions[*at]).collect()
+    }
+
+    pub fn filter(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter
+            .update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        self.refill(cx);
+    }
+
+    pub fn toggle_idle(&mut self, cx: &mut Context<Self>) {
+        self.hide_idle = !self.hide_idle;
+        self.refill(cx);
+    }
+
+    /// Takes the next of the times between two reads.
+    pub fn next_interval(&mut self, cx: &mut Context<Self>) {
+        self.interval = (self.interval + 1) % INTERVALS.len();
+        self.poll(cx);
+        cx.notify();
+    }
+
+    pub fn plan(&self) -> &[String] {
+        &self.plan
+    }
+
+    /// Reads the plan of the statement of the selected session.
+    pub fn explain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(source), Some(target)) = (self.source.clone(), self.selected().cloned()) else {
+            return;
+        };
+        self.message = None;
+        self.plan.clear();
+        let asked = self.selected.clone();
+        let run = cx.background_spawn(async move { source.explain(&target) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = run.await;
+            _ = this.update(cx, |this, cx| {
+                // the answer of a session which is no longer chosen is dropped
+                if this.selected != asked || this.source.is_none() {
+                    return;
+                }
+                match result {
+                    Ok(plan) => this.plan = plan,
+                    Err(error) => this.message = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn refill(&mut self, cx: &mut Context<Self>) {
+        let sessions = std::mem::take(&mut self.sessions);
+        let locks = std::mem::take(&mut self.locks);
+        self.fill(sessions, locks, cx);
     }
 
     fn disconnected(&mut self, cx: &mut Context<Self>) {
@@ -517,19 +606,34 @@ impl AdminView {
     }
 
     fn fill(&mut self, sessions: Vec<ServerSession>, locks: Vec<Lock>, cx: &mut Context<Self>) {
-        let session_rows = sessions.iter().map(session_row).collect();
-        let lock_rows = locks.iter().map(|lock| lock_row(lock, &sessions)).collect();
+        let filter = self.filter.read(cx).value().to_lowercase();
+        let mut shown = Vec::new();
+        let mut session_rows = Vec::new();
+        for (at, session) in sessions.iter().enumerate() {
+            let row = session_row(session);
+            if !(self.hide_idle && session.state.starts_with("idle")) && found(&row, &filter) {
+                shown.push(at);
+                session_rows.push(row);
+            }
+        }
+        let lock_rows = locks
+            .iter()
+            .map(|lock| lock_row(lock, &sessions))
+            .filter(|row| found(row, &filter))
+            .collect();
         self.sessions = sessions;
         self.locks = locks;
-        // a selected session which is gone is forgotten, not replaced by its neighbor
-        if self.selected().is_none() {
-            self.selected = None;
-        }
+        self.shown = shown;
         let at = self.selected.as_ref().and_then(|selected| {
-            self.sessions
+            self.shown
                 .iter()
-                .position(|found| identity(found) == (&selected.0, &selected.1))
+                .position(|at| identity(&self.sessions[*at]) == (&selected.0, &selected.1))
         });
+        // a selected session which is gone or hidden is forgotten, not replaced by its neighbor
+        if at.is_none() {
+            self.selected = None;
+            self.plan.clear();
+        }
         self.session_table.update(cx, |table, cx| {
             table.delegate_mut().rows = session_rows;
             match at {
@@ -575,7 +679,16 @@ impl AdminView {
                 if drawn.is_err() {
                     return;
                 }
-                cx.background_executor().timer(INTERVAL).await;
+                let Ok(seconds) = this.update(cx, |this, _| INTERVALS[this.interval]) else {
+                    return;
+                };
+                // `polling` stays set, so that drawing does not read again
+                if seconds == 0 {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_secs(seconds))
+                    .await;
                 let again = this.update(cx, |this, _| {
                     let again = this.seen;
                     if !again {
@@ -749,6 +862,73 @@ impl Render for AdminView {
                         .on_click(cx.listener(|this, _, _, cx| this.ask_delete(cx))),
                 )
             });
+        let every = match INTERVALS[self.interval] {
+            0 => tr("admin.no_refresh"),
+            seconds => format!("{} {seconds}", tr("admin.every")),
+        };
+        let idle_label = if self.hide_idle {
+            "admin.show_idle"
+        } else {
+            "admin.hide_idle"
+        };
+        let toolbar = toolbar
+            .child(
+                Button::new("interval")
+                    .xsmall()
+                    .ghost()
+                    .label(every)
+                    .on_click(cx.listener(|this, _, _, cx| this.next_interval(cx))),
+            )
+            .when(self.page == Page::Sessions, |bar| {
+                bar.child(
+                    button("hide-idle", idle_label)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_idle(cx))),
+                )
+            })
+            .when(self.page != Page::Jobs, |bar| {
+                bar.child(div().w(px(220.)).child(Input::new(&self.filter).xsmall()))
+            });
+        let details = self
+            .selected()
+            .filter(|_| self.page == Page::Sessions)
+            .map(|found| {
+                let head = [
+                    found.pid.as_str(),
+                    &found.user,
+                    &found.database,
+                    &found.application,
+                    &found.client,
+                    &found.state,
+                    &found.wait,
+                ]
+                .into_iter()
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+                v_flex()
+                    .id("details")
+                    .h(px(200.))
+                    .p_2()
+                    .gap_1()
+                    .overflow_scroll()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .text_xs()
+                    .child(head)
+                    .child(
+                        h_flex().child(
+                            Button::new("explain")
+                                .xsmall()
+                                .label(tr("admin.plan"))
+                                .disabled(found.query.is_empty())
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.explain(window, cx)),
+                                ),
+                        ),
+                    )
+                    .children(found.query.lines().map(|line| div().child(line.to_owned())))
+                    .children(self.plan.iter().map(|line| div().child(line.clone())))
+            });
         let asked = self.asked.clone();
         let table = match self.page {
             Page::Sessions => &self.session_table,
@@ -844,6 +1024,7 @@ impl Render for AdminView {
                 view.child(div().px_2().child(message))
             })
             .child(div().flex_1().min_h_0().child(DataTable::new(table)))
+            .children(details)
     }
 }
 

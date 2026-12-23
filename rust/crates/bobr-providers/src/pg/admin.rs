@@ -75,6 +75,16 @@ fn texts(row: &[Value]) -> impl Iterator<Item = String> + '_ {
         .map(|value| rows::text(value).unwrap_or_default())
 }
 
+/// The database of `session`.
+pub fn database(worker: &Supervisor, session: Session, timeout: Duration) -> Result<String, Error> {
+    let sql = "select pg_catalog.current_database()::text".to_owned();
+    let found = read(worker, session, sql, timeout)?;
+    Ok(found
+        .first()
+        .and_then(|row| texts(row).next())
+        .unwrap_or_default())
+}
+
 /// Every client session but this one.
 pub fn sessions(
     worker: &Supervisor,
