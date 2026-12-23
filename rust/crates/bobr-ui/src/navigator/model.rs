@@ -475,6 +475,18 @@ pub fn group_key(kind: ObjectKind) -> &'static str {
         ObjectKind::DataType => "navigator.types",
         ObjectKind::Sequence => "navigator.sequences",
         ObjectKind::Trigger => "navigator.triggers",
+        ObjectKind::Tablespace => "navigator.tablespaces",
+        ObjectKind::Extension => "navigator.extensions",
+        ObjectKind::EventTrigger => "navigator.event_triggers",
+        ObjectKind::ForeignWrapper => "navigator.foreign_wrappers",
+        ObjectKind::ForeignServer => "navigator.foreign_servers",
+        ObjectKind::Publication => "navigator.publications",
+        ObjectKind::Subscription => "navigator.subscriptions",
+        ObjectKind::ServerSession => "navigator.sessions",
+        ObjectKind::Lock => "navigator.locks",
+        ObjectKind::Policy => "navigator.policies",
+        ObjectKind::Rule => "navigator.rules",
+        ObjectKind::Dependency => "navigator.dependencies",
         _ => "navigator.roles",
     }
 }

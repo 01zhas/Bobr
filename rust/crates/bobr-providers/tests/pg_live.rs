@@ -524,3 +524,109 @@ fn roles_rights_and_ddl_of_postgresql() {
     run(&worker, session, "drop role bobr_reader");
     run(&worker, session, "drop role bobr_group");
 }
+
+/// Objects of the database and of a table which the other tests do not make.
+const OTHER_SCRIPT: &str = r#"
+create schema bobr_other;
+create table bobr_other.t (id int primary key, owner text);
+create view bobr_other.v as select id from bobr_other.t;
+alter table bobr_other.t enable row level security;
+create policy mine on bobr_other.t for select using (owner = current_user);
+create rule keep as on delete to bobr_other.t do instead nothing;
+create foreign data wrapper bobr_wrapper;
+create server bobr_server type 'kind' version '1' foreign data wrapper bobr_wrapper
+    options (host 'example.invalid');
+create publication bobr_publication for table bobr_other.t;
+create subscription bobr_subscription connection 'host=example.invalid password=not-a-secret'
+    publication bobr_publication with (connect = false, slot_name = none);
+create function bobr_other.seen() returns event_trigger language plpgsql as $$ begin end $$;
+create event trigger bobr_seen on ddl_command_end execute function bobr_other.seen()
+"#;
+
+const OTHER_CLEANUP: &str = "
+drop event trigger if exists bobr_seen;
+drop subscription if exists bobr_subscription;
+drop publication if exists bobr_publication;
+drop foreign data wrapper if exists bobr_wrapper cascade;
+drop schema if exists bobr_other cascade";
+
+#[test]
+#[ignore = "needs the worker and a PostgreSQL server"]
+fn lists_the_other_objects_of_postgresql() {
+    let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+        return;
+    };
+    let (host, rest) = url
+        .strip_prefix("jdbc:postgresql://")
+        .and_then(|rest| rest.split_once(':'))
+        .expect("an address with a port");
+    let (port, database) = rest.split_once('/').expect("a database");
+    let user = env("BOBR_JDBC_PG_USER");
+    let worker = Supervisor::new(Launch {
+        java: "java".into(),
+        classpath: env("BOBR_JDBC_WORKER_CLASSES").into(),
+        options: vec!["-Xmx256m".to_owned()],
+        start_timeout: TIMEOUT,
+    });
+    let session = connect(
+        &worker,
+        &[
+            ("host", host),
+            ("port", port),
+            ("database", database),
+            ("user", &user),
+        ],
+    )
+    .expect("connected");
+    for statement in split(OTHER_CLEANUP).into_iter().chain(split(OTHER_SCRIPT)) {
+        run(&worker, session, &statement);
+    }
+
+    use ObjectKind::*;
+    let list =
+        |path: &[(ObjectKind, &str)], kind| load(&worker, session, path, Request::List(kind));
+    let one = |kind, name: &str| {
+        let found = load(&worker, session, &[], Request::Named(kind, name.into()));
+        assert_eq!(found.len(), 1, "{kind:?} {name}");
+        found[0].clone()
+    };
+    // Each list is read by the server without an error, also the empty ones.
+    for kind in [Tablespace, Extension, ServerSession, Lock] {
+        list(&[], kind);
+    }
+    assert!(names(&list(&[], Tablespace)).contains(&"pg_default"));
+    assert!(names(&list(&[], Extension)).contains(&"plpgsql"));
+    assert!(!list(&[], ServerSession).is_empty());
+    assert_eq!(
+        property(&one(EventTrigger, "bobr_seen"), "event"),
+        "ddl_command_end"
+    );
+    one(ForeignWrapper, "bobr_wrapper");
+    let servers = list(&[(ForeignWrapper, "bobr_wrapper")], ForeignServer);
+    assert_eq!(names(&servers), ["bobr_server"]);
+    assert_eq!(property(&servers[0], "type"), "kind");
+    let publication = one(Publication, "bobr_publication");
+    assert_eq!(property(&publication, "tables"), "[\"bobr_other.t\"]");
+    let subscription = one(Subscription, "bobr_subscription");
+    assert!(!format!("{subscription:?}").contains("not-a-secret"));
+
+    let t = [(Schema, "bobr_other"), (Table, "t")];
+    let policies = list(&t, Policy);
+    assert_eq!(names(&policies), ["mine"]);
+    assert_eq!(property(&policies[0], "command"), "SELECT");
+    assert_eq!(names(&list(&t, Rule)), ["keep"]);
+    let needed = list(&t, Dependency);
+    assert!(
+        names(&needed)
+            .iter()
+            .any(|name| name.ends_with("bobr_other.v")),
+        "{needed:?}"
+    );
+    let v = [(Schema, "bobr_other"), (View, "v")];
+    assert!(list(&v, Rule).is_empty());
+    assert!(list(&v, Dependency).is_empty());
+
+    for statement in split(OTHER_CLEANUP) {
+        run(&worker, session, &statement);
+    }
+}

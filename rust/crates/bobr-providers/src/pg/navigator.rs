@@ -12,7 +12,7 @@ use bobr_jdbc::supervisor::{Session, Supervisor};
 use super::{literal, rows};
 
 /// What the navigator may ask this provider for. Anything else is an error, not an empty list.
-pub const KINDS: [ObjectKind; 14] = [
+pub const KINDS: [ObjectKind; 26] = [
     ObjectKind::Schema,
     ObjectKind::Table,
     ObjectKind::View,
@@ -27,20 +27,45 @@ pub const KINDS: [ObjectKind; 14] = [
     ObjectKind::Database,
     ObjectKind::Role,
     ObjectKind::Privilege,
+    ObjectKind::Tablespace,
+    ObjectKind::Extension,
+    ObjectKind::EventTrigger,
+    ObjectKind::ForeignWrapper,
+    ObjectKind::ForeignServer,
+    ObjectKind::Publication,
+    ObjectKind::Subscription,
+    ObjectKind::ServerSession,
+    ObjectKind::Lock,
+    ObjectKind::Policy,
+    ObjectKind::Rule,
+    ObjectKind::Dependency,
 ];
 
 pub fn children(path: &[Segment]) -> &'static [ObjectKind] {
     use ObjectKind::*;
     match path {
-        [] => &[Schema, Database, Role],
+        [] => &[
+            Schema,
+            Database,
+            Role,
+            Tablespace,
+            Extension,
+            EventTrigger,
+            ForeignWrapper,
+            Publication,
+            Subscription,
+            ServerSession,
+            Lock,
+        ],
+        [wrapper] if wrapper.kind == ForeignWrapper => &[ForeignServer],
         [role] if role.kind == Role => &[Privilege],
         [schema] if schema.kind == Schema => {
             &[Table, View, Procedure, Sequence, DataType, Privilege]
         }
-        [_, relation] if relation.kind == Table => {
-            &[Column, Key, Index, Partition, Trigger, Privilege]
-        }
-        [_, relation] if relation.kind == View => &[Column, Trigger, Privilege],
+        [_, relation] if relation.kind == Table => &[
+            Column, Key, Index, Partition, Trigger, Policy, Rule, Dependency, Privilege,
+        ],
+        [_, relation] if relation.kind == View => &[Column, Trigger, Rule, Dependency, Privilege],
         [_, object] if matches!(object.kind, Sequence | Procedure) => &[Privilege],
         _ => &[],
     }
@@ -359,6 +384,136 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
             "t.typname",
             "1",
         ),
+        // The connection text of a subscription may hold a password and is never read.
+        ObjectKind::Subscription => (
+            "select s.subname, pg_catalog.pg_get_userbyid(s.subowner) as owner, \
+             s.subenabled as enabled, pg_catalog.array_to_json(s.subpublications)::text \
+             as publications from pg_catalog.pg_subscription s where s.subdbid = \
+             (select d.oid from pg_catalog.pg_database d \
+             where d.datname = pg_catalog.current_database())"
+                .to_owned(),
+            "s.subname",
+            "1",
+        ),
+        ObjectKind::Publication => (
+            "select p.pubname, pg_catalog.pg_get_userbyid(p.pubowner) as owner, \
+             p.puballtables as all_tables, p.pubinsert as \"insert\", \
+             p.pubupdate as \"update\", p.pubdelete as \"delete\", \
+             (select pg_catalog.array_to_json(pg_catalog.array_agg(\
+             pg_catalog.format('%I.%I', t.schemaname, t.tablename) order by 1))::text \
+             from pg_catalog.pg_publication_tables t where t.pubname = p.pubname) as tables \
+             from pg_catalog.pg_publication p where true"
+                .to_owned(),
+            "p.pubname",
+            "1",
+        ),
+        ObjectKind::Tablespace => (
+            "select t.spcname, pg_catalog.pg_get_userbyid(t.spcowner) as owner, \
+             pg_catalog.pg_tablespace_location(t.oid) as location, \
+             t.spcoptions::text as options, \
+             pg_catalog.shobj_description(t.oid, 'pg_tablespace') as comment \
+             from pg_catalog.pg_tablespace t where true"
+                .to_owned(),
+            "t.spcname",
+            "1",
+        ),
+        ObjectKind::Extension => (
+            "select e.extname, e.extversion as version, n.nspname as schema, \
+             pg_catalog.obj_description(e.oid, 'pg_extension') as comment \
+             from pg_catalog.pg_extension e join pg_catalog.pg_namespace n \
+             on n.oid = e.extnamespace where true"
+                .to_owned(),
+            "e.extname",
+            "1",
+        ),
+        ObjectKind::EventTrigger => (
+            "select t.evtname, t.evtevent as event, t.evtenabled <> 'D' as enabled, \
+             t.evtfoid::regproc::text as function, \
+             pg_catalog.array_to_json(t.evttags)::text as tags, \
+             pg_catalog.pg_get_userbyid(t.evtowner) as owner \
+             from pg_catalog.pg_event_trigger t where true"
+                .to_owned(),
+            "t.evtname",
+            "1",
+        ),
+        ObjectKind::ForeignWrapper => (
+            "select w.fdwname, pg_catalog.pg_get_userbyid(w.fdwowner) as owner, \
+             w.fdwoptions::text as options \
+             from pg_catalog.pg_foreign_data_wrapper w where true"
+                .to_owned(),
+            "w.fdwname",
+            "1",
+        ),
+        ObjectKind::ForeignServer => (
+            format!(
+                "select s.srvname, pg_catalog.pg_get_userbyid(s.srvowner) as owner, \
+                 s.srvtype as type, s.srvversion as version, s.srvoptions::text as options \
+                 from pg_catalog.pg_foreign_server s \
+                 join pg_catalog.pg_foreign_data_wrapper w on w.oid = s.srvfdw \
+                 where w.fdwname = {schema}"
+            ),
+            "s.srvname",
+            "1",
+        ),
+        ObjectKind::ServerSession => (
+            "select a.pid::text, a.datname as database, a.usename as \"user\", \
+             a.application_name as application, a.client_addr::text as client, a.state, \
+             a.backend_start::text as started, a.wait_event as waiting, a.query \
+             from pg_catalog.pg_stat_activity a where a.backend_type = 'client backend'"
+                .to_owned(),
+            "a.pid::text",
+            "1",
+        ),
+        ObjectKind::Lock => (
+            "select x.name, x.pid, x.mode, x.type, x.relation, x.granted from (select distinct \
+             pg_catalog.format('%s: %s %s', l.pid, l.mode, \
+             coalesce(l.relation::regclass::text, l.locktype)) as name, l.pid, l.mode, \
+             l.locktype as type, l.relation::regclass::text as relation, l.granted \
+             from pg_catalog.pg_locks l where l.pid <> pg_catalog.pg_backend_pid()) x \
+             where true"
+                .to_owned(),
+            "x.name",
+            "1",
+        ),
+        ObjectKind::Policy => (
+            format!(
+                "select p.polname, case p.polcmd when 'r' then 'SELECT' when 'a' then \
+                 'INSERT' when 'w' then 'UPDATE' when 'd' then 'DELETE' else 'ALL' end \
+                 as command, p.polpermissive as permissive, \
+                 (select pg_catalog.array_to_json(pg_catalog.array_agg(r.rolname \
+                 order by r.rolname))::text from pg_catalog.pg_roles r \
+                 where r.oid = any(p.polroles)) as roles, \
+                 pg_catalog.pg_get_expr(p.polqual, p.polrelid) as using, \
+                 pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) as \"check\" \
+                 from pg_catalog.pg_policy p where p.polrelid = {owner}"
+            ),
+            "p.polname",
+            "1",
+        ),
+        // The rule which makes a view a view is its definition, not a rule of the user.
+        ObjectKind::Rule => (
+            format!(
+                "select r.rulename, pg_catalog.pg_get_ruledef(r.oid, true) as definition \
+                 from pg_catalog.pg_rewrite r where r.ev_class = {owner} \
+                 and r.rulename <> '_RETURN'"
+            ),
+            "r.rulename",
+            "1",
+        ),
+        // Its own parts, such as the rule of a view or the type of its rows, are not listed.
+        ObjectKind::Dependency => (
+            format!(
+                "select x.name from (select distinct \
+                 pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid) as name \
+                 from pg_catalog.pg_depend d where d.refclassid = \
+                 'pg_catalog.pg_class'::regclass and d.refobjid = {owner} \
+                 and d.deptype in ('n', 'a') and not (d.classid = \
+                 'pg_catalog.pg_rewrite'::regclass and d.objid in (select r.oid \
+                 from pg_catalog.pg_rewrite r where r.ev_class = d.refobjid))) x where true"
+            ),
+            "x.name",
+            "1",
+        ),
         _ => return Err(unsupported()),
     };
     if let Some(name) = name {
@@ -462,8 +617,9 @@ mod tests {
 
     #[test]
     fn every_listed_kind_has_a_statement() {
-        let paths: [&[(ObjectKind, &str)]; 7] = [
+        let paths: [&[(ObjectKind, &str)]; 8] = [
             &[],
+            &[(ObjectKind::ForeignWrapper, "w")],
             &[(ObjectKind::Role, "r")],
             &[(ObjectKind::Schema, "s"), (ObjectKind::Sequence, "q")],
             &[(ObjectKind::Schema, "s"), (ObjectKind::Procedure, "f")],

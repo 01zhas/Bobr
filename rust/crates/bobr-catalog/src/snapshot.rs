@@ -25,6 +25,20 @@ pub enum ObjectKind {
     Sequence,
     Trigger,
     Role,
+    Tablespace,
+    Extension,
+    EventTrigger,
+    ForeignWrapper,
+    ForeignServer,
+    Publication,
+    Subscription,
+    /// One process which is connected to the server.
+    ServerSession,
+    Lock,
+    Policy,
+    Rule,
+    /// An object which needs the one above it.
+    Dependency,
     /// One right which a role has on one object.
     Privilege,
 }
