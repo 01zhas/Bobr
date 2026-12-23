@@ -112,7 +112,7 @@ fn known_names_are_not_reported() {
         "SELECT id, o.customer, orders.total FROM orders, s1.orders o WHERE o.id > 0",
         "SELECT ID FROM Orders",
         "SELECT ctid, o.xmin, true, current_date, id::text, CURRENT_TIMESTAMP FROM orders o",
-        "SELECT total AS t, count(*) c FROM orders GROUP BY t HAVING count(*) > 1 ORDER BY c, x",
+        "SELECT total AS t, count(*) c FROM orders GROUP BY t HAVING count(*) > 1 ORDER BY c",
         "SELECT EXTRACT(year FROM total), CAST(id AS int) FROM orders",
         "SELECT o FROM orders o",
         "SELECT x.a, b FROM (SELECT id AS a, sku AS b FROM orders, items) x",
@@ -139,6 +139,18 @@ fn known_names_are_not_reported() {
         "INSERT INTO items (sku) VALUES ('a') ON CONFLICT (sku) DO UPDATE SET sku = excluded.sku",
         "CREATE TABLE later (a int); SELECT * FROM later",
         "SELECT \"Odd Name\", plain FROM s2.\"Mixed Case\"",
+        "SELECT customer, count(*) FROM orders GROUP BY 1 ORDER BY count",
+        "SELECT id AS k FROM orders ORDER BY k, customer, total + 1, 2",
+        "SELECT case when id > 0 then 1 end FROM orders ORDER BY \"case\"",
+        "SELECT id + 1 FROM orders ORDER BY anything",
+        "SELECT id FROM orders UNION SELECT sku FROM items ORDER BY anything",
+        "MERGE INTO orders o USING items i ON o.id = i.order_id \
+         WHEN MATCHED THEN UPDATE SET total = i.sku \
+         WHEN NOT MATCHED THEN INSERT (id, total) VALUES (i.order_id, i.sku)",
+        "ALTER TABLE orders ADD COLUMN note text, DROP COLUMN note",
+        "ALTER TABLE IF EXISTS missing DROP COLUMN x",
+        "DROP TABLE IF EXISTS missing",
+        "CREATE INDEX i ON orders (id, lower(customer))",
         "this is not sql",
         "INSERT INTO items AS i (sku) VALUES ('a') ON CONFLICT (sku) \
          DO UPDATE SET sku = (SELECT i.sku FROM orders WHERE order_id = i.order_id)",
@@ -154,7 +166,7 @@ fn known_names_are_not_reported() {
 
 #[test]
 fn unknown_names_are_reported_where_they_stand() {
-    let cases: [(&str, &[&str]); 13] = [
+    let cases: [(&str, &[&str]); 19] = [
         (
             "SELECT * FROM missing",
             &["missing: Table missing not found"],
@@ -193,6 +205,25 @@ fn unknown_names_are_reported_where_they_stand() {
             "UPDATE orders SET nope = 1",
             &["nope: Column nope not found"],
         ),
+        (
+            "SELECT id FROM orders ORDER BY nope",
+            &["nope: Column nope not found"],
+        ),
+        (
+            "MERGE INTO orders o USING items i ON o.id = i.nope \
+             WHEN MATCHED THEN UPDATE SET bad = 1",
+            &["bad: Column bad not found", "nope: Column nope not found"],
+        ),
+        (
+            "ALTER TABLE orders DROP COLUMN nope; SELECT * FROM missing",
+            &["nope: Column nope not found"],
+        ),
+        ("DROP TABLE missing", &["missing: Table missing not found"]),
+        (
+            "CREATE INDEX i ON orders (nope)",
+            &["nope: Column nope not found"],
+        ),
+        ("TRUNCATE missing", &["missing: Table missing not found"]),
         (
             "DELETE FROM orders WHERE sku = 1",
             &["sku: Column sku not found"],

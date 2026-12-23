@@ -14,9 +14,10 @@ use std::ops::ControlFlow;
 
 use bobr_catalog::{Answer, Catalog, Key, Load, Object, ObjectKind, Request, Segment, Ticket};
 use sqlparser::ast::{
-    Delete, Expr, FromTable, Ident, Insert, ObjectName, OrderBy, Query, Select, SelectItem,
-    SelectItemQualifiedWildcardKind, SetExpr, Statement, TableAlias, TableFactor, TableObject,
-    TableWithJoins, Update, UpdateTableFromKind, Visit, Visitor,
+    AlterTable, AlterTableOperation, CreateIndex, Delete, Expr, FromTable, Ident, Insert, Merge,
+    MergeAction, MergeUpdateExpr, MergeUpdateKind, ObjectName, ObjectType, OrderBy, Query, Select,
+    SelectItem, SelectItemQualifiedWildcardKind, SetExpr, Statement, TableAlias, TableFactor,
+    TableObject, TableWithJoins, Update, UpdateTableFromKind, Visit, Visitor,
 };
 
 use crate::analysis::{Diagnostic, Document, Grammar};
@@ -124,6 +125,9 @@ impl Check {
             frames: Vec::new(),
             ctes: Vec::new(),
             ordering: 0,
+            plain: Vec::new(),
+            selected: None,
+            ordered: Vec::new(),
             parameters: &[],
             text: "",
             offset: 0,
@@ -131,10 +135,11 @@ impl Check {
         let mut diagnostics = Vec::new();
         for analyzed in document.statements() {
             let parsed = document.parse(analyzed);
-            if changes_names(analyzed.text(), matches!(parsed, Ok(Some(_)))) {
-                break;
-            }
+            let last = changes_names(analyzed.text(), matches!(parsed, Ok(Some(_))));
             let Ok(Some(statements)) = parsed else {
+                if last {
+                    break;
+                }
                 continue;
             };
             pass.parameters = &analyzed.parameters;
@@ -144,12 +149,19 @@ impl Check {
                 pass.frames.clear();
                 pass.ctes.clear();
                 pass.ordering = 0;
+                pass.plain.clear();
+                pass.selected = None;
+                pass.ordered.clear();
                 if checked(statement) {
                     let _ = statement.visit(&mut pass);
                 }
                 pass.remember(statement);
             }
             diagnostics.append(&mut pass.found);
+            // the statement itself still names what was there before it
+            if last {
+                break;
+            }
         }
         (diagnostics, pass.loads)
     }
@@ -170,7 +182,15 @@ fn checked(statement: &Statement) -> bool {
         | Statement::Insert(_)
         | Statement::Update(_)
         | Statement::Delete(_)
-        | Statement::CreateView(_) => true,
+        | Statement::Merge(_)
+        | Statement::CreateView(_)
+        | Statement::CreateIndex(_)
+        | Statement::AlterTable(_)
+        | Statement::Truncate(_) => true,
+        Statement::Drop { object_type, .. } => matches!(
+            object_type,
+            ObjectType::Table | ObjectType::View | ObjectType::MaterializedView
+        ),
         Statement::Explain { statement, .. } => checked(statement),
         _ => false,
     }
@@ -185,7 +205,14 @@ struct Pass<'a> {
     created: HashSet<String>,
     frames: Vec<Frame>,
     ctes: Vec<Vec<(String, Columns)>>,
+    /// Above zero inside an `ORDER BY` whose names are not checked.
     ordering: usize,
+    /// For each open query: whether its body is one `SELECT`.
+    plain: Vec<bool>,
+    /// The names of the `SELECT` which ended last, for the `ORDER BY` after it.
+    selected: Option<(Frame, Option<Vec<String>>)>,
+    /// For each open `ORDER BY`: whether it has the frame of its `SELECT`.
+    ordered: Vec<bool>,
     parameters: &'a [String],
     text: &'a str,
     offset: usize,
@@ -619,6 +646,111 @@ impl<'a> Pass<'a> {
         }
     }
 
+    /// The names which `ORDER BY` may use besides those of the sources and the aliases; `None`
+    /// when a column has a name which the database makes up in a way not known here.
+    fn returned(&self, select: &Select) -> Option<Vec<String>> {
+        let mut names = Vec::new();
+        for item in &select.projection {
+            let SelectItem::UnnamedExpr(expr) = item else {
+                continue;
+            };
+            match expr {
+                Expr::Identifier(_) | Expr::CompoundIdentifier(_) | Expr::Cast { .. } => {}
+                Expr::Function(function) => {
+                    names.push(self.fold(function.name.0.last()?.as_ident()?));
+                }
+                Expr::Case { .. } => names.push("case".to_owned()),
+                Expr::Exists { .. } => names.push("exists".to_owned()),
+                _ => return None,
+            }
+        }
+        Some(names)
+    }
+
+    fn merge(&mut self, merge: &Merge) {
+        let mut frame = Frame::default();
+        self.source(&merge.table, &mut frame.sources, 0);
+        let target = frame.sources.first().and_then(|s| s.columns.clone());
+        self.source(&merge.source, &mut frame.sources, 0);
+        for clause in &merge.clauses {
+            match &clause.action {
+                MergeAction::Insert(insert) => self.targets(&target, insert.columns.iter()),
+                MergeAction::Update(MergeUpdateExpr {
+                    kind: MergeUpdateKind::Set(assignments),
+                    ..
+                }) => {
+                    let names = assignments.iter().filter_map(|a| match &a.target {
+                        sqlparser::ast::AssignmentTarget::ColumnName(name) if name.0.len() == 1 => {
+                            Some(name)
+                        }
+                        _ => None,
+                    });
+                    self.targets(&target, names);
+                }
+                _ => {}
+            }
+        }
+        self.frames.push(frame);
+    }
+
+    /// A column which a statement of the schema names, unknown when the table has no such one.
+    fn member(&mut self, columns: &[String], ident: &Ident) {
+        let wanted = self.fold(ident);
+        if !NOT_COLUMNS.contains(&wanted.as_str())
+            && !columns.iter().any(|c| self.names(c, &wanted))
+        {
+            self.report(ident, format!("Column {} not found", ident.value));
+        }
+    }
+
+    fn alter(&mut self, alter: &AlterTable) {
+        if alter.if_exists {
+            return;
+        }
+        let Some(mut columns) = self.table(&alter.name) else {
+            return;
+        };
+        // The operations of one statement see what those before them did.
+        for operation in &alter.operations {
+            match operation {
+                AlterTableOperation::AddColumn { column_def, .. } => {
+                    columns.push(self.fold(&column_def.name));
+                }
+                AlterTableOperation::DropColumn {
+                    column_names,
+                    if_exists: false,
+                    ..
+                } => {
+                    for name in column_names {
+                        self.member(&columns, name);
+                    }
+                }
+                AlterTableOperation::AlterColumn { column_name, .. } => {
+                    self.member(&columns, column_name);
+                }
+                AlterTableOperation::RenameColumn {
+                    old_column_name,
+                    new_column_name,
+                } => {
+                    self.member(&columns, old_column_name);
+                    columns.push(self.fold(new_column_name));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn index(&mut self, index: &CreateIndex) {
+        let Some(columns) = self.table(&index.table_name) else {
+            return;
+        };
+        for column in &index.columns {
+            if let Expr::Identifier(ident) = &column.column.expr {
+                self.member(&columns, ident);
+            }
+        }
+    }
+
     fn remember(&mut self, statement: &Statement) {
         let name = match statement {
             Statement::CreateTable(create) => &create.name,
@@ -636,6 +768,7 @@ impl Visitor for Pass<'_> {
     type Break = ();
 
     fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<()> {
+        self.plain.push(matches!(*query.body, SetExpr::Select(_)));
         self.ctes.push(Vec::new());
         for cte in query.with.iter().flat_map(|with| &with.cte_tables) {
             let name = self.fold(&cte.alias.name);
@@ -662,6 +795,7 @@ impl Visitor for Pass<'_> {
 
     fn post_visit_query(&mut self, _: &Query) -> ControlFlow<()> {
         self.ctes.pop();
+        self.plain.pop();
         ControlFlow::Continue(())
     }
 
@@ -679,19 +813,35 @@ impl Visitor for Pass<'_> {
         ControlFlow::Continue(())
     }
 
-    fn post_visit_select(&mut self, _: &Select) -> ControlFlow<()> {
-        self.frames.pop();
+    fn post_visit_select(&mut self, select: &Select) -> ControlFlow<()> {
+        let names = self.returned(select);
+        self.selected = self.frames.pop().map(|frame| (frame, names));
         ControlFlow::Continue(())
     }
 
-    // `ORDER BY` follows the select it orders and may name its output, so it is not checked.
+    // `ORDER BY` follows the select it orders and may name what that returns. After `UNION` and
+    // the like, or with a column whose name the database makes up, it is not checked.
     fn pre_visit_order_by(&mut self, _: &OrderBy) -> ControlFlow<()> {
-        self.ordering += 1;
+        let select = self.selected.take();
+        let checked = match select {
+            Some((mut frame, Some(names))) if self.plain.last() == Some(&true) => {
+                frame.aliases.extend(names);
+                self.frames.push(frame);
+                true
+            }
+            _ => false,
+        };
+        self.ordering += usize::from(!checked);
+        self.ordered.push(checked);
         ControlFlow::Continue(())
     }
 
     fn post_visit_order_by(&mut self, _: &OrderBy) -> ControlFlow<()> {
-        self.ordering -= 1;
+        if self.ordered.pop() == Some(true) {
+            self.frames.pop();
+        } else {
+            self.ordering -= 1;
+        }
         ControlFlow::Continue(())
     }
 
@@ -700,6 +850,23 @@ impl Visitor for Pass<'_> {
             Statement::Update(update) => self.update(update),
             Statement::Delete(delete) => self.delete(delete),
             Statement::Insert(insert) => self.insert(insert),
+            Statement::Merge(merge) => self.merge(merge),
+            Statement::AlterTable(alter) => self.alter(alter),
+            Statement::CreateIndex(index) => self.index(index),
+            Statement::Drop {
+                if_exists: false,
+                names,
+                ..
+            } => {
+                for name in names {
+                    self.table(name);
+                }
+            }
+            Statement::Truncate(truncate) if !truncate.if_exists => {
+                for target in &truncate.table_names {
+                    self.table(&target.name);
+                }
+            }
             _ => {}
         }
         ControlFlow::Continue(())
@@ -707,7 +874,7 @@ impl Visitor for Pass<'_> {
 
     fn post_visit_statement(&mut self, statement: &Statement) -> ControlFlow<()> {
         match statement {
-            Statement::Update(_) | Statement::Delete(_) => {
+            Statement::Update(_) | Statement::Delete(_) | Statement::Merge(_) => {
                 self.frames.pop();
             }
             Statement::Insert(insert) if insert.on.is_some() => {
