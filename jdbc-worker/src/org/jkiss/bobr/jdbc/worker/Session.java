@@ -324,6 +324,13 @@ final class Session {
                     return encoded;
                 }
             }
+            if (value instanceof ResultSet cursor) {
+                // a refcursor, which the driver reads only inside a transaction
+                type = string(rows.getMetaData().getColumnTypeName(column));
+                try (cursor) {
+                    return cell(new Values.Opaque(provider, type, json(cursor)));
+                }
+            }
             // PostgreSQL's driver gives money as a number up to the first thousands separator and
             // fails after it; its text is the whole value and what the server reads back
             if (value instanceof Double && rows.getMetaData().getColumnTypeName(column).equals("money")) {
@@ -348,6 +355,48 @@ final class Session {
         } catch (IllegalArgumentException e) {
             return cell(new Values.Opaque(provider, type, null));
         }
+    }
+
+    /**
+     * The rows of a cursor as a JSON array of objects with the values as their text, which the
+     * value viewer shows as a tree. Rows which would not fit a preview are left out.
+     */
+    @NotNull
+    private static String json(@NotNull ResultSet rows) throws SQLException {
+        ResultSetMetaData columns = rows.getMetaData();
+        StringBuilder text = new StringBuilder("[");
+        while (rows.next()) {
+            StringBuilder row = new StringBuilder(text.length() > 1 ? ",{" : "{");
+            for (int i = 1; i <= columns.getColumnCount(); i++) {
+                quote(row.append(i > 1 ? "," : ""), columns.getColumnLabel(i));
+                String value = rows.getString(i);
+                if (value == null) {
+                    row.append(":null");
+                } else {
+                    quote(row.append(':'), value);
+                }
+            }
+            if (text.length() + row.length() + 2 > PREVIEW) {
+                break;
+            }
+            text.append(row).append('}');
+        }
+        return text.append(']').toString();
+    }
+
+    private static void quote(@NotNull StringBuilder to, @NotNull String text) {
+        to.append('"');
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '"' || c == '\\') {
+                to.append('\\').append(c);
+            } else if (c < ' ') {
+                to.append(String.format("\\u%04x", (int) c));
+            } else {
+                to.append(c);
+            }
+        }
+        to.append('"');
     }
 
     @NotNull

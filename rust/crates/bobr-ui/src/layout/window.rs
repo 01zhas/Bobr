@@ -1544,6 +1544,19 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::rollback))
             .on_action(cx.listener(Self::auto_commit))
             .on_action(cx.listener(Self::manual_commit))
+            .on_action(
+                cx.listener(|this, _: &ReadCommitted, window, cx| {
+                    this.set_isolation(2, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &RepeatableRead, window, cx| {
+                    this.set_isolation(4, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &Serializable, window, cx| this.set_isolation(8, window, cx)),
+            )
             .on_action(cx.listener(Self::new_connection))
             .on_action(cx.listener(Self::import_workspace))
             .on_action(cx.listener(Self::git))

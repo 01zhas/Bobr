@@ -23,6 +23,8 @@ pub struct Session {
     pub mark: Option<(String, u32)>,
     pub connected: bool,
     pub auto_commit: bool,
+    /// The `java.sql.Connection` isolation level; `None` is the level of the server.
+    pub isolation: Option<i32>,
     /// Statements of the open transaction, 0 when there is none.
     pub pending: usize,
     pub schema: Option<String>,
@@ -36,6 +38,7 @@ impl Default for Session {
             mark: None,
             connected: false,
             auto_commit: true,
+            isolation: None,
             pending: 0,
             schema: None,
             schemas: Vec::new(),
@@ -135,6 +138,7 @@ pub(super) fn toolbar(
     let main = cx.entity();
     let can = session.enabled();
     let auto = session.auto_commit;
+    let isolation = session.isolation;
     h_flex()
         .id("toolbar")
         .w_full()
@@ -223,6 +227,22 @@ pub(super) fn toolbar(
                             tr("command.manual_commit"),
                             !auto,
                             ManualCommit.boxed_clone(),
+                        )
+                        .separator()
+                        .menu_with_check(
+                            tr("command.read_committed"),
+                            matches!(isolation, None | Some(1 | 2)),
+                            ReadCommitted.boxed_clone(),
+                        )
+                        .menu_with_check(
+                            tr("command.repeatable_read"),
+                            isolation == Some(4),
+                            RepeatableRead.boxed_clone(),
+                        )
+                        .menu_with_check(
+                            tr("command.serializable"),
+                            isolation == Some(8),
+                            Serializable.boxed_clone(),
                         )
                     }),
                 )

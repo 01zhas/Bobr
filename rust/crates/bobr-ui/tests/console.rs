@@ -593,6 +593,30 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     assert!(form.is_some());
     press(cx, window, "escape");
 
+    // The level of the next transactions is changed from the toolbar
+    dispatch(cx, window, commands::RepeatableRead);
+    script(cx, window, "show transaction_isolation");
+    assert_eq!(rows(cx, &main), [["Text(\"repeatable read\")"]]);
+    dispatch(cx, window, commands::ReadCommitted);
+
+    // Inside a transaction the rows of a cursor are read in place of its name
+    script(
+        cx,
+        window,
+        "create function pg_temp.cur() returns refcursor language plpgsql as $$\n\
+         declare c refcursor := 'c1';\n\
+         begin open c for select 1 as a, 'x\"y' as b, null::int as n; return c; end $$;",
+    );
+    dispatch(cx, window, commands::ManualCommit);
+    script(cx, window, "select pg_temp.cur()");
+    let cursor = format!("{:?}", rows(cx, &main));
+    for part in ["a", "1", "x", "null"] {
+        assert!(cursor.contains(part), "{cursor}");
+    }
+    assert!(!cursor.contains("c1"), "{cursor}");
+    dispatch(cx, window, commands::Rollback);
+    dispatch(cx, window, commands::AutoCommit);
+
     // A table without a primary key is written by its virtual key, and colored by its rules
     script(
         cx,

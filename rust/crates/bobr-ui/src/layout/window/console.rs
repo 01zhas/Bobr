@@ -203,6 +203,7 @@ pub(super) struct Reserved {
 /// How one connection commits and what runs on it.
 struct SessionState {
     auto_commit: bool,
+    isolation: Option<i32>,
     /// Statements sent in the open transaction of a user who commits by hand.
     pending: usize,
     /// The number of the last statement sent.
@@ -221,6 +222,7 @@ impl Default for SessionState {
     fn default() -> Self {
         Self {
             auto_commit: true,
+            isolation: None,
             pending: 0,
             operation: 0,
             variables: Variables::default(),
@@ -583,6 +585,7 @@ impl MainWindow {
         session.connection = self.name_of(editor.as_ref(), cx);
         session.connected = false;
         session.auto_commit = true;
+        session.isolation = None;
         session.pending = 0;
         session.mark = None;
         if let Some(active) = self.open_for(editor.as_ref(), cx) {
@@ -590,6 +593,7 @@ impl MainWindow {
             session.mark = mark(&active.behavior);
             if let Some(state) = self.console.sessions.get(&active.generation) {
                 session.auto_commit = state.auto_commit;
+                session.isolation = state.isolation;
                 session.pending = state.pending;
             }
         }
@@ -852,6 +856,7 @@ impl MainWindow {
                         }
                         let session = this.console.session(generation);
                         session.auto_commit = active.behavior.auto_commit;
+                        session.isolation = active.behavior.isolation;
                         session.hooks = hooks;
                         this.session.connection = Some(active.name.clone());
                         // The tab which asked, even if another one is current now
@@ -2298,6 +2303,74 @@ impl MainWindow {
         if let Some(active) = self.current_connection(cx) {
             self.end_transaction_of(active, action, window, cx);
         }
+    }
+
+    /// The level of the transactions which begin after this, as the menu of the toolbar says.
+    pub(super) fn set_isolation(
+        &mut self,
+        level: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = self.current_connection(cx) else {
+            return;
+        };
+        let generation = active.generation;
+        if self.busy_on(Some(generation), window, cx) {
+            return;
+        }
+        if self.console.session(generation).pending > 0 {
+            self.report(tr("console.isolation_in_transaction"), window, cx);
+            return;
+        }
+        let name = match level {
+            4 => "REPEATABLE READ",
+            8 => "SERIALIZABLE",
+            _ => "READ COMMITTED",
+        };
+        self.drop_result(generation, cx);
+        let session = self.console.session(generation);
+        session.operation += 1;
+        let (operation, manual) = (session.operation, !session.auto_commit);
+        session.running = Some(Arc::default());
+        let task = cx.background_spawn(async move {
+            let sql = format!("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL {name}");
+            let mut connection = statements(&active, operation);
+            let done = match connection.execute(&sql, &|| false, &mut |_| {}) {
+                Outcome::Completed { .. } => Ok(()),
+                Outcome::Failed(failure) => Err(failure.message),
+                Outcome::Unknown(message) => Err(message),
+                Outcome::Canceled => Err(String::new()),
+            };
+            // without auto-commit the setting is part of a transaction until it is committed
+            let done = done.and_then(|()| {
+                if !manual {
+                    return Ok(());
+                }
+                let commit = Transaction::Commit;
+                transaction(&active.worker, active.session, commit, TRANSACTION_WAIT)
+                    .map_err(|(outcome, _)| format!("{outcome:?}"))
+            });
+            (done, connection.operation)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (done, operation) = task.await;
+            _ = this.update_in(cx, |this, window, cx| {
+                let session = this.console.session(generation);
+                session.running = None;
+                session.operation = operation;
+                match done {
+                    Ok(()) => {
+                        session.isolation = Some(level);
+                        this.log(format!("Isolation {name}"), cx);
+                    }
+                    Err(message) => this.report(message, window, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     pub(super) fn end_transaction_of(
