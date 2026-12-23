@@ -42,6 +42,7 @@ fn execute(rows: u64, max_rows: u64, max_bytes: u64) -> Message {
         sql: Hidden(rows.to_string()),
         max_rows,
         max_bytes,
+        whole: false,
     }
 }
 

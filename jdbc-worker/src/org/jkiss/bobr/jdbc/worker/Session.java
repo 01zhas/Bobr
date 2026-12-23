@@ -50,6 +50,8 @@ import static org.jkiss.bobr.jdbc.protocol.Protocol.*;
 final class Session {
     /** Text and bytes beyond this length are sent as their beginning only. */
     private static final int PREVIEW = 64 * 1024;
+    /** The largest value which is sent whole when a statement asks for whole values; a row must fit a page. */
+    private static final int WHOLE = 2 * 1024 * 1024;
     private static final int PLAN = 4 * 1024 * 1024;
     /** A page ends at this size whatever the client asks, so that its frame is not refused. */
     private static final long MAX_PAGE = Pack.MAX_FRAME / 2;
@@ -61,6 +63,8 @@ final class Session {
     private final ExecutorService thread = Executors.newSingleThreadExecutor();
     /** Requests with an open result. They belong to the thread of the session. */
     private final Set<Request> open = new LinkedHashSet<>();
+    /** The largest value of the current page which is not cut to a preview. */
+    private int preview = PREVIEW;
     private Connection connection;
     private String provider = "";
 
@@ -216,6 +220,7 @@ final class Session {
             return; // ended while this message waited
         }
         request.running = result.statement;
+        preview = request.whole ? WHOLE : PREVIEW;
         try {
             List<Object> page = new ArrayList<>();
             long bytes = 0;
@@ -290,26 +295,32 @@ final class Session {
                     ? rows.getObject(column, OffsetTime.class) : rows.getObject(column, LocalTime.class));
             }
             if (value instanceof String s) {
-                return s.length() <= PREVIEW ? cell(s)
+                return s.length() <= preview ? cell(s)
                     : cell(new Values.Lob(0, (long) s.length(), s.substring(0, Character.isHighSurrogate(s.charAt(PREVIEW - 1))
                         ? PREVIEW - 1 : PREVIEW)));
             }
             if (value instanceof byte[] b) {
-                return b.length <= PREVIEW ? cell(b)
+                return b.length <= preview ? cell(b)
                     : cell(new Values.Lob(0, (long) b.length, java.util.Arrays.copyOf(b, PREVIEW)));
             }
             if (value instanceof java.sql.Blob blob) {
                 long length = blob.length();
+                if (length <= preview && preview > PREVIEW) {
+                    return cell(blob.getBytes(1, (int) length));
+                }
                 return cell(new Values.Lob(0, length, blob.getBytes(1, (int) Math.min(length, PREVIEW))));
             }
             if (value instanceof java.sql.Clob clob) {
                 long length = clob.length();
+                if (length <= preview && preview > PREVIEW) {
+                    return cell(clob.getSubString(1, (int) length));
+                }
                 return cell(new Values.Lob(0, length, clob.getSubString(1, (int) Math.min(length, PREVIEW))));
             }
             if (value instanceof java.sql.Array array && array.getArray() instanceof Object[] items) {
                 // An element without a form here, or an array beyond the preview, is shown as text below.
                 byte[] encoded = cell(items);
-                if (encoded.length <= PREVIEW) {
+                if (encoded.length <= preview) {
                     return encoded;
                 }
             }
@@ -330,7 +341,7 @@ final class Session {
         }
         String text = rows.getString(column);
         // A query plan is one value and is of no use cut short.
-        int limit = rows.getMetaData().getColumnLabel(column).equals("QUERY PLAN") ? PLAN : PREVIEW;
+        int limit = rows.getMetaData().getColumnLabel(column).equals("QUERY PLAN") ? PLAN : preview;
         try {
             return cell(new Values.Opaque(provider, type,
                 text != null && text.length() > limit ? text.substring(0, limit - 1) : text));

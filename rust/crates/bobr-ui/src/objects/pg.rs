@@ -49,6 +49,7 @@ impl PgSource {
                 sql: Hidden(sql),
                 max_rows: PAGE_ROWS,
                 max_bytes: PAGE_BYTES,
+                whole: false,
             })
             .map_err(|gone| failed(gone.error.to_string()))?;
         let mut rows = Vec::new();
@@ -153,6 +154,7 @@ impl Source for PgSource {
                 sql: Hidden(sql.to_owned()),
                 max_rows: 1,
                 max_bytes: 1 << 16,
+                whole: false,
             })
             .map_err(|gone| lost(&gone.error.to_string()))?;
         loop {

@@ -16,7 +16,7 @@ use rmpv::Value as Pack;
 
 pub use channel::{Lost, MAX_FRAME, Outcome, Receiver, Sender, open, read_frame, write_frame};
 
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 
 /// SQL, addresses, passwords and data: `Debug` does not show them, so they do not reach a log.
 #[derive(Clone, PartialEq, Default)]
@@ -93,6 +93,9 @@ pub enum Message {
         sql: Hidden<String>,
         max_rows: u64,
         max_bytes: u64,
+        /// Large values come whole instead of as a preview, up to [`WHOLE`] each: what an
+        /// export reads.
+        whole: bool,
     },
     /// The next page of the [`Message::Execute`] with this request id.
     Fetch {
@@ -378,6 +381,7 @@ impl Message {
                 sql,
                 max_rows,
                 max_bytes,
+                whole,
             } => vec![
                 2.into(),
                 (*request).into(),
@@ -385,6 +389,7 @@ impl Message {
                 sql.0.as_str().into(),
                 (*max_rows).into(),
                 (*max_bytes).into(),
+                (*whole).into(),
             ],
             Self::Fetch {
                 request,
@@ -509,6 +514,7 @@ impl Message {
                 sql: Hidden(f.text()?),
                 max_rows: f.uint()?,
                 max_bytes: f.uint()?,
+                whole: f.bool()?,
             },
             3 => Self::Fetch {
                 request: f.uint()?,

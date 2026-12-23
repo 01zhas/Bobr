@@ -27,6 +27,8 @@ pub struct Statement {
     pub page_rows: u64,
     /// The user confirmed a statement which [`danger`] warns about.
     pub confirmed: bool,
+    /// Large values come whole instead of as a preview, for an export.
+    pub whole: bool,
 }
 
 #[derive(Debug)]
@@ -104,6 +106,7 @@ impl Execution<Request> {
             sql: statement.sql,
             max_rows: page_rows,
             max_bytes: PAGE_BYTES,
+            whole: statement.whole,
         });
         Ok(Self::sent(sent, generation, operation, page_rows))
     }

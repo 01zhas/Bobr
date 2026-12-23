@@ -36,6 +36,7 @@ pub(super) fn run(
             sql: Hidden(sql),
             max_rows: PAGE_ROWS,
             max_bytes: PAGE_BYTES,
+            whole: false,
         })
         .map_err(|_| lost())?;
     let mut found = Rows {

@@ -142,6 +142,7 @@ public final class Worker {
             }
             Request request = start(id, session);
             if (kind == EXECUTE) {
+                request.whole = (Boolean) m.get(6);
                 session.run(request, () -> session.execute(request, text(m, 3), number(m, 4), number(m, 5)));
             } else if (kind == METADATA) {
                 session.run(request, () -> session.metadata(request, number(m, 3), (String) m.get(4), (String) m.get(5),

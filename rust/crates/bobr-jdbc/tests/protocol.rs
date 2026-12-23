@@ -77,6 +77,7 @@ fn messages_have_the_meaning_java_gave_them() {
             sql: hidden("select 1"),
             max_rows: 200,
             max_bytes: 1 << 20,
+            whole: false,
         }
     );
     let Message::Columns { columns, .. } = decoded("columns") else {
@@ -276,6 +277,7 @@ fn a_broken_channel_reports_each_request_and_sends_nothing_more() {
         sql: Hidden("delete from t".to_owned()),
         max_rows: 1,
         max_bytes: 1,
+        whole: false,
     };
     let mut replies = frames(&[
         hello(VERSION),

@@ -26,7 +26,7 @@ import java.util.List;
  * Numbers of the channel. The messages are described in README.md.
  */
 public final class Protocol {
-    public static final long VERSION = 1;
+    public static final long VERSION = 2;
 
     public static final long HELLO = 0;
     public static final long CONNECT = 1;

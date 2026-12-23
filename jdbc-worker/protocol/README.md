@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 0 | hello, обе стороны | version, [capability] |
 | 1 | connect | request, класс драйвера, [путь к JAR], url, [[ключ, значение]], autoCommit |
-| 2 | execute | request, session, sql, max_rows, max_bytes |
+| 2 | execute | request, session, sql, max_rows, max_bytes, whole (значения целиком, до 2 МиБ каждое) |
 | 3 | fetch | request запроса execute, max_rows, max_bytes |
 | 4 | cancel | request |
 | 5 | close | request запроса execute |

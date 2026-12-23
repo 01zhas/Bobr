@@ -27,6 +27,7 @@ fn query(worker: &Supervisor, session: Session, sql: &str) -> Result<Vec<Vec<Val
             sql: Hidden(sql.to_owned()),
             max_rows: 1000,
             max_bytes: 1 << 20,
+            whole: false,
         })
         .expect("execute");
     loop {

@@ -69,6 +69,7 @@ fn run(worker: &Supervisor, session: Session, sql: &str) {
             sql: Hidden(sql.to_owned()),
             max_rows: 1,
             max_bytes: 1 << 20,
+            whole: false,
         })
         .expect("execute");
     let reply = next(&mut request);

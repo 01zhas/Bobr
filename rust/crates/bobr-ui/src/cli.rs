@@ -309,7 +309,7 @@ impl Host for Terminal<'_> {
         let canceled = move || interrupted.load(Ordering::Relaxed);
         let (outcome, open) =
             self.statements
-                .execute_open(sql, &canceled, &mut |event| match event {
+                .execute_whole(sql, &canceled, &mut |event| match event {
                     Event::Columns(found) => {
                         json = (0..found.len())
                             .filter(|&i| found[i].type_name.to_ascii_lowercase().contains("json"))

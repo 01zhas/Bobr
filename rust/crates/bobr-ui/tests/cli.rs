@@ -116,6 +116,13 @@ fn a_script_of_a_file_and_of_the_input_is_written_as_csv() {
     );
     assert_eq!(text(&many.stdout).lines().count(), 2501);
 
+    // a value longer than a preview is written whole
+    let long = "SELECT repeat('я', 100000) AS t, decode(repeat('ab', 70000), 'hex') AS b";
+    let large = run(&root, &["run", "-c", "local", "-e", long], "");
+    assert!(large.status.success(), "{}", text(&large.stderr));
+    assert!(text(&large.stdout).contains(&"я".repeat(100000)));
+    assert!(text(&large.stdout).len() > 340_000);
+
     let failed = run(&root, &["run", "-c", "local"], "SELECT 1;\nSELECT nothing;");
     assert_eq!(failed.status.code(), Some(1));
     assert!(text(&failed.stderr).contains("line 2:"));

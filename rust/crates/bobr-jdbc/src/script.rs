@@ -53,12 +53,33 @@ impl Connection<'_> {
         cancelled: &dyn Fn() -> bool,
         events: &mut dyn FnMut(Event),
     ) -> (Outcome, Option<Execution>) {
+        self.start(sql, false, cancelled, events)
+    }
+
+    /// As [`Connection::execute_open`], with large values whole: what an export reads.
+    pub fn execute_whole(
+        &mut self,
+        sql: &str,
+        cancelled: &dyn Fn() -> bool,
+        events: &mut dyn FnMut(Event),
+    ) -> (Outcome, Option<Execution>) {
+        self.start(sql, true, cancelled, events)
+    }
+
+    fn start(
+        &mut self,
+        sql: &str,
+        whole: bool,
+        cancelled: &dyn Fn() -> bool,
+        events: &mut dyn FnMut(Event),
+    ) -> (Outcome, Option<Execution>) {
         self.operation += 1;
         let statement = Statement {
             sql: Hidden(sql.to_owned()),
             grammar: self.grammar,
             page_rows: self.page_rows,
             confirmed: true,
+            whole,
         };
         let started = Execution::start(
             self.worker,

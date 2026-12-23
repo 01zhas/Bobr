@@ -53,7 +53,7 @@ public class CorpusTest {
             List.of(List.of("user", "bench"), List.of("password", "synthetic")), false));
         corpus.put("metadata", message(METADATA, 6, 7, 2, null, "public", "t", 200, 1_048_576));
         corpus.put("driver-info", message(DRIVER_INFO, 7, "org.test.Driver", List.of("/drivers/a.jar"), "jdbc:test:db"));
-        corpus.put("execute", message(EXECUTE, 2, 7, "select 1", 200, 1_048_576));
+        corpus.put("execute", message(EXECUTE, 2, 7, "select 1", 200, 1_048_576, false));
         corpus.put("fetch", message(FETCH, 2, 200, 1_048_576));
         corpus.put("cancel", message(CANCEL, 2));
         corpus.put("close", message(CLOSE, 2));

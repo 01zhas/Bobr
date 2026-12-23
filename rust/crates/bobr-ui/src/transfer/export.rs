@@ -176,7 +176,7 @@ impl<'a> Query<'a> {
         let mut columns = Vec::new();
         let mut json = Vec::new();
         let mut rows = Vec::new();
-        let (outcome, open) = connection.execute_open(&sql, canceled, &mut |event| match event {
+        let (outcome, open) = connection.execute_whole(&sql, canceled, &mut |event| match event {
             Event::Columns(found) => {
                 json = (0..found.len())
                     .filter(|&i| found[i].type_name.to_ascii_lowercase().contains("json"))

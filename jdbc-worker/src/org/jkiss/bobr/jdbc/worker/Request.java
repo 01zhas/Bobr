@@ -23,6 +23,8 @@ final class Request {
     final long id;
     final Session session;
     Result result;
+    /** Large values are sent whole. Set before the request reaches the thread of the session. */
+    boolean whole;
     volatile java.sql.Statement running;
     volatile boolean canceled;
 

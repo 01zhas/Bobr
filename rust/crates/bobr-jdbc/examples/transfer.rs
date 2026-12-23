@@ -77,6 +77,7 @@ fn main() {
             sql: Hidden(env("BOBR_JDBC_SQL")),
             max_rows: PAGE,
             max_bytes: 4 << 20,
+            whole: false,
         })
         .expect("execute");
     let mut table = None;

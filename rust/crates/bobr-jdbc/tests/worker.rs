@@ -79,6 +79,7 @@ fn execute(
         sql: Hidden(sql.to_owned()),
         max_rows,
         max_bytes: 1 << 20,
+        whole: false,
     })
 }
 
@@ -333,6 +334,7 @@ mod statements {
 
     fn statement(sql: &str, grammar: Grammar, page_rows: u64, confirmed: bool) -> Statement {
         Statement {
+            whole: false,
             sql: Hidden(sql.to_owned()),
             grammar,
             page_rows,
