@@ -48,6 +48,8 @@ pub(super) struct Head {
     /// `a.b.` before the word.
     pub qualifier: Vec<Name>,
     pub position: Position,
+    /// Nothing of the statement stands before the word.
+    pub first: bool,
 }
 
 pub(super) struct Statement {
@@ -114,6 +116,7 @@ pub(super) fn head(grammar: Grammar, before: &str) -> Option<Head> {
         length: 0,
         qualifier: Vec::new(),
         position: Position::Expression,
+        first: false,
     };
     if let Some(unclosed) = unclosed {
         let rest = String::from_utf16_lossy(&units[unclosed.offset..]);
@@ -153,6 +156,7 @@ pub(super) fn head(grammar: Grammar, before: &str) -> Option<Head> {
         at -= 2;
     }
     head.position = position(&lexemes[..at]);
+    head.first = lexemes.is_empty();
     Some(head)
 }
 

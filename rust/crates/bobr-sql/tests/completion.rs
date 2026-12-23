@@ -70,6 +70,25 @@ fn finish(load: Load) {
                 ("comment", "Sum of an order"),
             ],
         )],
+        (ObjectKind::Key, ["s1", "items"]) => vec![
+            object(kind, "items_pkey", &[("definition", "PRIMARY KEY (sku)")]),
+            object(
+                kind,
+                "items_order",
+                &[(
+                    "definition",
+                    "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE",
+                )],
+            ),
+        ],
+        (ObjectKind::Key, ["s2", "orders"]) => vec![object(
+            kind,
+            "orders_first",
+            &[(
+                "definition",
+                "FOREIGN KEY (id, vendor) REFERENCES s1.orders(id, \"customer\")",
+            )],
+        )],
         _ => Vec::new(),
     };
     load.finish(Answer::Complete(objects));
@@ -318,4 +337,46 @@ fn every_cursor_position_of_broken_text_is_answered() {
             assert!(list.replace.start <= list.replace.end);
         }
     }
+}
+
+#[test]
+fn join_conditions_follow_foreign_keys() {
+    let cases = [
+        (
+            "SELECT * FROM orders o JOIN items i ON |",
+            Some("i.order_id = o.id"),
+        ),
+        (
+            "SELECT * FROM s1.items JOIN s1.orders o ON |",
+            Some("s1.items.order_id = o.id"),
+        ),
+        (
+            "SELECT * FROM orders o JOIN s2.orders v ON |",
+            Some("v.id = o.id AND v.vendor = o.\"customer\""),
+        ),
+        ("SELECT * FROM s2.orders v JOIN items i ON |", None),
+        (
+            "SELECT * FROM orders o JOIN items i ON i.order_id = 1 WHERE |",
+            None,
+        ),
+    ];
+    let catalog = Catalog::new(1 << 20);
+    for (sql, expected) in cases {
+        let (list, _) = list(sql, Some("s1"), &catalog);
+        let condition = list.proposals.iter().find(|p| p.text.contains(" = "));
+        assert_eq!(condition.map(|p| p.text.as_str()), expected, "{sql}");
+    }
+}
+
+#[test]
+fn a_statement_starts_with_the_words_which_may_start_one() {
+    let catalog = Catalog::new(1 << 20);
+    let words = |sql: &str| -> Vec<String> {
+        let list = list(sql, Some("s1"), &catalog).0;
+        list.proposals.into_iter().map(|p| p.text).collect()
+    };
+    let start = words("SELECT 1; |");
+    assert!(start.iter().any(|w| w == "SELECT"));
+    assert!(!start.iter().any(|w| w == "WHERE"));
+    assert!(words("SELECT 1 |").iter().any(|w| w == "WHERE"));
 }

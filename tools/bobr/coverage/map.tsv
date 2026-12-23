@@ -106,7 +106,7 @@ bundle	org.jkiss.dbeaver.model.datadam	core	BOBR-136		java
 bundle	org.jkiss.dbeaver.model.erd	core	BOBR-129		java
 bundle	org.jkiss.dbeaver.model.event	core	BOBR-79,BOBR-86,BOBR-194		excluded
 bundle	org.jkiss.dbeaver.model.jdbc	jdbc	BOBR-82,BOBR-98,BOBR-99,BOBR-138,BOBR-213	rust/crates/bobr-jdbc/tests/worker.rs	partial
-bundle	org.jkiss.dbeaver.model.lsm	core	BOBR-78,BOBR-85,BOBR-92,BOBR-190	rust/crates/bobr-sql/tests/analysis.rs,rust/crates/bobr-sql/tests/completion.rs	partial
+bundle	org.jkiss.dbeaver.model.lsm	core	BOBR-78,BOBR-85,BOBR-92,BOBR-190	rust/crates/bobr-sql/tests/analysis.rs,rust/crates/bobr-sql/tests/completion.rs,rust/crates/bobr-sql/tests/semantics.rs,rust/crates/bobr-sql/tests/java_parity.rs	partial
 bundle	org.jkiss.dbeaver.model.lsp	core	BOBR-85,BOBR-92,BOBR-122,BOBR-212		java
 bundle	org.jkiss.dbeaver.model.nio	core	BOBR-84,BOBR-193		excluded
 bundle	org.jkiss.dbeaver.model.rcp	infra	BOBR-76,BOBR-105,BOBR-143		java

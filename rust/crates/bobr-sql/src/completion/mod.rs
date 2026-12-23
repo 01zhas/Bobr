@@ -17,7 +17,10 @@ use bobr_catalog::{
     Answer, Catalog, ConnectionId, Key, Load, Object, ObjectKind, Request, Segment, Ticket,
 };
 
-use crate::analysis::{Analysis, Clause, Cte, Document, Grammar, TableRef, analyze};
+use sqlparser::keywords::Keyword;
+use sqlparser::tokenizer::Token;
+
+use crate::analysis::{Analysis, Clause, Cte, Document, Grammar, TableRef, analyze, tokenize};
 use crate::profile::Profile;
 use statement::{Head, Name, Position, projection};
 
@@ -284,15 +287,14 @@ impl<'a> Pass<'a> {
         Some(path)
     }
 
-    fn catalog_columns(&mut self, table: &[Name]) -> Vec<Column> {
+    /// The path of the table or view of the database which these names name.
+    fn catalog_table(&mut self, table: &[Name]) -> Option<Vec<Segment>> {
         let (schema, name) = match table {
             [name] => (self.active_schema(), name),
             [.., schema, name] => (self.namespace(schema), name),
-            [] => return Vec::new(),
+            [] => return None,
         };
-        let Some(mut path) = schema else {
-            return Vec::new();
-        };
+        let mut path = schema?;
         for kind in [
             ObjectKind::Table,
             ObjectKind::View,
@@ -301,18 +303,97 @@ impl<'a> Pass<'a> {
             let objects = self.objects(&path, kind);
             if let Some(object) = self.find(objects, name) {
                 path.push(Segment::new(kind, object.name));
-                return self
-                    .objects(&path, ObjectKind::Column)
-                    .into_iter()
-                    .map(|column| Column {
-                        data_type: property(&column, TYPE_PROPERTY),
-                        documentation: property(&column, COMMENT_PROPERTY),
-                        name: column.name.into(),
-                    })
-                    .collect();
+                return Some(path);
             }
         }
-        Vec::new()
+        None
+    }
+
+    fn catalog_columns(&mut self, table: &[Name]) -> Vec<Column> {
+        let Some(path) = self.catalog_table(table) else {
+            return Vec::new();
+        };
+        self.objects(&path, ObjectKind::Column)
+            .into_iter()
+            .map(|column| Column {
+                data_type: property(&column, TYPE_PROPERTY),
+                documentation: property(&column, COMMENT_PROPERTY),
+                name: column.name.into(),
+            })
+            .collect()
+    }
+
+    /// Conditions which join two tables of the query along a foreign key of one of them. Only
+    /// PostgreSQL lists the keys with their definitions.
+    fn join_conditions(&mut self, tables: &[&TableRef], ctes: &[&Cte]) {
+        if self.completion.grammar != Grammar::PostgreSql {
+            return;
+        }
+        let Some(depth) = tables.iter().map(|t| t.depth).max() else {
+            return;
+        };
+        let mut found = Vec::new();
+        for table in tables.iter().filter(|t| t.depth == depth) {
+            let cte = matches!(&table.name[..], [name]
+                if ctes.iter().any(|c| c.name.eq_ignore_ascii_case(name)));
+            if cte || table.name.is_empty() {
+                continue;
+            }
+            let names: Vec<Name> = table
+                .name
+                .iter()
+                .map(|part| Name::as_written(part, &self.completion.statement))
+                .collect();
+            if let Some(path) = self.catalog_table(&names) {
+                found.push((*table, path));
+            }
+        }
+        let qualifier =
+            |table: &TableRef| table.alias.clone().unwrap_or_else(|| table.name.join("."));
+        for (from, (table, path)) in found.iter().enumerate() {
+            for key in self.objects(path, ObjectKind::Key) {
+                let Some(key) = property(&key, "definition").and_then(|d| foreign_key(&d)) else {
+                    continue;
+                };
+                for (to, (other, target)) in found.iter().enumerate() {
+                    let [.., namespace, relation] = &target[..] else {
+                        continue;
+                    };
+                    // A name without a schema is of a table on the search path.
+                    let schema = match &key.schema {
+                        Some(schema) => *namespace.name == **schema,
+                        None => {
+                            *namespace.name == *"public"
+                                || self.completion.session.schema.as_deref()
+                                    == Some(&*namespace.name)
+                        }
+                    };
+                    if from == to || !schema || *relation.name != *key.table {
+                        continue;
+                    }
+                    let text = key
+                        .columns
+                        .iter()
+                        .map(|(own, referenced)| {
+                            format!(
+                                "{}.{own} = {}.{referenced}",
+                                qualifier(table),
+                                qualifier(other)
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" AND ");
+                    if self.matches(&text) {
+                        self.add(Proposal {
+                            text,
+                            kind: ProposalKind::Column,
+                            data_type: None,
+                            documentation: None,
+                        });
+                    }
+                }
+            }
+        }
     }
 
     /// The columns of a table of the query: a CTE, a derived table or a table of the database.
@@ -592,6 +673,9 @@ impl<'a> Pass<'a> {
                     | Clause::Set
             );
         if expression {
+            if context.clause == Clause::On {
+                self.join_conditions(&tables, &ctes);
+            }
             self.visible_columns(&tables, &ctes);
             for table in &tables {
                 if let Some(alias) = &table.alias {
@@ -655,8 +739,15 @@ impl<'a> Pass<'a> {
         }
     }
 
+    /// At the start of a statement only the words which may start one, as Java offers them there.
     fn keywords(&mut self) {
-        self.words(&self.completion.profile.keywords, ProposalKind::Keyword);
+        let profile = self.completion.profile;
+        let words = if self.completion.head.first {
+            &profile.starts
+        } else {
+            &profile.keywords
+        };
+        self.words(words, ProposalKind::Keyword);
     }
 
     fn functions(&mut self) {
@@ -718,6 +809,57 @@ fn named(table: &TableRef, qualifier: &[Name]) -> bool {
                     .all(|(part, name)| same(part, name))
         }
     }
+}
+
+struct ForeignKey {
+    schema: Option<String>,
+    table: String,
+    /// Each column of the key and the one it refers to, as they have to be written.
+    columns: Vec<(String, String)>,
+}
+
+/// Reads `FOREIGN KEY (a, b) REFERENCES s.t(x, y) …`, as `pg_get_constraintdef` writes it.
+fn foreign_key(definition: &str) -> Option<ForeignKey> {
+    let (lexemes, _) = tokenize(Grammar::PostgreSql, definition);
+    let mut tokens = lexemes.into_iter().map(|lexeme| lexeme.token).peekable();
+    let word = |token: Option<Token>| match token {
+        Some(Token::Word(word)) => Some(word),
+        _ => None,
+    };
+    for keyword in [Keyword::FOREIGN, Keyword::KEY] {
+        if word(tokens.next())?.keyword != keyword {
+            return None;
+        }
+    }
+    let list = |tokens: &mut std::iter::Peekable<_>| {
+        if tokens.next() != Some(Token::LParen) {
+            return None;
+        }
+        let mut names = Vec::new();
+        loop {
+            names.push(word(tokens.next())?.to_string());
+            match tokens.next()? {
+                Token::Comma => {}
+                Token::RParen => return Some(names),
+                _ => return None,
+            }
+        }
+    };
+    let own = list(&mut tokens)?;
+    if word(tokens.next())?.keyword != Keyword::REFERENCES {
+        return None;
+    }
+    let mut schema = None;
+    let mut table = word(tokens.next())?.value;
+    if tokens.next_if_eq(&Token::Period).is_some() {
+        schema = Some(std::mem::replace(&mut table, word(tokens.next())?.value));
+    }
+    let referenced = list(&mut tokens)?;
+    (own.len() == referenced.len()).then(|| ForeignKey {
+        schema,
+        table,
+        columns: own.into_iter().zip(referenced).collect(),
+    })
 }
 
 /// A part of a statement by UTF-16 offsets.
