@@ -975,6 +975,7 @@ dependencies = [
  "bobr-data",
  "bobr-jdbc",
  "bobr-sql",
+ "regex",
  "roxmltree",
  "serde_json",
  "sha1",
