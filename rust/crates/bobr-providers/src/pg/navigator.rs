@@ -213,7 +213,8 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
              d.datcollate as collation, d.datname = pg_catalog.current_database() as current, \
              d.datallowconn as connectable, \
              pg_catalog.shobj_description(d.oid, 'pg_database') as comment \
-             from pg_catalog.pg_database d where not d.datistemplate"
+             from pg_catalog.pg_database d where not d.datistemplate \
+             or pg_catalog.current_setting('bobr.show_templates', true) = 'on'"
                 .to_owned(),
             "d.datname",
             "1",

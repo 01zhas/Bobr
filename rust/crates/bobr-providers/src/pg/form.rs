@@ -58,7 +58,17 @@ const FIELDS: &[Field] = &[
     field("sslrootcert", "CA certificate", FieldKind::File, ""),
     field("sslcert", "Client certificate", FieldKind::File, ""),
     field("sslkey", "Client private key", FieldKind::File, ""),
+    field("role", "Session role", FieldKind::Text, ""),
+    field(
+        "show_templates",
+        "Show template databases",
+        FieldKind::Choice(&["true"]),
+        "",
+    ),
 ];
+
+/// The setting under which the navigator of the connection lists template databases.
+pub(super) const TEMPLATES: &str = "bobr.show_templates";
 
 pub fn form() -> &'static [Field] {
     FIELDS
@@ -72,6 +82,8 @@ fn invalid(message: String) -> Error {
 pub fn settings(values: &BTreeMap<String, String>) -> Result<(Settings, Option<Password>), Error> {
     let mut settings = Settings::default();
     let mut password = None;
+    // what the server is told about each session at its start
+    let mut options = Vec::new();
     for (id, value) in values {
         let field = FIELDS
             .iter()
@@ -99,8 +111,18 @@ pub fn settings(values: &BTreeMap<String, String>) -> Result<(Settings, Option<P
             "database" => settings.database = Some(value),
             "user" => settings.user = Some(value),
             "password" => password = Some(Password(value)),
+            // the server splits the options at spaces, which a backslash keeps
+            "role" => {
+                let role = value.replace('\\', "\\\\").replace(' ', "\\ ");
+                options.push(format!("-c role={role}"));
+            }
+            "show_templates" => options.push(format!("-c {TEMPLATES}=on")),
             property => settings.properties.push((property.to_owned(), value)),
         }
+    }
+    if !options.is_empty() {
+        let options = options.join(" ");
+        settings.properties.push(("options".to_owned(), options));
     }
     if settings.host.is_none() {
         return Err(invalid("Host is required".to_owned()));
@@ -132,6 +154,23 @@ mod tests {
         assert_eq!(settings.port.as_deref(), Some("5433"));
         assert_eq!(settings.properties, [("sslmode".into(), "require".into())]);
         assert_eq!(password, Some(Password("secret".into())));
+    }
+
+    #[test]
+    fn the_role_and_the_templates_are_options_of_the_session() {
+        let (settings, _) = settings(&values(&[
+            ("host", "db"),
+            ("role", "data readers"),
+            ("show_templates", "true"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            settings.properties,
+            [(
+                "options".into(),
+                "-c role=data\\ readers -c bobr.show_templates=on".into()
+            )]
+        );
     }
 
     #[test]

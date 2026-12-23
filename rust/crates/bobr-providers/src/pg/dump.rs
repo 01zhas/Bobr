@@ -69,9 +69,10 @@ impl Server {
             let found = settings.properties.iter().find(|(key, _)| key == name);
             found.map(|(_, value)| value.clone())
         };
-        let ssl = [
+        let variables = [
             ("sslmode", "PGSSLMODE"),
             ("sslrootcert", "PGSSLROOTCERT"),
+            ("options", "PGOPTIONS"),
             ("sslcert", "PGSSLCERT"),
             ("sslkey", "PGSSLKEY"),
         ]
@@ -83,7 +84,7 @@ impl Server {
             port: given(&settings.port),
             user: given(&settings.user),
             password: password.cloned(),
-            ssl,
+            ssl: variables,
         })
     }
 
