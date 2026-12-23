@@ -134,7 +134,7 @@ public final class Worker {
                 request.session.run(request, () -> request.session.close(request));
             }
         } else if (kind == EXECUTE || kind == METADATA || kind == COMMIT || kind == ROLLBACK || kind == DISCONNECT
-            || kind == AUTO_COMMIT) {
+            || kind == AUTO_COMMIT || kind == PING) {
             Session session = sessions.get(number(m, 2));
             if (session == null) {
                 reply(id, failed(id, QUERY_FAILED, NOT_APPLIED, null, 0, "There is no such connection"));
@@ -149,6 +149,8 @@ public final class Worker {
             } else if (kind == DISCONNECT) {
                 sessions.remove(session.id);
                 session.run(request, () -> session.disconnect(request));
+            } else if (kind == PING) {
+                session.run(request, () -> session.ping(request));
             } else if (kind == AUTO_COMMIT) {
                 session.run(request, () -> session.autoCommit(request, (Boolean) m.get(3)));
             } else {

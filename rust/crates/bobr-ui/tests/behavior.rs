@@ -66,7 +66,7 @@ fn a_production_connection_is_careful(cx: &mut TestAppContext) {
     let state = serde_json::json!({"version": 1, "projects": {"General": {"profiles": {
         "p1": {"name": "shop", "driver": "postgres-jdbc", "read-only": true, "configuration": {
             "host": "localhost", "port": port, "database": "postgres", "user": user,
-            "type": "prod", "bootstrap": {
+            "type": "prod", "keepAlive": 30, "closeIdle": 300, "bootstrap": {
                 "defaultSchema": "pg_catalog",
                 "txnIsolation": 8,
                 "query": ["set bobr.boot = 'it''s here'", "select no_such_column"],
@@ -122,4 +122,27 @@ fn a_production_connection_is_careful(cx: &mut TestAppContext) {
             "Text(\"pg_catalog\")"
         ]]
     );
+
+    // the keep-alive asks the server and the connection stays, without beginning a transaction
+    for _ in 0..3 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(31));
+        cx.run_until_parked();
+    }
+    let connected =
+        |cx: &mut TestAppContext| cx.update(|cx| main.read(cx).session_shown(cx).connected);
+    assert!(connected(cx));
+
+    // after the idle time the connection stays while its transaction is open
+    let idle = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(301));
+        cx.run_until_parked();
+    };
+    idle(cx);
+    assert!(connected(cx));
+    dispatch(cx, window, commands::Commit);
+    idle(cx);
+    idle(cx);
+    assert!(!connected(cx));
 }

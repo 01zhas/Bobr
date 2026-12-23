@@ -139,6 +139,19 @@ final class Session {
         }
     }
 
+    void ping(@NotNull Request request) {
+        try {
+            if (connection.isValid(10)) {
+                worker.reply(request.id, message(DONE, request.id, (Object) null));
+            } else {
+                worker.reply(request.id, Worker.failed(request.id, Worker.CONNECTION_LOST, Worker.NOT_APPLIED,
+                    null, 0, "The connection is closed"));
+            }
+        } catch (SQLException e) {
+            fail(request, e);
+        }
+    }
+
     void autoCommit(@NotNull Request request, boolean on) {
         try {
             connection.setAutoCommit(on);

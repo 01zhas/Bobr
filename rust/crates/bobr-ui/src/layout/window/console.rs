@@ -83,7 +83,11 @@ impl Console {
         self.sessions.entry(generation).or_default()
     }
 
-    fn running(&self, generation: u64) -> bool {
+    pub(super) fn pending_of(&self, generation: u64) -> usize {
+        self.sessions.get(&generation).map_or(0, |s| s.pending)
+    }
+
+    pub(super) fn running(&self, generation: u64) -> bool {
         self.sessions
             .get(&generation)
             .is_some_and(|session| session.running.is_some())
@@ -726,7 +730,7 @@ impl MainWindow {
         self.close_connection(active, window, cx);
     }
 
-    fn close_connection(
+    pub(super) fn close_connection(
         &mut self,
         active: Arc<Active>,
         window: &mut Window,

@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 mod console;
 mod history;
+mod monitor;
 pub(crate) mod save;
 mod settings;
 mod transfer;
@@ -51,6 +52,8 @@ pub struct MainWindow {
     settings: Settings,
     session: Session,
     console: console::Console,
+    monitor: monitor::Monitor,
+    _watch: Task<()>,
     save_layout: Option<Task<()>>,
     /// The tabs of database objects which were opened.
     objects: Vec<WeakEntity<ObjectPanel>>,
@@ -148,6 +151,8 @@ impl MainWindow {
             settings,
             session: Session::default(),
             console: console::Console::new(java),
+            monitor: monitor::Monitor::default(),
+            _watch: Self::watch(window, cx),
             save_layout: None,
             objects: Vec::new(),
             diagrams: Vec::new(),
@@ -1101,6 +1106,10 @@ impl Render for MainWindow {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            // for the idle disconnect
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.touched(cx)))
+            .capture_key_down(cx.listener(|this, _, _, cx| this.touched(cx)))
+            .on_scroll(cx.listener(|this, _, _, cx| this.touched(cx)))
             .on_action(cx.listener(Self::new_script))
             .on_action(cx.listener(Self::choose_file))
             .on_action(cx.listener(Self::close_all))

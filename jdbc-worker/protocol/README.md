@@ -18,6 +18,7 @@
 | 9 | metadata | request, session, что (0 схемы, 1 таблицы и представления, 2 колонки), каталог, схема, таблица (каждое имя или nil), max_rows, max_bytes |
 | 10 | driver-info | request, класс драйвера, [путь к JAR], url |
 | 11 | autocommit | request, session, включить ли; включение фиксирует открытую транзакцию |
+| 12 | ping | request, session; `Connection.isValid`, транзакцию не начинает |
 | 20 | connected | request, session |
 | 21 | columns | request, [[имя, java.sql.Types, тип СУБД, precision, scale]] |
 | 22 | page | request, номер с 1, есть ли ещё, [[ячейка]] |

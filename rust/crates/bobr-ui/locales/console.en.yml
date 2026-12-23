@@ -13,6 +13,8 @@ console.danger_text: "It changes or removes all rows or an object, or it is not 
 console.confirm_title: "Execute?"
 console.confirm_text: "Run it on the connection"
 console.read_only: "read only"
+console.idle_disconnected: "Disconnected for being idle:"
+console.keep_alive_failed: "Keep-alive failed:"
 console.updated: "Updated rows"
 console.unknown: "The result is unknown:"
 console.canceled: "Canceled"

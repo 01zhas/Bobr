@@ -182,6 +182,17 @@ impl Active {
         })
     }
 
+    /// The main session and those of other databases.
+    pub fn sessions(&self) -> Vec<Session> {
+        let others = self
+            .databases
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        std::iter::once(self.session)
+            .chain(others.values().copied())
+            .collect()
+    }
+
     /// The database the connection was opened to.
     pub fn database(&self) -> String {
         let named = self.login.settings.database.clone();

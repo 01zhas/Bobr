@@ -146,6 +146,7 @@ impl<W: Write> Sender<W> {
                 Message::Connect { request, .. }
                 | Message::Rollback { request, .. }
                 | Message::Disconnect { request, .. }
+                | Message::Ping { request, .. }
                 | Message::Metadata { request, .. }
                 | Message::DriverInfo { request, .. } => Some((*request, Outcome::NotApplied)),
                 // these continue or end a request which is already pending, if it still is

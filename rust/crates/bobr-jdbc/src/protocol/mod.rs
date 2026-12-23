@@ -145,6 +145,11 @@ pub enum Message {
         session: u64,
         on: bool,
     },
+    /// Asks the driver whether the connection still works, as `Connection.isValid`.
+    Ping {
+        request: u64,
+        session: u64,
+    },
 
     // From the worker
     Connected {
@@ -412,6 +417,9 @@ impl Message {
                 (*session).into(),
                 (*on).into(),
             ],
+            Self::Ping { request, session } => {
+                vec![12.into(), (*request).into(), (*session).into()]
+            }
             Self::Warnings { request, texts } => vec![
                 26.into(),
                 (*request).into(),
@@ -546,6 +554,10 @@ impl Message {
                 request: f.uint()?,
                 session: f.uint()?,
                 on: f.bool()?,
+            },
+            12 => Self::Ping {
+                request: f.uint()?,
+                session: f.uint()?,
             },
             26 => Self::Warnings {
                 request: f.uint()?,

@@ -331,6 +331,23 @@ pub fn transaction(
     finished(action, reply.unwrap_or_else(|| request.receive()))
 }
 
+/// Keeps the connection of the session alive; an error means that it no longer works. No
+/// transaction is begun.
+pub fn ping(worker: &Supervisor, session: Session, timeout: Duration) -> Result<(), String> {
+    let mut request = worker
+        .on(session, |request, session| Message::Ping {
+            request,
+            session,
+        })
+        .map_err(|gone| gone.error.to_string())?;
+    match request.next_timeout(timeout) {
+        Some(Ok(Message::Done { .. })) => Ok(()),
+        Some(Ok(Message::Failed(failure))) => Err(failure.message.0),
+        Some(Err(gone)) => Err(gone.error.to_string()),
+        _ => Err("The connection did not answer".to_owned()),
+    }
+}
+
 fn finished(action: Transaction, reply: Result<Message, Gone>) -> Result<(), (Outcome, Problem)> {
     match reply {
         Ok(Message::Done { .. }) => Ok(()),

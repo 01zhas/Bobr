@@ -13,6 +13,8 @@ console.danger_text: "Он меняет или удаляет все строк�
 console.confirm_title: "Выполнить?"
 console.confirm_text: "Запуск в подключении"
 console.read_only: "только чтение"
+console.idle_disconnected: "Отключено из-за простоя:"
+console.keep_alive_failed: "Keep-alive не прошёл:"
 console.updated: "Изменено строк"
 console.unknown: "Результат неизвестен:"
 console.canceled: "Отменено"
