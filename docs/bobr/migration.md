@@ -379,3 +379,7 @@ BOBR-90. `bobr_transfer::run` читает порции из `Source`, отда�
 ### 48. Пароли DBeaver: только чтение, по согласию пользователя (2026-12-23)
 
 `bobr_workspace::secrets` читает `credentials-config*.json` и защищённое хранилище Eclipse, `bobr_credentials::dbeaver_master_passwords` ищет мастер-пароль в Secret Service, KWallet или Keychain. Новый клиент не создаёт, не переносит и не меняет чужие записи: свои пароли он кладёт в хранилище ОС сам (BOBR-83), поэтому генерация и миграция мастер-пароля из `model.security` не нужна. Проверено на Linux с настоящим gnome-keyring и заглушкой KWallet, формат файлов по эталонам настоящей Java; чтение Keychain на macOS только компилируется. Подробности: [README](../../rust/crates/bobr-workspace/README.md). Откат: убрать модули `secrets`, `dbeaver` и `kwallet`.
+
+### 49. model.nio не переносится (2026-12-23)
+
+BOBR-193. Olzhas выбрал «Не переносить» на карточке в проекте. Модуль даёт базовые классы для подключаемых файловых систем (`dbvfs://`), но в DBeaver CE никто не подключён к точке расширения `org.jkiss.dbeaver.fileSystem`, а сами классы использует только мост к Eclipse EFS в `model.rcp`. Пользователь CE ничего не теряет. Java-код не удаляется.
