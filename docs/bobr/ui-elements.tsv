@@ -1,0 +1,545 @@
+place	element	name	state	ui_issue	function_issue	note
+Меню «Файл»	org.eclipse.ui.edit.rename	Rename	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Файл»	org.eclipse.ui.file.close	Close	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Файл»	org.eclipse.ui.file.exit	Exit	есть			
+Меню «Файл»	org.eclipse.ui.file.export	Export	нет	BOBR-274	BOBR-260	
+Меню «Файл»	org.eclipse.ui.file.import	Import	нет	BOBR-274	BOBR-260	
+Меню «Файл»	org.eclipse.ui.file.print	Print	нет	BOBR-274	BOBR-280	
+Меню «Файл»	org.eclipse.ui.file.properties	Properties	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Файл»	org.eclipse.ui.file.refresh	Refresh	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Файл»	org.eclipse.ui.file.save	Save	есть			
+Меню «Файл»	org.eclipse.ui.file.saveAll	Save All	нет	BOBR-274	BOBR-280	
+Меню «Файл»	org.eclipse.ui.file.saveAs	Save As	нет	BOBR-274	BOBR-280	
+Меню «Файл»	org.eclipse.ui.newWizard	New	нет	BOBR-274	BOBR-280	
+Меню «Файл»	org.eclipse.ui.window.preferences	Preferences	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Файл»	code:recent-editors	Недавние редакторы	нет	BOBR-274	BOBR-280	
+Меню «Файл»	code:open-local-file	Открыть файл	есть			
+Меню «Файл»	code:switch-workspace	Сменить рабочую область	нет	BOBR-274	BOBR-280	
+Меню «Файл» > Git	org.jkiss.dbeaver.core.view.toggle	Show/Hide view	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Файл» > Git	org.jkiss.dbeaver.git.commands.commit	Commit changes to Git	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Файл» > Git	org.jkiss.dbeaver.git.commands.projectFromGit	Create project from Git	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Файл» > Git	org.jkiss.dbeaver.git.commands.share	Share project in Git	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Файл» > Git	org.jkiss.dbeaver.git.commands.update	Update changes from Git	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	dynamic:org.eclipse.ui.edit.delete	Delete	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.eclipse.ui.edit.copy	Copy	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.eclipse.ui.edit.cut	Cut	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.eclipse.ui.edit.findReplace	Find/Replace	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.eclipse.ui.edit.paste	Paste	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.eclipse.ui.edit.redo	Redo	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.eclipse.ui.edit.selectAll	Select All	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.eclipse.ui.edit.undo	Undo	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.jkiss.dbeaver.core.edit.copy.special	Advanced Copy	нет	BOBR-274	BOBR-272	
+Меню «Правка»	org.jkiss.dbeaver.core.generate.uuid	Generate UUID	нет	BOBR-274	BOBR-254	
+Меню «Правка»	org.jkiss.dbeaver.core.navigator.bookmark.add	Add Bookmark	нет	BOBR-274	BOBR-257	
+Меню «Правка»	org.jkiss.dbeaver.core.resultset.applyChanges	Apply changes	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.jkiss.dbeaver.core.resultset.generateScript	Generate script	нет	BOBR-274	BOBR-280	
+Меню «Правка»	org.jkiss.dbeaver.core.resultset.rejectChanges	Reject changes	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.jkiss.dbeaver.core.resultset.row.add	Add row	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.jkiss.dbeaver.core.resultset.row.copy	Duplicate row	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.jkiss.dbeaver.core.resultset.row.copy.from.above	Copy from row above	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.jkiss.dbeaver.core.resultset.row.copy.from.below	Copy from row below	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.jkiss.dbeaver.core.resultset.row.delete	Delete current row	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.jkiss.dbeaver.core.resultset.row.edit	Edit cell	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка»	org.jkiss.dbeaver.core.resultset.row.edit.inline	Inline edit	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка» > Format	org.eclipse.ui.edit.text.lowerCase	To Lower Case	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка» > Format	org.eclipse.ui.edit.text.upperCase	To Upper Case	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка» > Format	org.jkiss.dbeaver.ui.editors.sql.comment.multi	Toggle Block Comment	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка» > Format	org.jkiss.dbeaver.ui.editors.sql.comment.single	Toggle Line Comment	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка» > Format	org.jkiss.dbeaver.ui.editors.sql.morph.delimited.list	Morph to delimited list	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка» > Format	org.jkiss.dbeaver.ui.editors.sql.trim.leading.spaces	Trim leading spaces	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка» > Format	org.jkiss.dbeaver.ui.editors.sql.trim.spaces	Trim spaces	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка» > Format	org.jkiss.dbeaver.ui.editors.sql.trim.trailing.spaces	Trim trailing spaces	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Правка» > Format	org.jkiss.dbeaver.ui.editors.sql.word.wrap	Toggle Word Wrap	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Навигация»	org.eclipse.ui.navigate.backwardHistory	Back	нет	BOBR-274	BOBR-280	
+Меню «Навигация»	org.eclipse.ui.navigate.forwardHistory	Forward	нет	BOBR-274	BOBR-280	
+Меню «Навигация»	org.eclipse.ui.navigate.openResource	Open Resource	нет	BOBR-274	BOBR-280	
+Меню «Навигация»	org.jkiss.dbeaver.core.object.goto	Open Database Object ...	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Навигация»	org.jkiss.dbeaver.ui.editors.sql.navigate.object	Open Declaration	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Навигация» > Data	org.jkiss.dbeaver.core.resultset.count	Row Count	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Навигация» > Data	org.jkiss.dbeaver.core.resultset.fetch.all	Fetch All Data	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Навигация» > Data	org.jkiss.dbeaver.core.resultset.fetch.page	Fetch Next Page	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Навигация» > Data	org.jkiss.dbeaver.core.resultset.focus.filter	Activate filter/data editor	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Навигация» > Data	org.jkiss.dbeaver.core.resultset.navigateLink	Navigate link	нет	BOBR-274	BOBR-280	
+Меню «Навигация» > Data	org.jkiss.dbeaver.core.resultset.row.first	First row	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Навигация» > Data	org.jkiss.dbeaver.core.resultset.row.last	Last row	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Навигация» > Data	org.jkiss.dbeaver.core.resultset.row.next	Next row	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Навигация» > Data	org.jkiss.dbeaver.core.resultset.row.previous	Previous row	не так	BOBR-274		функция есть, но не на этом месте
+Меню «База данных»	org.jkiss.dbeaver.core.commit	Commit	есть			
+Меню «База данных»	org.jkiss.dbeaver.core.connect	Connect	есть			
+Меню «База данных»	org.jkiss.dbeaver.core.connection.readonly	Read-only	нет	BOBR-274	BOBR-257	
+Меню «База данных»	org.jkiss.dbeaver.core.connection.synchronize	Synchronize	нет	BOBR-274	BOBR-257	
+Меню «База данных»	org.jkiss.dbeaver.core.disconnect	Disconnect	есть			
+Меню «База данных»	org.jkiss.dbeaver.core.disconnectAll	Disconnect All	нет	BOBR-274	BOBR-257	
+Меню «База данных»	org.jkiss.dbeaver.core.disconnectOther	Disconnect Others	нет	BOBR-274	BOBR-257	
+Меню «База данных»	org.jkiss.dbeaver.core.disconnectProject	Disconnect Project	нет	BOBR-274	BOBR-257	
+Меню «База данных»	org.jkiss.dbeaver.core.driver.manager	Driver Manager	есть			
+Меню «База данных»	org.jkiss.dbeaver.core.invalidate	Invalidate/Reconnect	есть			
+Меню «База данных»	org.jkiss.dbeaver.core.migrate.connection	Change Connection(s) Driver	нет	BOBR-274	BOBR-259	
+Меню «База данных»	org.jkiss.dbeaver.core.new.connection	New Database Connection	есть			
+Меню «База данных»	org.jkiss.dbeaver.core.new.connection.from.url	New Connection from JDBC URL	нет	BOBR-274	BOBR-259	
+Меню «База данных»	org.jkiss.dbeaver.core.rollback	Rollback	есть			
+Меню «База данных»	org.jkiss.dbeaver.core.txn.log	Transaction log	есть			
+Меню «База данных»	org.jkiss.dbeaver.core.txn.pending	Pending transactions	нет	BOBR-274	BOBR-257	
+Меню «База данных»	org.jkiss.dbeaver.debug.ui.command.debugConfigurationMenu	Database debug ...	не так	BOBR-274		функция есть, но не на этом месте
+Меню «База данных»	org.jkiss.dbeaver.erd.diagram.create	Create New Diagram	не так	BOBR-274		функция есть, но не на этом месте
+Меню «База данных»	org.jkiss.dbeaver.ui.dashboard.open	Open Dashboard	не так	BOBR-274		функция есть, но не на этом месте
+Меню «База данных»	org.jkiss.dbeaver.ui.tools.menu	Context tools	не так	BOBR-274		функция есть, но не на этом месте
+Меню «База данных» > Compare/Migrate	org.jkiss.dbeaver.core.compare.simple	Simple Structure Compare	не так	BOBR-274		функция есть, но не на этом месте
+Меню «База данных» > Tools	dynamic:org.jkiss.dbeaver.core.menu.tools	Tools	не так	BOBR-274		функция есть, но не на этом месте
+Меню «База данных» > Transaction mode	dynamic:org.jkiss.dbeaver.core.menu.txn	Transaction mode	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	dynamic:org.jkiss.dbeaver.ui.editors.sql.multipleResultsPerTab.mmcontributor	Multiple results in a tab	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.core.sql.editor.console	Open SQL console	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.core.sql.editor.create	New SQL script	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.core.sql.editor.open	Open SQL script	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.core.sql.editor.recent	Last edited SQL script	есть			
+Меню «SQL-редактор»	org.jkiss.dbeaver.core.sql.script.run.scriptNative	Execute SQL Script natively	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.cancel.query	Cancel active query	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.load.plan	Load Execution Plan	нет	BOBR-274	BOBR-252	
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.open.file	Import SQL script	есть			
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.run.all.rows	Select all rows	есть			
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.run.count	Select row count	нет	BOBR-274	BOBR-280	
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.run.explain	Explain Execution Plan	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.run.expression	Evaluate SQL expression	есть			
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.run.script	Execute SQL script	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.run.scriptFromPosition	Execute SQL script from the position	есть			
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.run.scriptNew	Execute queries in separate tabs	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.run.statement	Execute SQL query	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.run.statementNew	Execute SQL in new tab	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.save.file	Export SQL script	есть			
+Меню «SQL-редактор»	org.jkiss.dbeaver.ui.editors.sql.sync.auto	Auto-sync connection with navigator	есть			
+Меню «SQL-редактор» > Context	org.jkiss.dbeaver.ui.editors.sql.refresh.all.schemas	Refresh all schemas	нет	BOBR-274	BOBR-280	
+Меню «SQL-редактор» > Context	org.jkiss.dbeaver.ui.editors.sql.refresh.current.schema	Refresh current schema	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор» > Context	org.jkiss.dbeaver.ui.editors.sql.sync.connection	Set connection from navigator	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор» > Context	org.jkiss.dbeaver.ui.tools.select.connection	Set active connection	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор» > Context	org.jkiss.dbeaver.ui.tools.select.schema	Select active schema	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор» > Layout	dynamic:org.jkiss.dbeaver.ui.editors.sql.SQLEditor.layout.resultSet.orientation	Results orientation	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор» > Layout	org.jkiss.dbeaver.ui.editors.sql.maximize.result.panel	Maximize results panel	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор» > Layout	org.jkiss.dbeaver.ui.editors.sql.multipleResultsPerTab	Show multiple results in a single tab	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор» > Layout	org.jkiss.dbeaver.ui.editors.sql.switch.panel	Switch active panel	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор» > Layout	org.jkiss.dbeaver.ui.editors.sql.toggle.result.panel	Toggle results panel	не так	BOBR-274		функция есть, но не на этом месте
+Меню «SQL-редактор» > Open separate connection	dynamic:org.jkiss.dbeaver.ui.editors.sql.connection.separate.switch	Separate connection	нет	BOBR-274	BOBR-280	
+Меню «SQL-редактор» > Panels	org.jkiss.dbeaver.ui.editors.sql.place.extraPanels	Show auxiliary tabs next to SQL code	нет	BOBR-274	BOBR-252	
+Меню «SQL-редактор» > Panels	org.jkiss.dbeaver.ui.editors.sql.show.log	Show execution log	нет	BOBR-274	BOBR-252	
+Меню «SQL-редактор» > Panels	org.jkiss.dbeaver.ui.editors.sql.show.outline	Toggle outline	нет	BOBR-274	BOBR-252	
+Меню «SQL-редактор» > Panels	org.jkiss.dbeaver.ui.editors.sql.show.output	Show server output	нет	BOBR-274	BOBR-252	
+Меню «SQL-редактор» > Panels	org.jkiss.dbeaver.ui.editors.sql.show.variables	Show SQL variables	нет	BOBR-274	BOBR-252	
+Меню «Окно»	org.eclipse.ui.window.customizePerspective	Customize Perspective	нет	BOBR-274	BOBR-280	
+Меню «Окно»	org.eclipse.ui.window.preferences	Preferences	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Окно»	org.eclipse.ui.window.resetPerspective	Reset Perspective	есть			
+Меню «Окно»	org.jkiss.dbeaver.core.view.toggle	Show/Hide view	не так	BOBR-274		функция есть, но не на этом месте
+Меню «Окно»	code:new-window	Новое окно	нет	BOBR-274	BOBR-280	два окна на одном каталоге данных не поддерживаются
+Меню «Окно»	code:toggle-navigator	Навигатор баз данных	есть			
+Меню «Окно»	code:toggle-projects	Проекты	нет	BOBR-274		есть вкладка, пункта меню нет
+Меню «Окно»	code:toggle-files	Файлы проекта	нет	BOBR-274		есть вкладка, пункта меню нет
+Меню «Окно»	code:show-view	Показать вид	нет	BOBR-274		
+Меню «Окно» > Navigation	org.eclipse.ui.navigate.nextSubTab	Next Sub-Tab	нет	BOBR-274	BOBR-280	
+Меню «Окно» > Navigation	org.eclipse.ui.navigate.nextTab	Next Tab	нет	BOBR-274	BOBR-280	
+Меню «Окно» > Navigation	org.eclipse.ui.navigate.previousSubTab	Previous Sub-Tab	нет	BOBR-274	BOBR-280	
+Меню «Окно» > Navigation	org.eclipse.ui.navigate.previousTab	Previous Tab	нет	BOBR-274	BOBR-280	
+Меню «Окно» > Navigation	org.eclipse.ui.window.nextEditor	Next Editor	нет	BOBR-274	BOBR-280	
+Меню «Окно» > Navigation	org.eclipse.ui.window.previousEditor	Previous Editor	нет	BOBR-274	BOBR-280	
+Меню «Окно» > Navigation	org.eclipse.ui.window.switchToEditor	Switch to Editor	нет	BOBR-274	BOBR-280	
+Меню «Справка»	org.jkiss.dbeaver.core.eula.showPopup	Show End-User License Agreement	нет	BOBR-274	BOBR-258	
+Меню «Справка»	org.jkiss.dbeaver.core.try.pro	Try DBeaver PRO	не переносится			предложение платной версии
+Меню «Справка»	org.jkiss.dbeaver.core.util.clearHistory	Clear History...	нет	BOBR-274	BOBR-258	
+Меню «Справка»	org.jkiss.dbeaver.core.util.collectDiagnosticInfo	Collect Diagnostic Info	есть			
+Меню «Справка»	org.jkiss.dbeaver.core.util.resetSettings	Reset Settings...	нет	BOBR-274	BOBR-258	
+Меню «Справка»	org.jkiss.dbeaver.ext.sample.database.commands.create	Create Sample Database	отложено			этап 4, BOBR-267
+Меню «Справка»	org.jkiss.dbeaver.ext.ui.tipoftheday.showPopup	"Show ""Tip of the day"""	отложено			этап 4, BOBR-270
+Меню «Справка»	org.jkiss.dbeaver.ui.app.config.showWizard	Show Product Configuration...	нет	BOBR-274	BOBR-258	
+Меню «Справка»	code:about	О программе	есть			
+Меню «Справка»	code:contents	Содержание справки	нет	BOBR-274	BOBR-258	
+Меню «Справка»	code:installation	Сведения об установке	не так	BOBR-274		расширения открываются из меню «Окно»
+Меню «Справка»	code:updates	Проверить обновления	нет	BOBR-274	BOBR-258	
+Панель инструментов	dynamic:Transaction monitor toolbar	Transaction monitor	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов	org.eclipse.ui.views.showView	Database Tasks	не так	BOBR-274		
+Панель инструментов	org.jkiss.dbeaver.core.commit	Commit	не так	BOBR-274		исчезает без редактора
+Панель инструментов	org.jkiss.dbeaver.core.connect	Connect	есть			
+Панель инструментов	org.jkiss.dbeaver.core.connection.readonly	Read-only	нет	BOBR-274	BOBR-257	
+Панель инструментов	org.jkiss.dbeaver.core.connection.synchronize	Synchronize	нет	BOBR-274	BOBR-257	
+Панель инструментов	org.jkiss.dbeaver.core.disconnect	Disconnect	есть			
+Панель инструментов	org.jkiss.dbeaver.core.invalidate	Invalidate/Reconnect	есть			
+Панель инструментов	org.jkiss.dbeaver.core.new.connection	New Database Connection	не так	BOBR-274		в списке только PostgreSQL
+Панель инструментов	org.jkiss.dbeaver.core.rollback	Rollback	не так	BOBR-274		исчезает без редактора
+Панель инструментов	org.jkiss.dbeaver.core.sql.editor.defaultCommand	SQL	не так	BOBR-274		в списке 2 пункта из 6
+Панель инструментов	org.jkiss.dbeaver.core.txn.autocommit	Auto-commit	не так	BOBR-274		одна кнопка с надписью вместо значка со списком
+Панель инструментов	org.jkiss.dbeaver.core.txn.log	Transaction log	не так	BOBR-274		исчезает без редактора
+Панель инструментов	org.jkiss.dbeaver.debug.ui.command.debugConfigurationMenu	Database debug ...	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов	org.jkiss.dbeaver.git.commands.showHistory	Git	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов	org.jkiss.dbeaver.ui.dashboard.open	Open Dashboard	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов	org.jkiss.dbeaver.ui.tools.select.connection	Set active connection	не так	BOBR-274		исчезает без редактора
+Панель инструментов	org.jkiss.dbeaver.ui.tools.select.schema	Select active schema	не так	BOBR-274		исчезает без редактора
+Панель инструментов	code:search	Поиск по командам	есть			
+Панель инструментов	code:perspective	Переключатель перспективы и значок справа	нет	BOBR-274		
+Панель инструментов	code:db-search	Поиск по базе со списком	нет	BOBR-274	BOBR-256	поиск объектов есть в навигаторе
+Панель инструментов: список Commit	org.jkiss.dbeaver.core.commit	Commit	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список Commit	org.jkiss.dbeaver.core.txn.log	Transaction log	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список Git	org.jkiss.dbeaver.core.view.toggle	Show/Hide view	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список Git	org.jkiss.dbeaver.git.commands.commit	Commit changes to Git	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список Git	org.jkiss.dbeaver.git.commands.share	Share project in Git	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список Git	org.jkiss.dbeaver.git.commands.update	Update changes from Git	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список Rollback	org.jkiss.dbeaver.core.rollback	Rollback	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список Rollback	org.jkiss.dbeaver.core.txn.log	Transaction log	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список SQL	org.eclipse.text.quicksearch.commands.quicksearchCommand	Quick Search	нет	BOBR-274	BOBR-280	
+Панель инструментов: список SQL	org.jkiss.dbeaver.core.sql.editor.console	Open SQL console	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список SQL	org.jkiss.dbeaver.core.sql.editor.create	New SQL script	есть			
+Панель инструментов: список SQL	org.jkiss.dbeaver.core.sql.editor.open	Open SQL script	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список SQL	org.jkiss.dbeaver.core.sql.editor.recent	Last edited SQL script	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список SQL	org.jkiss.dbeaver.core.sql.editor.showScripts	Show scripts	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список SQL > Default command	org.jkiss.dbeaver.core.sql.editor.open.default	Default open command	нет	BOBR-274	BOBR-252	
+Панель инструментов: список «Новое соединение»	dynamic:org.jkiss.dbeaver.core.menu.newConnection.select	Recent drivers	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список «Новое соединение»	org.jkiss.dbeaver.core.new.connection	New Database Connection	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список «Новое соединение»	org.jkiss.dbeaver.core.new.connection.from.url	From JDBC URL ...	нет	BOBR-274	BOBR-259	
+Панель инструментов: список дашбордов	dynamic:org.jkiss.dbeaver.menu.dashboards.pulldown	Dashboards	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список журнала транзакций	org.eclipse.ui.views.showView	Query Manager	нет	BOBR-274	BOBR-257	
+Панель инструментов: список журнала транзакций	org.jkiss.dbeaver.core.txn.log	Transaction log	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список журнала транзакций	org.jkiss.dbeaver.core.txn.pending	Pending transactions	нет	BOBR-274	BOBR-257	
+Панель инструментов: список задач	dynamic:org.jkiss.dbeaver.menu.tasks.recent	Recent tasks	нет	BOBR-274	BOBR-262	
+Панель инструментов: список задач	org.eclipse.ui.views.showView	Database Tasks	не так	BOBR-274		
+Панель инструментов: список задач	org.jkiss.dbeaver.task.create	Create new task ...	не так	BOBR-274		функция есть, но не на этом месте
+Панель инструментов: список отладки	dynamic:org.jkiss.dbeaver.debug.ui.menu.configuration	Debug configurations	нет	BOBR-274	BOBR-264	
+Панель инструментов: список подключений	dynamic:org.jkiss.dbeaver.core.menu.select.connection.list	Connections	есть			
+Панель инструментов: список режима транзакций	dynamic:org.jkiss.dbeaver.core.menu.txn.isolation	Transaction mode	есть			
+Панель инструментов: список схем	dynamic:org.jkiss.dbeaver.core.menu.select.schema.list	Schemas	есть			
+Строка состояния	code:time-zone	Часовой пояс	не так	BOBR-274		двойной щелчок не открывает настройки
+Строка состояния	code:locale	Язык	не так	BOBR-274		двойной щелчок не открывает настройки
+Строка состояния	code:writable	Режим записи	есть			
+Строка состояния	code:insert	Режим вставки	не так	BOBR-274		надпись не меняется при замене
+Строка состояния	code:position	Позиция курсора	есть			
+Строка состояния	code:selection	Размер выделения	есть			
+Строка состояния	code:jobs	Ход фоновых задач	нет	BOBR-274	BOBR-257	
+Навигатор: меню вида	org.eclipse.ui.navigate.collapseAll	Collapse All	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: меню вида	org.jkiss.dbeaver.core.driver.manager	Driver Manager	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: меню вида	org.jkiss.dbeaver.core.navigator.linkeditor	Link with editor	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: меню вида	org.jkiss.dbeaver.core.navigator.preferences	Preferences	нет	BOBR-277	BOBR-255	
+Навигатор: меню вида	org.jkiss.dbeaver.core.new.connection	New Database Connection	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: меню вида	org.jkiss.dbeaver.core.new.folder	New Folder	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: меню вида	org.jkiss.dbeaver.core.project.refresh	Refresh Projects	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: меню вида > Active Project	dynamic:org.jkiss.dbeaver.core.menu.project.active	Projects	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: панель	org.eclipse.ui.navigate.collapseAll	Collapse All	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: панель	org.jkiss.dbeaver.core.navigator.linkeditor	Link with editor	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: список активного проекта	dynamic:org.jkiss.dbeaver.core.menu.project.active	Projects	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: список типа фильтра	dynamic:org.jkiss.dbeaver.navigator.filter.object.type.dynamic	Object types	не так	BOBR-277		функция есть, но не на этом месте
+Навигатор: строка фильтра	org.jkiss.dbeaver.navigator.filter.connected	Show all connections	нет	BOBR-277	BOBR-255	
+Навигатор: строка фильтра	org.jkiss.dbeaver.navigator.filter.object.type	Navigator filter object type	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	dynamic:org.jkiss.dbeaver.core.connection.settings	Connection view	нет	BOBR-277	BOBR-255	
+Дерево: контекстное меню	org.eclipse.ui.edit.copy	Copy	есть			
+Дерево: контекстное меню	org.eclipse.ui.edit.delete	Delete	есть			
+Дерево: контекстное меню	org.eclipse.ui.edit.paste	Paste	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.eclipse.ui.edit.rename	Rename	есть			
+Дерево: контекстное меню	org.eclipse.ui.file.properties	Properties	есть			
+Дерево: контекстное меню	org.jkiss.dbeaver.core.connect	Connect	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.core.disconnect	Disconnect	есть			
+Дерево: контекстное меню	org.jkiss.dbeaver.core.edit.copy.special	Copy Advanced Info	нет	BOBR-277	BOBR-272	
+Дерево: контекстное меню	org.jkiss.dbeaver.core.edit.load.resource	Load resource(s) from local disk	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.core.edit.save.resource	Save resource(s) to local disk	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.core.export.data	Export Data	есть			
+Дерево: контекстное меню	org.jkiss.dbeaver.core.import.data	Import Data	есть			
+Дерево: контекстное меню	org.jkiss.dbeaver.core.invalidate	Invalidate/Reconnect	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.core.navigator.bookmark.navigate	Navigate To	нет	BOBR-277	BOBR-257	
+Дерево: контекстное меню	org.jkiss.dbeaver.core.navigator.open.browser	Browse from here	нет	BOBR-277	BOBR-280	
+Дерево: контекстное меню	org.jkiss.dbeaver.core.object.create	Create Object	есть			
+Дерево: контекстное меню	org.jkiss.dbeaver.core.object.open	Edit Object	есть			
+Дерево: контекстное меню	org.jkiss.dbeaver.core.procedure.execute	Execute Stored Procedure	нет	BOBR-277	BOBR-280	
+Дерево: контекстное меню	org.jkiss.dbeaver.core.project.active	Set Active Project	есть			
+Дерево: контекстное меню	org.jkiss.dbeaver.core.show.in.explorer	Show in Explorer	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.core.sql.editor.forSelection	Read data in SQL console	нет	BOBR-277	BOBR-273	
+Дерево: контекстное меню	org.jkiss.dbeaver.core.sql.script.associate	Associate with data source	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.core.sql.script.execute	Execute SQL Script...	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.core.sql.script.run.scriptNative	Execute SQL Script natively	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.erd.diagram.create	Create New Diagram	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.erd.diagram.view	View Diagram	есть			
+Дерево: контекстное меню	org.jkiss.dbeaver.folder.disconnect	Disconnect	нет	BOBR-277	BOBR-257	
+Дерево: контекстное меню	org.jkiss.dbeaver.navigator.create.column.constraint	New Constraint from Selection	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.navigator.create.column.index	New Index from Selection	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.ui.dashboard.create	Create dashboard	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню	org.jkiss.dbeaver.ui.editors.data.forSelection	View Data	нет	BOBR-277	BOBR-273	
+Дерево: контекстное меню > Compare/Migrate	org.jkiss.dbeaver.core.compare.simple	Simple Structure Compare	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню > Create	dynamic:org.jkiss.dbeaver.core.menu.create	Create	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню > Filter	org.jkiss.dbeaver.core.object.filter.add.exclude	Hide selected object(s)	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню > Filter	org.jkiss.dbeaver.core.object.filter.add.include	Show only selected objects	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню > Filter	org.jkiss.dbeaver.core.object.filter.clear	Clear filter	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню > Filter	org.jkiss.dbeaver.core.object.filter.config	Configure filter	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню > Filter	org.jkiss.dbeaver.core.object.filter.toggle	Toggle filter	нет	BOBR-277	BOBR-255	
+Дерево: контекстное меню > Generate SQL	dynamic:org.jkiss.dbeaver.core.menu.sql.generate	Generate SQL	есть			
+Дерево: контекстное меню > SQL Editor	org.jkiss.dbeaver.core.sql.editor.console	Open SQL console	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню > SQL Editor	org.jkiss.dbeaver.core.sql.editor.create	New SQL script	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню > SQL Editor	org.jkiss.dbeaver.core.sql.editor.open	Open SQL script	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню > SQL Editor	org.jkiss.dbeaver.core.sql.editor.recent	Last edited SQL script	не так	BOBR-277		функция есть, но не на этом месте
+Дерево: контекстное меню > Security	org.jkiss.dbeaver.connection.changeCurrentPassword	Change user password	нет	BOBR-277	BOBR-259	
+Дерево: контекстное меню > Tools	dynamic:org.jkiss.dbeaver.core.menu.tools	Tools	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: меню вида	org.eclipse.ui.navigate.collapseAll	Collapse All	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: меню вида	org.jkiss.dbeaver.core.navigator.linkeditor	Link with editor	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: меню вида	org.jkiss.dbeaver.core.navigator.preferences	Preferences	нет	BOBR-277	BOBR-255	
+Проекты: меню вида	org.jkiss.dbeaver.core.project.create	Create Project	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: меню вида	org.jkiss.dbeaver.core.project.refresh	Refresh Projects	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: меню вида	org.jkiss.dbeaver.git.commands.projectFromGit	Create project from Git	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: панель	org.eclipse.ui.file.properties	Properties	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: панель	org.eclipse.ui.navigate.collapseAll	Collapse All	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: панель	org.jkiss.dbeaver.core.navigator.linkeditor	Link with editor	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: панель	org.jkiss.dbeaver.core.project.create	Create Project	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: панель	org.jkiss.dbeaver.core.project.refresh	Refresh Projects	не так	BOBR-277		функция есть, но не на этом месте
+Проекты: панель	org.jkiss.dbeaver.git.commands.projectFromGit	Create project from Git	не так	BOBR-277		функция есть, но не на этом месте
+Файлы: панель	org.eclipse.ui.file.properties	Properties	не так	BOBR-277		функция есть, но не на этом месте
+Файлы: панель	org.eclipse.ui.navigate.collapseAll	Collapse All	не так	BOBR-277		функция есть, но не на этом месте
+Файлы: панель	org.eclipse.ui.navigate.expandAll	Expand All	нет	BOBR-277	BOBR-255	
+Файлы: панель	org.jkiss.dbeaver.core.navigator.linkeditor	Link with editor	не так	BOBR-277		функция есть, но не на этом месте
+SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.cancel.query	Cancel active query	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.export.data	Export from Query	нет	BOBR-275	BOBR-263	
+SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.load.plan	Load Execution Plan	нет	BOBR-275	BOBR-252	
+SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.multipleResultsPerTab	Show multiple results in a single tab	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.run.explain	Explain Execution Plan	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.run.script	Execute SQL script	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.run.scriptNew	Execute queries in separate tabs	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.run.statement	Execute SQL query	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.run.statementNew	Execute SQL in new tab	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.show.terminalView	SQL Terminal	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: боковая панель, низ	org.jkiss.dbeaver.ui.editors.sql.show.log	Show execution log	нет	BOBR-275	BOBR-252	
+SQL-редактор: боковая панель, низ	org.jkiss.dbeaver.ui.editors.sql.show.outline	Toggle outline	нет	BOBR-275	BOBR-252	
+SQL-редактор: боковая панель, низ	org.jkiss.dbeaver.ui.editors.sql.show.output	Show server output	нет	BOBR-275	BOBR-252	
+SQL-редактор: боковая панель, низ	org.jkiss.dbeaver.ui.editors.sql.show.variables	Show SQL variables	нет	BOBR-275	BOBR-252	
+SQL-редактор: вкладки результатов	code:tab	Вкладка результата	есть			
+SQL-редактор: вкладки результатов	code:close	Закрыть	не так	BOBR-275		есть кнопкой, меню нет
+SQL-редактор: вкладки результатов	code:close-all	Закрыть все и все вкладки запроса	нет	BOBR-275	BOBR-280	
+SQL-редактор: вкладки результатов	code:close-others	Закрыть другие, слева и справа	нет	BOBR-275	BOBR-280	
+SQL-редактор: вкладки результатов	code:pin	Закрепить и открепить	не так	BOBR-275		есть в меню окна
+SQL-редактор: вкладки результатов	code:rename	Задать имя вкладки	нет	BOBR-275	BOBR-280	
+SQL-редактор: вкладки результатов	code:detach	Отделить вкладку	нет	BOBR-275	BOBR-280	
+SQL-редактор: вкладки результатов	code:assign-variable	Присвоить переменной	нет	BOBR-275	BOBR-252	
+SQL-редактор: вкладки результатов	code:maximize	Развернуть панель	не так	BOBR-275		есть в меню окна
+SQL-редактор: вкладки результатов	code:statistics	Вкладка статистики	не так	BOBR-275		итог выполнения виден в логе
+SQL-редактор: вкладки результатов	code:plan	Вкладка плана выполнения	есть			
+SQL-редактор: вкладки результатов	code:output	Вкладка «Вывод»	нет	BOBR-275	BOBR-252	
+SQL-редактор: вкладки результатов	code:log	Вкладка «Лог»	нет	BOBR-275	BOBR-252	есть общий лог окна
+SQL-редактор: вкладки результатов	code:variables	Вкладка «Переменные»	нет	BOBR-275	BOBR-252	
+SQL-редактор: контекстное меню	org.jkiss.dbeaver.core.edit.copy.special	Advanced Copy	нет	BOBR-275	BOBR-272	
+SQL-редактор: контекстное меню	org.jkiss.dbeaver.ui.editors.sql.copy.query	Copy selected query	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню	org.jkiss.dbeaver.ui.editors.sql.search.web	Search in web	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню	org.jkiss.dbeaver.ui.editors.sql.show.terminalView	SQL Terminal	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.core.sql.script.run.scriptNative	Execute SQL Script natively	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.cancel.query	Cancel active query	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.export.data	Export from Query	нет	BOBR-275	BOBR-263	
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.load.plan	Load Execution Plan	нет	BOBR-275	BOBR-252	
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.run.all.rows	Select all rows	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.run.count	Select row count	нет	BOBR-275	BOBR-280	
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.run.explain	Explain Execution Plan	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.run.expression	Evaluate SQL expression	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.run.script	Execute SQL script	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.run.scriptFromPosition	Execute SQL script from the position	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.run.scriptNew	Execute queries in separate tabs	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.run.statement	Execute SQL query	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.editors.sql.run.statementNew	Execute SQL in new tab	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.tools.select.connection	Set active connection	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Execute	org.jkiss.dbeaver.ui.tools.select.schema	Select active schema	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > File	org.eclipse.ui.file.revert	Revert	нет	BOBR-275	BOBR-280	
+SQL-редактор: контекстное меню > File	org.jkiss.dbeaver.ui.editors.sql.disableSQLSyntaxParser	Disable SQL syntax parser	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > File	org.jkiss.dbeaver.ui.editors.sql.open.file	Import SQL script	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > File	org.jkiss.dbeaver.ui.editors.sql.rename	Rename SQL Script	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > File	org.jkiss.dbeaver.ui.editors.sql.save.file	Export SQL script	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Layout	dynamic:org.jkiss.dbeaver.ui.editors.sql.SQLEditor.layout.resultSet.orientation	Results orientation	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Layout	org.jkiss.dbeaver.ui.editors.sql.maximize.result.panel	Maximize results panel	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Layout	org.jkiss.dbeaver.ui.editors.sql.multipleResultsPerTab	Show multiple results in a single tab	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Layout	org.jkiss.dbeaver.ui.editors.sql.switch.panel	Switch active panel	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Layout	org.jkiss.dbeaver.ui.editors.sql.toggle.result.panel	Toggle results panel	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: контекстное меню > Panels	org.jkiss.dbeaver.ui.editors.sql.place.extraPanels	Show auxiliary tabs next to SQL code	нет	BOBR-275	BOBR-252	
+SQL-редактор: контекстное меню > Panels	org.jkiss.dbeaver.ui.editors.sql.show.log	Show execution log	нет	BOBR-275	BOBR-252	
+SQL-редактор: контекстное меню > Panels	org.jkiss.dbeaver.ui.editors.sql.show.outline	Toggle outline	нет	BOBR-275	BOBR-252	
+SQL-редактор: контекстное меню > Panels	org.jkiss.dbeaver.ui.editors.sql.show.output	Show server output	нет	BOBR-275	BOBR-252	
+SQL-редактор: контекстное меню > Panels	org.jkiss.dbeaver.ui.editors.sql.show.variables	Show SQL variables	нет	BOBR-275	BOBR-252	
+SQL-редактор: меню полосы номеров строк	org.eclipse.debug.ui.commands.ToggleBreakpoint	Toggle Breakpoint	нет	BOBR-275	BOBR-264	
+SQL-редактор: меню полосы номеров строк	org.jkiss.dbeaver.ui.editors.sql.CollapseAllFoldings	Collapse All Foldings	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: меню полосы номеров строк	org.jkiss.dbeaver.ui.editors.sql.ExpandAllFoldings	Expand All Foldings	не так	BOBR-275		функция есть, но не на этом месте
+SQL-редактор: меню полосы номеров строк	org.jkiss.dbeaver.ui.editors.sql.FoldingsEnabled	Foldings Enabled	не так	BOBR-275		функция есть, но не на этом месте
+Результат: боковые вкладки	code:grid	Таблица	нет	BOBR-276		вид есть только как состояние по умолчанию
+Результат: боковые вкладки	code:text	Текст	не так	BOBR-276		есть только в меню
+Результат: боковые вкладки	code:spatial	Пространственный вид	не так	BOBR-276		есть только боковой панелью справа
+Результат: боковые вкладки	code:record	Запись	не так	BOBR-276		есть только в меню
+Результат: контекстное меню	code:copy	Копировать, вставить, специальная вставка	не так	BOBR-276	BOBR-272	вставка есть, её настроек нет
+Результат: контекстное меню	code:copy-as	Копировать как	есть			
+Результат: контекстное меню	code:copy-names	Копировать имена и номера	не так	BOBR-276		функция есть, но не на этом месте
+Результат: контекстное меню	code:filters	Подменю «Фильтры»	не так	BOBR-276		часть пунктов отдельно
+Результат: контекстное меню	code:order	Подменю «Порядок»	нет	BOBR-276		сортировка есть в заголовке
+Результат: контекстное меню	code:navigate	Подменю «Навигация»	не так	BOBR-276	BOBR-280	нет перехода по внешнему ключу
+Результат: контекстное меню	code:edit	Подменю «Правка»	не так	BOBR-276	BOBR-272	нет значения по умолчанию
+Результат: контекстное меню	code:panels	Подменю «Панели»	нет	BOBR-276		
+Результат: контекстное меню	code:view-format	Подменю «Вид/Формат»	не так	BOBR-276		есть «Преобразовать» и цвета другими пунктами
+Результат: контекстное меню	code:hints	Подменю «Подсказки»	нет	BOBR-276	BOBR-254	
+Результат: контекстное меню	code:virtual	Подменю «Логическая структура»	не так	BOBR-276	BOBR-210	есть только свой ключ строк
+Результат: контекстное меню	code:layout	Подменю «Расположение»	не так	BOBR-276	BOBR-280	нет масштаба таблицы
+Результат: контекстное меню	code:open-with	Подменю «Открыть в»	нет	BOBR-276	BOBR-263	
+Результат: контекстное меню	code:export	Экспорт данных	нет	BOBR-276		есть кнопкой
+Результат: контекстное меню	code:generate-sql	Сгенерировать SQL	есть			
+Результат: контекстное меню	code:references	Таблицы по ссылкам	нет	BOBR-276	BOBR-280	
+Результат: контекстное меню	code:refresh	Обновить	нет	BOBR-276		есть кнопкой
+Результат: меню «Копировать как»	dynamic:org.jkiss.dbeaver.core.resultset.openWith	Formats	нет	BOBR-276	BOBR-263	
+Результат: меню «Открыть в»	dynamic:org.jkiss.dbeaver.core.resultset.openWith	Formats	нет	BOBR-276	BOBR-263	
+Результат: меню «Панели»	dynamic:org.jkiss.dbeaver.core.resultset.panels	Panels	есть			
+Результат: меню «Скрыть пустые»	dynamic:org.jkiss.dbeaver.core.resultset.grid.columnsHideEmpty.criteria	Criteria	не так	BOBR-276		функция есть, но не на этом месте
+Результат: нижняя панель	code:refresh	Обновить со списком автообновления	не так	BOBR-276	BOBR-280	нет списка
+Результат: нижняя панель	code:config	Настройка со списком	нет	BOBR-276		
+Результат: нижняя панель	code:fetch-size	Размер страницы	есть			
+Результат: нижняя панель	code:row-count	Посчитать строки	не так	BOBR-276		кнопка стоит до экспорта, а не после размера страницы
+Результат: нижняя панель	code:selection-stat	Счётчик выделения	нет	BOBR-276		
+Результат: нижняя панель	code:status	Сообщение о строках и времени	есть			
+Результат: нижняя панель, правка	org.eclipse.ui.edit.redo	Redo	не так	BOBR-276		функция есть, но не на этом месте
+Результат: нижняя панель, правка	org.eclipse.ui.edit.undo	Undo	не так	BOBR-276		функция есть, но не на этом месте
+Результат: нижняя панель, правка	org.jkiss.dbeaver.core.resultset.applyChanges	Save	есть			
+Результат: нижняя панель, правка	org.jkiss.dbeaver.core.resultset.rejectChanges	Cancel	есть			
+Результат: нижняя панель, правка	org.jkiss.dbeaver.core.resultset.row.add	Add row	есть			
+Результат: нижняя панель, правка	org.jkiss.dbeaver.core.resultset.row.copy	Duplicate row	есть			
+Результат: нижняя панель, правка	org.jkiss.dbeaver.core.resultset.row.delete	Delete current row	есть			
+Результат: нижняя панель, правка	org.jkiss.dbeaver.core.resultset.row.edit	Edit cell	есть			
+Результат: нижняя панель, строки	org.jkiss.dbeaver.core.resultset.fetch.all	Fetch All Data	есть			
+Результат: нижняя панель, строки	org.jkiss.dbeaver.core.resultset.fetch.page	Fetch Next Page	есть			
+Результат: нижняя панель, строки	org.jkiss.dbeaver.core.resultset.row.first	First row	есть			
+Результат: нижняя панель, строки	org.jkiss.dbeaver.core.resultset.row.last	Last row	есть			
+Результат: нижняя панель, строки	org.jkiss.dbeaver.core.resultset.row.next	Next row	есть			
+Результат: нижняя панель, строки	org.jkiss.dbeaver.core.resultset.row.previous	Previous row	есть			
+Результат: нижняя панель, экспорт	org.jkiss.dbeaver.core.resultset.export	Export data	не так	BOBR-276		функция есть, но не на этом месте
+Результат: полоса панелей справа	code:toggle	Кнопка «Панели»	не так	BOBR-276		сразу стоят кнопки панелей
+Результат: полоса панелей справа	code:value	Значение	не так	BOBR-276		открывается отдельной панелью окна
+Результат: полоса панелей справа	code:calc	Вычисления	есть			
+Результат: полоса панелей справа	code:metadata	Метаданные	есть			
+Результат: полоса панелей справа	code:grouping	Группировка	есть			
+Результат: полоса панелей справа	code:references	Ссылки	есть			
+Результат: полоса панелей справа	code:dictionary	Справочник	есть			
+Результат: список «Сохранить»	hint	Hint: Auto-commit is OFF. You need to commit changes manually.	нет	BOBR-276		строка-подсказка в списке
+Результат: список «Сохранить»	org.jkiss.dbeaver.core.resultset.applyAndCommitChanges	Apply and commit changes	нет	BOBR-276	BOBR-272	
+Результат: список «Сохранить»	org.jkiss.dbeaver.core.resultset.generateScript	Generate script	нет	BOBR-276	BOBR-280	
+Результат: список «Сохранить»	org.jkiss.dbeaver.core.resultset.toggleConfirmSave	Show confirmation before save	нет	BOBR-276	BOBR-272	
+Результат: список «Экспорт»	dynamic:org.jkiss.dbeaver.resultset.export.openwith.list	Open with	нет	BOBR-276	BOBR-263	
+Результат: список «Экспорт»	hint	Hint: try to use Advanced Copy	нет	BOBR-276		строка-подсказка в списке
+Результат: список «Экспорт»	org.jkiss.dbeaver.core.resultset.export	Export data	не так	BOBR-276		функция есть, но не на этом месте
+Результат: список «Экспорт» > Default command	dynamic:org.jkiss.dbeaver.resultset.export.openwith.default	Default command	нет	BOBR-276	BOBR-263	
+Результат: строка фильтра	code:object	Значок и имя таблицы или запроса	нет	BOBR-276		щелчок открывает объект или запрос
+Результат: строка фильтра	code:expand	Развернуть строку фильтра	нет	BOBR-276		
+Результат: строка фильтра	code:condition	Поле условия с подсказками	не так	BOBR-276		поле есть, подсказок колонок в нём нет
+Результат: строка фильтра	code:history	История фильтров	нет	BOBR-276	BOBR-254	
+Результат: строка фильтра	code:execute	Применить	есть			
+Результат: строка фильтра	code:clear	Сбросить фильтр со списком	не так	BOBR-276		нет списка у кнопки
+Результат: строка фильтра	code:custom	Настройка фильтра со списком	не так	BOBR-276		нет списка у кнопки
+Результат: строка фильтра	code:back	Назад со списком	не так	BOBR-276		нет списка у кнопки
+Результат: строка фильтра	code:forward	Вперёд со списком	не так	BOBR-276		нет списка у кнопки
+Результат: строка фильтра	code:find	Найти и заменить	не так	BOBR-276	BOBR-254	поиск есть в меню, замены нет
+Окно объекта	code:properties	Вкладка «Свойства»	не так	BOBR-273		есть страницы свойств, верхних вкладок нет
+Окно объекта	code:data	Вкладка «Данные»	нет	BOBR-273		функции тоже нет, её делает эта же задача
+Окно объекта	code:diagram	Вкладка «Диаграмма»	не так	BOBR-273		диаграмма открывается отдельно
+Окно объекта	code:folders	Список страниц слева	не так	BOBR-273		страницы стоят вкладками сверху
+Окно объекта	code:breadcrumbs	Путь: подключение, база, схема	нет	BOBR-273		
+Нижняя панель окна объекта	code:search	Поиск в списке	нет	BOBR-273		
+Нижняя панель окна объекта	code:refresh	Обновить	не так	BOBR-273		стоит вверху
+Нижняя панель окна объекта	code:create	Создать	не так	BOBR-273		стоит вверху
+Нижняя панель окна объекта	code:open	Открыть	нет	BOBR-273		
+Нижняя панель окна объекта	code:delete	Удалить	не так	BOBR-273		стоит вверху
+Нижняя панель окна объекта	code:move	В начало, вверх, вниз, в конец	нет	BOBR-273	BOBR-255	
+Нижняя панель окна объекта	code:expand	Развернуть и свернуть	нет	BOBR-273		
+Нижняя панель окна объекта	code:configure	Настроить колонки	нет	BOBR-273		
+Нижняя панель окна объекта	code:save	Сохранить и отменить правки	не так	BOBR-273		правка выполняется сразу из формы
+Диаграмма: контекстное меню	org.eclipse.ui.edit.redo	Redo	не так	BOBR-278		функция есть, но не на этом месте
+Диаграмма: контекстное меню	org.eclipse.ui.edit.selectAll	Select All	не так	BOBR-278		функция есть, но не на этом месте
+Диаграмма: контекстное меню	org.eclipse.ui.edit.undo	Undo	не так	BOBR-278		функция есть, но не на этом месте
+Диаграмма: контекстное меню	code:attributes	Вид и видимость колонок	не так	BOBR-278		есть в меню «Вид»
+Диаграмма: контекстное меню	code:notation	Нотация и вид линий	не так	BOBR-278		есть в меню «Вид»
+Диаграмма: контекстное меню	code:order	Вперёд, назад, цвет	не так	BOBR-278		есть кнопками
+Диаграмма: панель	code:zoom	Масштаб списком, крупнее, мельче	не так	BOBR-278		масштаб меняется колесом
+Диаграмма: панель	code:layout	Расставить	есть			
+Диаграмма: панель	code:grid	Сетка	есть			
+Диаграмма: панель	code:hand	Рука	не так	BOBR-278		полотно двигается без кнопки
+Диаграмма: панель	code:properties	Свойства	нет	BOBR-278	BOBR-257	
+Диаграмма: панель	code:search	Поиск	есть			
+Диаграмма: панель	code:export	Сохранить картинкой	есть			
+Диаграмма: панель	code:palette	Палитра справа: заметка, связь	не так	BOBR-278		заметка есть кнопкой
+Вид	com.dbeaver.ssh.tunnels	SSH tunnel explorer	нет	BOBR-278	BOBR-259	
+Вид	org.eclipse.pde.runtime.LogView	Error Log	нет	BOBR-278	BOBR-257	
+Вид	org.eclipse.search.ui.views.SearchView	Search	нет	BOBR-278	BOBR-256	
+Вид	org.eclipse.ui.texteditor.TemplatesView	Templates	нет	BOBR-278	BOBR-252	
+Вид	org.eclipse.ui.views.ContentOutline	Outline	нет	BOBR-278	BOBR-252	
+Вид	org.eclipse.ui.views.ProgressView	Background Tasks	нет	BOBR-278	BOBR-257	
+Вид	org.eclipse.ui.views.PropertySheet	Properties	нет	BOBR-278	BOBR-257	
+Вид	org.jkiss.dbeaver.core.databaseBrowser	Database Browser	нет	BOBR-278	BOBR-280	
+Вид	org.jkiss.dbeaver.core.databaseNavigator	Connections	есть			
+Вид	org.jkiss.dbeaver.core.projectExplorer	Files	есть			
+Вид	org.jkiss.dbeaver.core.projectNavigator	Projects	есть			
+Вид	org.jkiss.dbeaver.core.queryManager	Query Manager	нет	BOBR-278	BOBR-257	
+Вид	org.jkiss.dbeaver.core.shellProcess	Process	нет	BOBR-278	BOBR-257	
+Вид	org.jkiss.dbeaver.tasks	Database Tasks	не так	BOBR-278	BOBR-262	открывается вкладкой, а не панелью вида
+Вид	org.jkiss.dbeaver.ui.dashboardView	Database Dashboard	не так	BOBR-278		открывается вкладкой, а не панелью вида
+Задачи: меню вида	org.eclipse.ui.edit.delete	Delete	не так	BOBR-278		функция есть, но не на этом месте
+Задачи: меню вида	org.jkiss.dbeaver.folder.task.create	Create new task folder	нет	BOBR-278	BOBR-262	
+Задачи: меню вида	org.jkiss.dbeaver.task.create	Create new task ...	не так	BOBR-278		функция есть, но не на этом месте
+Задачи: меню вида > Project	dynamic:org.jkiss.dbeaver.tasks.menu.project.active	Projects	не так	BOBR-278		функция есть, но не на этом месте
+Задачи: панель	org.jkiss.dbeaver.task.create	Create new task ...	не так	BOBR-278		функция есть, но не на этом месте
+Задачи: панель	org.jkiss.dbeaver.task.group	Group tasks by category	нет	BOBR-278	BOBR-262	
+Задачи: панель	org.jkiss.dbeaver.task.run	Run task	не так	BOBR-278		функция есть, но не на этом месте
+Менеджер запросов: меню вида	org.eclipse.ui.file.refresh	Refresh query history	не так	BOBR-278		функция есть, но не на этом месте
+Менеджер запросов: меню вида	org.jkiss.dbeaver.core.qm.clear	Clear log	нет	BOBR-278	BOBR-257	
+Менеджер запросов: панель	org.eclipse.ui.file.refresh	Refresh query history	не так	BOBR-278		функция есть, но не на этом месте
+Менеджер запросов: панель	org.jkiss.dbeaver.core.qm.clear	Clear log	нет	BOBR-278	BOBR-257	
+Процесс: меню вида	org.jkiss.dbeaver.core.process.stop	Terminate process	нет	BOBR-278	BOBR-257	
+Процесс: панель	org.jkiss.dbeaver.core.process.stop	Terminate process	нет	BOBR-278	BOBR-257	
+Дашборд: панель	org.jkiss.dbeaver.ui.dashboard.add	Add chart	не так	BOBR-278		функция есть, но не на этом месте
+Дашборд: панель	org.jkiss.dbeaver.ui.dashboard.catalog.show	Show charts catalog	не так	BOBR-278		функция есть, но не на этом месте
+Дашборд: панель	org.jkiss.dbeaver.ui.dashboard.configure	Dashboard settings	не так	BOBR-278		функция есть, но не на этом месте
+Дашборд: панель	org.jkiss.dbeaver.ui.dashboard.delete	Delete dashboard	нет	BOBR-278	BOBR-280	
+Окно подключения	code:main	Главное	есть			
+Окно подключения	code:driver-properties	Свойства драйвера	есть			
+Окно подключения	code:ssh	SSH	не так	BOBR-279	BOBR-259	нет jump-серверов
+Окно подключения	code:proxy	Прокси	есть			
+Окно подключения	code:ssl	SSL	не так	BOBR-279		поля стоят на главной странице
+Окно подключения	code:general	Общие: имя, тип, папка, описание	не так	BOBR-279	BOBR-259	папки и описания в форме нет
+Окно подключения	code:initialization	Инициализация	не так	BOBR-279		часть страницы «Соединение»
+Окно подключения	code:shell	Команды оболочки	есть			
+Окно подключения	code:identification	Идентификация клиента	нет	BOBR-279	BOBR-258	
+Окно подключения	code:transactions	Транзакции	нет	BOBR-279	BOBR-258	
+Окно подключения	code:metadata	Метаданные	нет	BOBR-279	BOBR-258	
+Окно подключения	code:errors	Ошибки и тайм-ауты	нет	BOBR-279	BOBR-258	
+Окно подключения	code:data-editor	Редактор данных и форматы	нет	BOBR-279	BOBR-254	
+Окно подключения	code:sql-editor	SQL-редактор	нет	BOBR-279	BOBR-252	
+Окно подключения	code:driver-choice	Выбор базы: значки, поиск, группы	не так	BOBR-279		сразу форма PostgreSQL
+Окно подключения	code:test	Проверить соединение	есть			
+Окно подключения	code:driver-settings	Настройки драйвера, лицензия, подробности	не так	BOBR-279		есть в менеджере драйверов
+Настройки	org.jkiss.dbeaver.preferences.accessibility	Accessibility	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.client.connections	Client Identification	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.connectionTypes	Connection Types	нет	BOBR-279	BOBR-259	
+Настройки	org.jkiss.dbeaver.preferences.datatransfer	Data Transfer	нет	BOBR-279	BOBR-263	
+Настройки	org.jkiss.dbeaver.preferences.drivers	Drivers	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.drivers.classpath	Classpath	нет	BOBR-279	BOBR-259	
+Настройки	org.jkiss.dbeaver.preferences.drivers.maven	Maven	нет	BOBR-279	BOBR-259	
+Настройки	org.jkiss.dbeaver.preferences.editors	Editors	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.editors.filedatabases	File databases	этап 3			файловые базы: SQLite и другие
+Настройки	org.jkiss.dbeaver.preferences.erd.editor	Diagram Editor	нет	BOBR-279	BOBR-280	параметры задаются в самом окне, страницы нет
+Настройки	org.jkiss.dbeaver.preferences.general	General	не так	BOBR-279		часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.gis	GIS Viewer	нет	BOBR-279	BOBR-280	параметры задаются в самом окне, страницы нет
+Настройки	org.jkiss.dbeaver.preferences.globalNetworkProfiles	Network Profiles	нет	BOBR-279	BOBR-259	
+Настройки	org.jkiss.dbeaver.preferences.main	User Interface	не так	BOBR-279		часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.confirmations	Confirmations	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.main.connections	Connections	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.main.dataformat	Data Formats	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.dataviewer	Dictionaries	нет	BOBR-279	BOBR-254	
+Настройки	org.jkiss.dbeaver.preferences.main.errorHandle	Errors and Timeouts	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.main.errorLogs	Error Logs	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.main.meta	Metadata	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.main.misc	Miscellaneous	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.main.notifications	Notifications	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.main.resultset	Data Editor	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.editors	Binary Editor	нет	BOBR-279	BOBR-254	
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.grid	Grid	нет	BOBR-279	BOBR-254	
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.plain.text	Plain text	нет	BOBR-279	BOBR-254	
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.presentation	Appearance	нет	BOBR-279	BOBR-254	
+Настройки	org.jkiss.dbeaver.preferences.main.sql.codeeditor	Code Editor	нет	BOBR-279	BOBR-252	
+Настройки	org.jkiss.dbeaver.preferences.main.sql.completion	Code Completion	не так	BOBR-279	BOBR-252	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.sql.format	Formatting	не так	BOBR-279	BOBR-252	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.sql.resources	Scripts	нет	BOBR-279	BOBR-252	
+Настройки	org.jkiss.dbeaver.preferences.main.sql.templates	Templates	нет	BOBR-279	BOBR-252	
+Настройки	org.jkiss.dbeaver.preferences.main.sql.terminalview	SQL Terminal	нет	BOBR-279	BOBR-252	
+Настройки	org.jkiss.dbeaver.preferences.main.sqleditor	SQL Editor	не так	BOBR-279	BOBR-252	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.sqlexecute	SQL Processing	не так	BOBR-279	BOBR-252	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.toolbar.customization	Toolbar Customization	нет	BOBR-279	BOBR-280	
+Настройки	org.jkiss.dbeaver.preferences.main.transactions	Transactions	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.misc.qm	Query Manager	нет	BOBR-279	BOBR-257	
+Настройки	org.jkiss.dbeaver.preferences.navigator	Navigator	нет	BOBR-279	BOBR-255	
+Настройки	org.jkiss.dbeaver.preferences.network.expert	Expert Settings	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.preferences.postgresql.general	PostgreSQL	не так	BOBR-279		параметры есть отдельной группой
+Настройки	org.jkiss.dbeaver.preferences.productConfiguration	Product Configuration	нет	BOBR-279	BOBR-258	
+Настройки	org.jkiss.dbeaver.ui.editors.binary.pref.HexPreferencesPage	HEX Editor	нет	BOBR-279	BOBR-254	
+Окно «Новая версия»: меню	org.jkiss.dbeaver.ui.versionUpdate.releaseNotes	Release notes	нет	BOBR-274	BOBR-258	
