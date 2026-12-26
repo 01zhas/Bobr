@@ -18,6 +18,7 @@ pub mod gis;
 pub mod git;
 pub mod grid;
 pub mod i18n;
+pub mod instance;
 pub mod layout;
 pub mod navigator;
 pub mod objects;

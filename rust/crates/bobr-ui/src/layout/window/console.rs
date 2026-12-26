@@ -779,16 +779,26 @@ impl MainWindow {
         }
         let mut profiles = Self::data(cx).profiles().into_iter();
         if let Some(profile) = profiles.find(|p| p.project == project && p.id == id) {
-            let open = Self::open_of(Some(&profile.name), Self::active_editor(cx).as_ref(), cx);
-            if self.busy_on(open.as_ref().map(|a| a.generation), window, cx)
-                || self.held(open, window, cx)
-            {
-                return;
-            }
-            self.session.connection = Some(profile.name.clone());
-            Self::keep(&profile.name, cx);
-            self.ask_password(profile, window, cx);
+            self.connect_profile(profile, window, cx);
         }
+    }
+
+    /// Connects to `profile`, which need not be saved.
+    pub(super) fn connect_profile(
+        &mut self,
+        profile: Profile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = Self::open_of(Some(&profile.name), Self::active_editor(cx).as_ref(), cx);
+        if self.busy_on(open.as_ref().map(|a| a.generation), window, cx)
+            || self.held(open, window, cx)
+        {
+            return;
+        }
+        self.session.connection = Some(profile.name.clone());
+        Self::keep(&profile.name, cx);
+        self.ask_password(profile, window, cx);
     }
 
     fn ask_password(&mut self, profile: Profile, window: &mut Window, cx: &mut Context<Self>) {

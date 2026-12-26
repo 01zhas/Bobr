@@ -1,31 +1,38 @@
-//! The Bobr client. `bobr [--data <directory>] [--import <DBeaver workspace>] [file…]`
+//! The Bobr client. `bobr [--data <directory>] [--import <DBeaver workspace>] [-f <file>]
+//! [-con <specification>] [-newInstance] [-bringToFront] [-closeTabs] [-disconnectAll] [-stop]
+//! [file…]`
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use bobr_ui::components::assets::Assets;
 use bobr_ui::connection::{self, Java};
+use bobr_ui::instance::{self, Arguments};
 use bobr_ui::layout::{self, MainWindow, data::Data};
 use bobr_ui::policy::Policy;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, WindowBounds, WindowOptions};
 
 fn main() -> ExitCode {
-    let (mut root, mut import, mut files) = (None, None, Vec::new());
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     let policy = Policy::take(&mut args);
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        match arg.to_str() {
-            Some("--data") => root = args.next().map(PathBuf::from),
-            Some("--import") => import = args.next().map(PathBuf::from),
-            _ => files.push(PathBuf::from(arg)),
-        }
-    }
+    let Arguments {
+        command,
+        data: root,
+        import,
+        new_instance,
+    } = instance::arguments(args);
     let Some(root) = root.or_else(Data::default_root) else {
         eprintln!("bobr: no home directory, pass --data <directory>");
         return ExitCode::FAILURE;
     };
+    // a running window does what a second start asks for; an import is for this start
+    if !new_instance && import.is_none() && !command.is_empty() && instance::send(&root, &command) {
+        return ExitCode::SUCCESS;
+    }
+    // there is nothing to stop
+    if command.stop {
+        return ExitCode::SUCCESS;
+    }
     let data = match Data::open(root) {
         Ok(data) => data,
         Err(error) => {
@@ -47,6 +54,7 @@ fn main() -> ExitCode {
             }
         }
     }
+    let later = instance::listen(data.root());
     gpui_kit::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
@@ -66,8 +74,11 @@ fn main() -> ExitCode {
                     let mut main = MainWindow::new(data, window, cx);
                     // a dialog needs the root of the window, which is made after this
                     cx.defer_in(window, MainWindow::first_run);
-                    for file in files {
-                        main.open_file(file, window, cx);
+                    cx.defer_in(window, |main, window, cx| {
+                        main.run_command(command, window, cx);
+                    });
+                    if let Some(later) = later {
+                        main.listen(later, window, cx);
                     }
                     main
                 })

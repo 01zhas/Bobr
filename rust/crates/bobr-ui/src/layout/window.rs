@@ -18,6 +18,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 mod analyze;
+mod command_line;
 mod console;
 mod generate;
 mod history;

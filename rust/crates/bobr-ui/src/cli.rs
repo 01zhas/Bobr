@@ -280,6 +280,11 @@ fn completion(shell: Option<&str>) -> Result<String, Failed> {
     }
 }
 
+/// The connection of a specification, for the window: its profile, or why it says none.
+pub(crate) fn specified(spec: &str) -> Result<Profile, String> {
+    described(spec).map_err(|Failed(_, message)| message)
+}
+
 /// The connection of `--connect`, which is not saved.
 fn described(spec: &str) -> Result<Profile, Failed> {
     let mut driver = None;
