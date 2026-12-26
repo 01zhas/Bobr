@@ -157,6 +157,47 @@ pub const PARAMS: &[Param] = &[
         scoped: true,
     },
     Param {
+        key: GRID_ODD_ROWS,
+        group: "settings.group_results",
+        title: "settings.odd_rows",
+        kind: Kind::Switch(true),
+        scoped: true,
+    },
+    Param {
+        key: RIGHT_NUMBERS,
+        group: "settings.group_results",
+        title: "settings.right_numbers",
+        kind: Kind::Switch(true),
+        scoped: true,
+    },
+    Param {
+        key: RIGHT_DATES,
+        group: "settings.group_results",
+        title: "settings.right_dates",
+        // CE turns this on, but it fits its columns to the values first; here a narrow column
+        // would cut off the year
+        kind: Kind::Switch(false),
+        scoped: true,
+    },
+    Param {
+        key: TEXT_NULLS,
+        group: "settings.group_results",
+        title: "settings.text_nulls",
+        kind: Kind::Switch(false),
+        scoped: true,
+    },
+    Param {
+        key: TEXT_MAX_COLUMN,
+        group: "settings.group_results",
+        title: "settings.text_max_column",
+        kind: Kind::Number {
+            default: 255,
+            min: 1,
+            max: 100_000,
+        },
+        scoped: true,
+    },
+    Param {
         key: NUMBER_GROUPING,
         group: "settings.group_formats",
         title: "settings.number_grouping",
@@ -279,47 +320,6 @@ pub const PARAMS: &[Param] = &[
         group: "settings.group_formats",
         title: "settings.time_zone",
         kind: Kind::Text,
-        scoped: true,
-    },
-    Param {
-        key: GRID_ODD_ROWS,
-        group: "settings.group_results",
-        title: "settings.odd_rows",
-        kind: Kind::Switch(true),
-        scoped: true,
-    },
-    Param {
-        key: RIGHT_NUMBERS,
-        group: "settings.group_results",
-        title: "settings.right_numbers",
-        kind: Kind::Switch(true),
-        scoped: true,
-    },
-    Param {
-        key: RIGHT_DATES,
-        group: "settings.group_results",
-        title: "settings.right_dates",
-        // CE turns this on, but it fits its columns to the values first; here a narrow column
-        // would cut off the year
-        kind: Kind::Switch(false),
-        scoped: true,
-    },
-    Param {
-        key: TEXT_NULLS,
-        group: "settings.group_results",
-        title: "settings.text_nulls",
-        kind: Kind::Switch(false),
-        scoped: true,
-    },
-    Param {
-        key: TEXT_MAX_COLUMN,
-        group: "settings.group_results",
-        title: "settings.text_max_column",
-        kind: Kind::Number {
-            default: 255,
-            min: 1,
-            max: 100_000,
-        },
         scoped: true,
     },
     Param {
