@@ -8,8 +8,10 @@ use std::time::Duration;
 use bobr_data::{Table, Value};
 use bobr_ui::grid::{Grid, GridView, Place};
 use bobr_ui::layout::value::ValuePanel;
+use bobr_ui::results::colors;
 use bobr_ui::results::panels::{Area, Rows};
 use bobr_ui::results::{ResultsEvent, ResultsView, condition, hints, value_condition};
+use bobr_workspace::virtual_model::Color;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, Entity, Focusable as _, TestAppContext, px, size};
 
@@ -423,4 +425,46 @@ fn going_finding_and_copying_as(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     assert_eq!(cursor(cx, &grid), (1, 1));
+}
+
+#[gpui_kit::test]
+fn the_color_dialog_gives_back_the_rules_it_was_opened_with(cx: &mut TestAppContext) {
+    let (window, results, _) = open(cx);
+    let gradient = Color {
+        column: "n".into(),
+        operator: "EQUALS".into(),
+        values: vec!["1".into(), "5".into()],
+        single_column: true,
+        background: Some((10, 200, 30)),
+        foreground: Some((255, 255, 255)),
+        range: true,
+        background2: Some((200, 10, 30)),
+        foreground2: Some((0, 0, 0)),
+    };
+    let test = Color {
+        operator: "LIKE".into(),
+        values: vec!["a%".into()],
+        single_column: false,
+        foreground: None,
+        range: false,
+        background2: None,
+        foreground2: None,
+        ..gradient.clone()
+    };
+    let kept = [gradient, test];
+    let dialog = cx
+        .update_window(window, |_, window, cx| {
+            let names = vec!["n".to_owned(), "t".to_owned()];
+            colors::open(results.downgrade(), names, &kept, window, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| dialog.read(cx).colors(cx)), kept);
+    cx.update_window(window, |_, window, cx| {
+        dialog.update(cx, |dialog, cx| dialog.add(window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let added = cx.update(|cx| dialog.read(cx).colors(cx));
+    assert_eq!((added.len(), added[2].column.as_str()), (3, "n"));
 }

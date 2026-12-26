@@ -2,7 +2,10 @@
 //! `data-sources.json`, as `DBVModelSerializerModern` writes them. Read here are the virtual
 //! unique key and the color rules of a table; everything else is kept as it is.
 
+use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 const MODELS: &str = "virtual-models";
 /// The id of `DBSEntityConstraintType.VIRTUAL_KEY`.
@@ -52,19 +55,33 @@ pub struct Color {
     /// The color goes from `background` at the first value to `background2` at the second.
     pub range: bool,
     pub background2: Option<Rgb>,
+    pub foreground2: Option<Rgb>,
 }
 
 impl Color {
     /// The background of a cell which [`Color::matches`], by its place in a gradient.
     pub fn background_of(&self, value: Option<&str>) -> Option<Rgb> {
-        let number = |text: Option<&str>| text?.parse::<f64>().ok();
-        let (from, to) = match (self.range, self.background, self.background2) {
+        self.between(self.background, self.background2, value)
+    }
+
+    /// The text color of such a cell.
+    pub fn foreground_of(&self, value: Option<&str>) -> Option<Rgb> {
+        self.between(self.foreground, self.foreground2, value)
+    }
+
+    fn ends(&self) -> Option<(f64, f64)> {
+        let end = |at: usize| self.values.get(at)?.parse::<f64>().ok();
+        Some((end(0)?, end(1)?))
+    }
+
+    fn between(&self, from: Option<Rgb>, to: Option<Rgb>, value: Option<&str>) -> Option<Rgb> {
+        let (from, to) = match (self.range, from, to) {
             (true, Some(from), Some(to)) => (from, to),
-            _ => return self.background,
+            _ => return from,
         };
-        let ends = |at: usize| number(self.values.get(at).map(String::as_str));
-        let (Some(value), Some(low), Some(high)) = (number(value), ends(0), ends(1)) else {
-            return self.background;
+        let number = value.and_then(|text| text.parse::<f64>().ok());
+        let (Some(value), Some((low, high))) = (number, self.ends()) else {
+            return Some(from);
         };
         let share = if high > low {
             ((value - low) / (high - low)).clamp(0., 1.)
@@ -77,12 +94,23 @@ impl Color {
 
     /// Whether a cell of the column with this text, `None` for NULL, is painted.
     pub fn matches(&self, value: Option<&str>) -> bool {
+        // `DBVColorOverride` of a range does not look at the operator
+        if self.range {
+            let number = value.and_then(|text| text.parse::<f64>().ok());
+            return number
+                .zip(self.ends())
+                .is_some_and(|(value, (low, high))| value >= low && value <= high);
+        }
+        let first = self.values.first().map(String::as_str);
         match (self.operator.as_str(), value) {
             ("IS_NULL", value) => value.is_none(),
             ("IS_NOT_NULL", value) => value.is_some(),
+            // without a value DBeaver compares with NULL
+            ("EQUALS", value) if first.is_none() => value.is_none(),
+            ("NOT_EQUALS", value) if first.is_none() => value.is_some(),
+            ("NOT_EQUALS", None) => true,
             (_, None) => false,
             (operator, Some(value)) => {
-                let first = self.values.first().map(String::as_str);
                 let order = |other: &str| match (value.parse::<f64>(), other.parse::<f64>()) {
                     (Ok(a), Ok(b)) => a.total_cmp(&b),
                     _ => value.cmp(other),
@@ -100,11 +128,54 @@ impl Color {
                             && self.values.get(1).is_some_and(|v| order(v).is_le())
                     }
                     "CONTAINS" => first.is_some_and(|v| value.contains(v)),
+                    "LIKE" | "ILIKE" => first.is_some_and(|v| whole(v, true, value)),
+                    "NOT_LIKE" => first.is_some_and(|v| !whole(v, true, value)),
+                    "REGEX" => first.is_some_and(|v| whole(v, false, value)),
                     _ => false,
                 }
             }
         }
     }
+}
+
+/// Whether all of `text` matches: a `LIKE` pattern, which ignores case and takes `*` and `?`
+/// too (`SQLUtils.makeLikePattern`), or a regular expression.
+fn whole(pattern: &str, like: bool, text: &str) -> bool {
+    thread_local! {
+        // a rule is tried on every cell painted
+        static BUILT: RefCell<HashMap<(String, bool), Option<Regex>>> = RefCell::default();
+    }
+    let build = || {
+        let source = if like {
+            let mut source = String::new();
+            let mut chars = pattern.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '%' | '*' => source.push_str(".*"),
+                    '_' | '?' => source.push('.'),
+                    '\\' => {
+                        let next = chars.next().unwrap_or('\\');
+                        source.push_str(&regex::escape(next.encode_utf8(&mut [0; 4])));
+                    }
+                    c => source.push_str(&regex::escape(c.encode_utf8(&mut [0; 4]))),
+                }
+            }
+            source
+        } else {
+            pattern.to_owned()
+        };
+        RegexBuilder::new(&format!("^(?:{source})$"))
+            .case_insensitive(like)
+            .build()
+            .ok()
+    };
+    BUILT.with(|built| {
+        let mut built = built.borrow_mut();
+        let found = built
+            .entry((pattern.to_owned(), like))
+            .or_insert_with(build);
+        found.as_ref().is_some_and(|regex| regex.is_match(text))
+    })
 }
 
 /// `path` names the database, the schema and the table.
@@ -156,6 +227,7 @@ pub fn read(project: &Value, connection: &str, path: [&str; 3]) -> Table {
             foreground: color["foreground"].as_str().and_then(rgb),
             range: color["range"].as_bool() == Some(true),
             background2: color["background2"].as_str().and_then(rgb),
+            foreground2: color["foreground2"].as_str().and_then(rgb),
         });
     }
     let stripes = &entity["group-row-striping"];
@@ -212,8 +284,7 @@ fn written((r, g, b): Rgb) -> String {
     format!("{r},{g},{b}")
 }
 
-/// Adds a color rule in place of an earlier one of the same column and test.
-pub fn add_color(project: &mut Value, connection: &str, path: [&str; 3], color: &Color) {
+fn rule(color: &Color) -> Value {
     let mut rule = json!({"name": color.column, "operator": color.operator});
     if !color.values.is_empty() {
         rule["values"] = json!(color.values);
@@ -228,12 +299,25 @@ pub fn add_color(project: &mut Value, connection: &str, path: [&str; 3], color: 
         ("background", color.background),
         ("background2", color.background2),
         ("foreground", color.foreground),
+        ("foreground2", color.foreground2),
     ];
     for (key, value) in colors {
         if let Some(value) = value {
             rule[key] = written(value).into();
         }
     }
+    rule
+}
+
+/// Makes `colors` the rules of the table, in this order: a later rule paints over an earlier.
+pub fn set_colors(project: &mut Value, connection: &str, path: [&str; 3], colors: &[Color]) {
+    let rules: Vec<Value> = colors.iter().map(rule).collect();
+    *member(entity_mut(project, connection, path), "colors") = rules.into();
+}
+
+/// Adds a color rule in place of an earlier one of the same column and test.
+pub fn add_color(project: &mut Value, connection: &str, path: [&str; 3], color: &Color) {
+    let rule = rule(color);
     let colors = member(entity_mut(project, connection, path), "colors");
     let mut all = colors.as_array().cloned().unwrap_or_default();
     all.retain(|old| {
@@ -321,6 +405,7 @@ mod tests {
             foreground: None,
             range: false,
             background2: None,
+            foreground2: None,
         };
         add_color(&mut project, "c1", PATH, &rule("a", Some("1"), (255, 0, 0)));
         add_color(&mut project, "c1", PATH, &rule("a", Some("1"), (0, 255, 0)));
@@ -350,6 +435,7 @@ mod tests {
             foreground: Some((1, 2, 3)),
             range: true,
             background2: Some((100, 200, 50)),
+            foreground2: Some((3, 2, 1)),
         };
         add_color(&mut project, "c1", PATH, &gradient);
         let stripes = Stripes {
@@ -371,6 +457,34 @@ mod tests {
         assert_eq!(gradient.background_of(Some("5")), Some((50, 100, 25)));
         set_stripes(&mut project, "c1", PATH, None);
         assert_eq!(read(&project, "c1", PATH).stripes, None);
+    }
+
+    #[test]
+    fn rules_test_as_dbeaver_does() {
+        let test = |operator: &str, value: &str| Color {
+            column: "a".into(),
+            operator: operator.into(),
+            values: vec![value.into()],
+            single_column: false,
+            background: None,
+            foreground: None,
+            range: false,
+            background2: None,
+            foreground2: None,
+        };
+        assert!(test("LIKE", "A_c%").matches(Some("abcdef")));
+        assert!(!test("LIKE", "a.c").matches(Some("abc")));
+        assert!(test("NOT_LIKE", "z*").matches(Some("abc")));
+        assert!(test("REGEX", "a.+").matches(Some("abc")));
+        assert!(
+            !test("REGEX", "A.+").matches(Some("abc")) && !test("REGEX", "b").matches(Some("abc"))
+        );
+        assert!(test("NOT_EQUALS", "1").matches(None) && !test("EQUALS", "1").matches(None));
+        let mut gradient = test("EQUALS", "1");
+        gradient.values.push("3".into());
+        gradient.range = true;
+        assert!(gradient.matches(Some("2")) && !gradient.matches(Some("4")));
+        set_colors(&mut Value::Null, "c1", PATH, &[gradient]);
     }
 
     #[test]

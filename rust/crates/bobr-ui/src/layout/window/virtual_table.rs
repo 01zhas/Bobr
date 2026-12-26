@@ -117,6 +117,13 @@ impl MainWindow {
             return;
         };
         let (schema, name) = model.name(&written);
+        if *action == VirtualAction::EditColors {
+            let colors = model.table(&written).colors;
+            if let Some(view) = self.console.view_of(number) {
+                crate::results::colors::open(view.downgrade(), columns, &colors, window, cx);
+            }
+            return;
+        }
         let (project, id, database) = (active.project.clone(), model.connection, model.database);
         let stored = Self::data(cx).store.edit_projects(|projects| {
             let at = &mut projects[&project];
@@ -131,6 +138,9 @@ impl MainWindow {
                     };
                     virtual_model::set_stripes(at, &id, path, Some(&stripes))
                 }
+                VirtualAction::Colors(colors) => virtual_model::set_colors(at, &id, path, colors),
+                // it only opens the dialog
+                VirtualAction::EditColors => {}
                 VirtualAction::View(view) => virtual_model::set_view(at, &id, path, view),
                 VirtualAction::ClearColors(column) => {
                     virtual_model::clear_colors(at, &id, path, column)

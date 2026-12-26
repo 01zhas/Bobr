@@ -98,7 +98,7 @@ bundle	org.jkiss.dbeaver.ext.yashandb	provider	BOBR-124		excluded
 bundle	org.jkiss.dbeaver.ext.yashandb.ui	ui	BOBR-124		excluded
 bundle	org.jkiss.dbeaver.headless	infra	BOBR-112,BOBR-143,BOBR-263	rust/crates/bobr-ui/tests/cli.rs	partial
 bundle	org.jkiss.dbeaver.launcher	infra	BOBR-101,BOBR-143,BOBR-144,BOBR-147	rust/crates/bobr-ui/tests/window.rs	partial
-bundle	org.jkiss.dbeaver.model	core	BOBR-74,BOBR-77,BOBR-80,BOBR-81,BOBR-93,BOBR-96,BOBR-99,BOBR-128,BOBR-140,BOBR-86,BOBR-210,BOBR-239,BOBR-241,BOBR-242,BOBR-243,BOBR-244,BOBR-245,BOBR-247	rust/crates/bobr-core/src/hex.rs,rust/crates/bobr-data/tests/value_parity.rs,rust/crates/bobr-catalog/tests/cache.rs,rust/crates/bobr-data/tests/pages.rs,rust/crates/bobr-data/tests/view.rs,rust/crates/bobr-core/tests/query_log.rs,rust/crates/bobr-data/tests/profile.rs,rust/crates/bobr-jdbc/tests/worker.rs	partial
+bundle	org.jkiss.dbeaver.model	core	BOBR-74,BOBR-77,BOBR-80,BOBR-81,BOBR-93,BOBR-96,BOBR-99,BOBR-128,BOBR-140,BOBR-86,BOBR-210,BOBR-239,BOBR-241,BOBR-242,BOBR-243,BOBR-244,BOBR-245,BOBR-247,BOBR-281,BOBR-282,BOBR-283,BOBR-284	rust/crates/bobr-core/src/hex.rs,rust/crates/bobr-data/tests/value_parity.rs,rust/crates/bobr-catalog/tests/cache.rs,rust/crates/bobr-data/tests/pages.rs,rust/crates/bobr-data/tests/view.rs,rust/crates/bobr-core/tests/query_log.rs,rust/crates/bobr-data/tests/profile.rs,rust/crates/bobr-jdbc/tests/worker.rs	partial
 bundle	org.jkiss.dbeaver.model.ai	core	BOBR-137		excluded
 bundle	org.jkiss.dbeaver.model.cli	core	BOBR-112,BOBR-263	rust/crates/bobr-ui/tests/cli.rs	partial
 bundle	org.jkiss.dbeaver.model.dashboard	core	BOBR-125,BOBR-235	rust/crates/bobr-ui/tests/dashboard.rs	rust

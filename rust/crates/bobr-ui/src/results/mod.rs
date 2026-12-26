@@ -4,6 +4,7 @@
 //! The view changes only the loaded rows. Whatever needs the database is asked of the owner with
 //! a [`ResultsEvent`].
 
+pub mod colors;
 pub mod modes;
 pub mod panels;
 mod settings;
@@ -79,6 +80,10 @@ pub enum VirtualAction {
     /// Add a color rule.
     Color(Color),
     ClearColors(String),
+    /// Open the dialog of the color rules.
+    EditColors,
+    /// Make these the rules of the table, in this order.
+    Colors(Vec<Color>),
     /// Stripe the rows by groups of these columns; none takes the stripes away.
     Stripes(Vec<String>),
     /// Keep how the filter settings were left.
@@ -96,6 +101,7 @@ enum VirtualChoice {
     ClearColors,
     Stripes,
     NoStripes,
+    Customize,
 }
 
 const COLUMN_COLOR: (u8, u8, u8) = (80, 140, 240);
@@ -148,6 +154,7 @@ fn generate_menu(
         .item(choice("results.color_column", VirtualChoice::ColorColumn))
         .item(choice("results.gradient", VirtualChoice::Gradient))
         .item(choice("results.clear_colors", VirtualChoice::ClearColors))
+        .item(choice("results.customize_colors", VirtualChoice::Customize))
         .item(choice("results.stripes", VirtualChoice::Stripes))
         .item(choice("results.no_stripes", VirtualChoice::NoStripes));
     menu.submenu(
@@ -537,9 +544,11 @@ impl ResultsView {
             foreground: None,
             range: false,
             background2: None,
+            foreground2: None,
         };
         let action = match (choice, cursor) {
             (VirtualChoice::ForgetKey, _) => VirtualAction::Key(Vec::new()),
+            (VirtualChoice::Customize, _) => VirtualAction::EditColors,
             (VirtualChoice::NoStripes, _) => VirtualAction::Stripes(Vec::new()),
             (VirtualChoice::Key | VirtualChoice::Stripes, _) => {
                 let columns = selected();
@@ -612,6 +621,7 @@ impl ResultsView {
             foreground: None,
             range: false,
             background2: None,
+            foreground2: None,
         })));
     }
 

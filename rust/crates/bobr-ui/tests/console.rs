@@ -637,6 +637,7 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
             foreground: None,
             range: false,
             background2: None,
+            foreground2: None,
         });
         view.update(cx, |_, cx| {
             cx.emit(results::ResultsEvent::Virtual(key));

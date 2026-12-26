@@ -185,7 +185,7 @@ fn row_color(
             continue;
         }
         background = background.or_else(|| rule.background_of(text.as_deref()));
-        ink = ink.or(rule.foreground);
+        ink = ink.or_else(|| rule.foreground_of(text.as_deref()));
     }
     (background, ink)
 }

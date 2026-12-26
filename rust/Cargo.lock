@@ -443,6 +443,7 @@ dependencies = [
  "bobr-core",
  "cbc",
  "pbkdf2",
+ "regex",
  "roxmltree",
  "serde_json",
  "sha2",

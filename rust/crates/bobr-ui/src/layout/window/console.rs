@@ -176,6 +176,10 @@ impl Console {
         self.tab(number)?.grid.upgrade()
     }
 
+    pub(super) fn view_of(&self, number: usize) -> Option<Entity<ResultsView>> {
+        self.tab(number)?.view.upgrade()
+    }
+
     fn tab(&self, number: usize) -> Option<&Tab> {
         self.tabs.iter().find(|tab| tab.number == number)
     }
