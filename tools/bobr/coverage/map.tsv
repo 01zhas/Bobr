@@ -105,7 +105,7 @@ bundle	org.jkiss.dbeaver.model.dashboard	core	BOBR-125,BOBR-235	rust/crates/bobr
 bundle	org.jkiss.dbeaver.model.datadam	core	BOBR-136		excluded
 bundle	org.jkiss.dbeaver.model.erd	core	BOBR-227	rust/crates/bobr-ui/tests/erd.rs	rust
 bundle	org.jkiss.dbeaver.model.event	core	BOBR-79,BOBR-86,BOBR-194		excluded
-bundle	org.jkiss.dbeaver.model.jdbc	jdbc	BOBR-82,BOBR-98,BOBR-99,BOBR-138,BOBR-213,BOBR-248	rust/crates/bobr-jdbc/tests/worker.rs	partial
+bundle	org.jkiss.dbeaver.model.jdbc	jdbc	BOBR-82,BOBR-98,BOBR-99,BOBR-138,BOBR-213,BOBR-248	rust/crates/bobr-jdbc/tests/worker.rs	rust
 bundle	org.jkiss.dbeaver.model.lsm	core	BOBR-78,BOBR-85,BOBR-92,BOBR-190,BOBR-220	rust/crates/bobr-sql/tests/analysis.rs,rust/crates/bobr-sql/tests/completion.rs,rust/crates/bobr-sql/tests/semantics.rs,rust/crates/bobr-sql/tests/java_parity.rs	rust
 bundle	org.jkiss.dbeaver.model.lsp	core	BOBR-85,BOBR-92,BOBR-122,BOBR-212	rust/crates/bobr-sql/tests/completion.rs,rust/crates/bobr-sql/tests/format.rs,rust/crates/bobr-ui/tests/editor_language.rs	rust
 bundle	org.jkiss.dbeaver.model.nio	core	BOBR-84,BOBR-193		excluded
