@@ -354,6 +354,8 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
             form.set_path(&csv.to_string_lossy(), window, cx);
             form.read(cx);
             form.save_task("load src", cx);
+            form.save_template("mine", cx);
+            form.apply_template("mine", window, cx);
             form.set_new_table("made_from_file", window, cx);
             form.start(cx);
         });

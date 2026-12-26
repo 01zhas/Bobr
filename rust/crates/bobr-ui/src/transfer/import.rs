@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    ENCODINGS, Job, Load, Progress, State, choice, encoding, keep, load, load_controls, row,
-    running_text, steps,
+    ENCODINGS, Job, Load, Progress, State, choice, encoding, keep, keep_template, load,
+    load_controls, row, running_text, steps, templates,
 };
 use crate::i18n::tr;
 
@@ -360,6 +360,9 @@ pub struct ImportForm {
     /// The name under which the import is saved as a task, and what saves it.
     task: Entity<InputState>,
     saver: Option<Saver>,
+    template: Entity<InputState>,
+    /// A chosen template, which is applied when the window can change the inputs.
+    pending: Option<String>,
 }
 
 impl EventEmitter<ImportRequested> for ImportForm {}
@@ -380,6 +383,7 @@ impl ImportForm {
         let path = input("");
         let new_name = input("");
         let task = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.name")));
+        let template = cx.new(|cx| InputState::new(window, cx));
         let mut input = |value: &str| {
             let value = value.to_owned();
             cx.new(|cx| InputState::new(window, cx).default_value(value))
@@ -418,6 +422,8 @@ impl ImportForm {
             state: State::Editing,
             task,
             saver: None,
+            template,
+            pending: None,
         }
     }
 
@@ -511,6 +517,48 @@ impl ImportForm {
             "trim": self.trim,
             "commit_every": self.every.read(cx).value().trim(),
         })
+    }
+
+    /// Keeps the current settings under the typed name.
+    pub fn save_template(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim();
+        if !name.is_empty() {
+            keep_template(&self.root, "import", name, self.settings(cx));
+            cx.notify();
+        }
+    }
+
+    /// Takes the settings of a template and reads the chosen file again with them.
+    pub fn apply_template(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let found = templates(&self.root, "import");
+        let Some((_, kept)) = found.into_iter().find(|(n, _)| n == name) else {
+            return;
+        };
+        let text = |key: &str, default: &str| kept[key].as_str().unwrap_or(default).to_owned();
+        for (input, key, default) in [
+            (&self.null, "null", ""),
+            (&self.every, "commit_every", ""),
+            (&self.quote, "quote", "\""),
+            (&self.escape, "escape", ""),
+        ] {
+            let value = text(key, default);
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        let flag = |key: &str, default| kept[key].as_bool().unwrap_or(default);
+        self.header = flag("header", true);
+        self.skip = flag("skip", false);
+        self.empty_null = flag("empty_null", false);
+        self.trim = flag("trim", false);
+        let delimiter = text("delimiter", ",");
+        let at = DELIMITERS.iter().position(|d| d.1 == delimiter);
+        self.delimiter = at.unwrap_or(0);
+        let encoding = text("encoding", "");
+        let at = ENCODINGS.iter().position(|e| *e == encoding);
+        self.encoding = at.unwrap_or(0);
+        if !self.path.read(cx).value().trim().is_empty() {
+            self.read(cx);
+        }
+        cx.notify();
     }
 
     /// Reads the beginning of the file and matches its columns with those of the table: by name
@@ -731,7 +779,10 @@ impl ImportForm {
 }
 
 impl Render for ImportForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(name) = self.pending.take() {
+            self.apply_template(&name, window, cx);
+        }
         let close = Button::new("close")
             .label(tr("transfer.close"))
             .on_click(|_, window, cx| window.close_dialog(cx));
@@ -827,8 +878,22 @@ impl Render for ImportForm {
             self.table.name
         );
         let form = form.child(target);
+        let found: Vec<String> = templates(&self.root, "import")
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        let template = (!found.is_empty()).then(|| {
+            let mut names = vec![tr("transfer.no_template")];
+            names.extend(found.iter().cloned());
+            let pick = choice("template", names, 0, this.clone(), move |this, at, _| {
+                let name: Option<&String> = at.checked_sub(1).and_then(|at| found.get(at));
+                this.pending = name.cloned();
+            });
+            row(tr("transfer.template"), pick)
+        });
         let form = match self.step {
             0 => form
+                .children(template)
                 .child(row(tr("transfer.file"), file))
                 .child(row(tr("transfer.delimiter"), delimiter))
                 .child(row(tr("transfer.encoding"), encoding))
@@ -874,6 +939,20 @@ impl Render for ImportForm {
                 .children(load_controls(self.load, this.clone(), |t: &mut Self| {
                     &mut t.load
                 }))
+                .child(row(
+                    tr("transfer.template"),
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().child(Input::new(&self.template)))
+                        .child(
+                            Button::new("save-template")
+                                .label(tr("transfer.save_template"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let name = this.template.read(cx).value().to_string();
+                                    this.save_template(&name, cx);
+                                })),
+                        ),
+                ))
                 .children((self.saver.is_some() && !self.new_table).then(|| {
                     h_flex()
                         .gap_2()
