@@ -15,6 +15,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{BasePanel, BasePanelView, Panel, PanelEvent, panel_handle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
@@ -28,18 +29,20 @@ use serde_json::Value;
 
 use super::backend::{ActiveBackend, Backend};
 use super::model::{
-    Catalogs, FILE_FOLDERS, Filtered, List, Node, Note, Row, Snapshot, Tree, View, moved_node,
+    Catalogs, DoubleClick, FILE_FOLDERS, Filtered, List, Node, Note, Row, Snapshot, Tree, View,
+    moved_node,
 };
 use super::{
-    BackupDatabase, BindConnection, CONTEXT, ClearFilter, CollapseRow, CompareObjects,
-    ConstraintFromColumns, CopyName, CopyQualifiedName, DebugFunction, DeleteRows, DisconnectRow,
-    EditConnection, ExpandRow, ExportRows, FilterAll, FilterConnections, FilterContainers,
-    FilterNames, FilterObjects, GenerateCall, GenerateCheck, GenerateDdl, GenerateDelete,
-    GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect, GenerateUpdate,
-    HideSelected, ImportRows, IndexFromColumns, LoadFiles, MoveRow, NewFile, NewFolder, NewObject,
-    NewProject, OpenProperties, OpenRow, RefreshRow, RenameRow, RestoreDatabase, RevealFile,
-    RunNative, SaveFileAs, SearchObjects, SelectDown, SelectUp, SetActiveProject, ShowDashboard,
-    ShowDiagram, ShowDiagrams, ShowSelected, ShowSessions, ShowTasks, ShowTools, ToggleFavorite,
+    AdvancedView, BackupDatabase, BindConnection, CONTEXT, ClearFilter, CollapseRow,
+    CompareObjects, ConstraintFromColumns, CopyName, CopyQualifiedName, DebugFunction, DeleteRows,
+    DisconnectRow, EditConnection, ExpandAll, ExpandRow, ExportRows, FilterAll, FilterConnections,
+    FilterContainers, FilterNames, FilterObjects, GenerateCall, GenerateCheck, GenerateDdl,
+    GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect,
+    GenerateUpdate, HideSelected, ImportRows, IndexFromColumns, LoadFiles, MoveRow, NewFile,
+    NewFolder, NewObject, NewProject, OpenProperties, OpenRow, PasteRows, RefreshRow, RenameRow,
+    RestoreDatabase, RevealFile, RunNative, SaveFileAs, SearchObjects, SelectDown, SelectUp,
+    SetActiveProject, ShowDashboard, ShowDiagram, ShowDiagrams, ShowSelected, ShowSessions,
+    ShowTasks, ShowTools, SimpleView, ToggleConnected, ToggleFavorite, ToggleFilter,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -121,6 +124,8 @@ pub(crate) struct Hub {
     open: Vec<Arc<Active>>,
     pub favorites: BTreeSet<String>,
     pub panels: Vec<WeakEntity<TreePanel>>,
+    /// The rows of the last copy, for a paste.
+    copied: Vec<Node>,
 }
 
 struct HubHandle(Entity<Hub>);
@@ -145,6 +150,7 @@ pub fn set_backend(backend: Arc<dyn Backend>, cx: &mut App) {
             open: Vec::new(),
             favorites: BTreeSet::new(),
             panels: Vec::new(),
+            copied: Vec::new(),
         }
     });
     cx.set_global(HubHandle(hub));
@@ -294,6 +300,7 @@ impl TreePanel {
             cx.subscribe(&filter, |this, filter, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.tree.filter = filter.read(cx).value().to_string();
+                    this.save_filter(cx);
                     cx.notify();
                 }
             }),
@@ -328,6 +335,7 @@ impl TreePanel {
             }
         }
         this.update_rows(cx);
+        this.restore_filter(window, cx);
         this
     }
 
@@ -462,6 +470,9 @@ impl TreePanel {
     }
 
     fn connected(&mut self, project: String, id: String, cx: &mut Context<Self>) {
+        if !self.snapshot.options.expand_on_connect {
+            return self.changed(cx);
+        }
         self.tree.expanded.insert(Node::Connection { project, id });
         self.changed(cx);
     }
@@ -476,21 +487,33 @@ impl TreePanel {
                 };
                 panels::request(Request::Open(source), window, cx);
             }
-            Node::Object { path, .. } if object_of(path).as_ref().is_some_and(opens_window) => {
+            Node::Object { path, .. }
+                if object_of(path).as_ref().is_some_and(opens_window)
+                    && (self.snapshot.options.object_double_click != DoubleClick::Expand
+                        || self.is_leaf(node)) =>
+            {
                 if let Some(object) = object_of(path) {
                     panels::request(Request::Object(object), window, cx);
                 }
             }
+            Node::Connection { project, id }
+                if self.snapshot.options.connection_double_click != DoubleClick::Expand =>
+            {
+                let (project, id) = (project.clone(), id.clone());
+                self.open_connection(project, id, window, cx);
+            }
             _ => {
                 let open = self.tree.expanded.contains(node);
-                let leaf = self
-                    .position(node)
-                    .is_some_and(|at| self.rows[at].expanded.is_none());
-                if !leaf {
+                if !self.is_leaf(node) {
                     self.set_expanded(node, !open, window, cx);
                 }
             }
         }
+    }
+
+    fn is_leaf(&self, node: &Node) -> bool {
+        self.position(node)
+            .is_some_and(|at| self.rows[at].expanded.is_none())
     }
 
     /// Backup or restore of the database under the cursor, or of that of the connection.
@@ -1078,9 +1101,11 @@ impl TreePanel {
     }
 
     fn connection_color(&self, node: &Node, cx: &App) -> Option<gpui_kit::Hsla> {
-        let Node::Connection { project, id } = node else {
+        let all = self.snapshot.options.color_all;
+        if !all && !matches!(node, Node::Connection { .. }) {
             return None;
-        };
+        }
+        let (project, id) = node.connection()?;
         let profile = self.snapshot.profile(project, id)?;
         match profile.configuration["type"].as_str()? {
             "prod" => Some(cx.theme().danger),
@@ -1166,6 +1191,17 @@ impl TreePanel {
                 | Node::Dir { .. }
         );
         let onto = node.clone();
+        let tooltip = self.snapshot.options.tooltips.then(|| {
+            let parts = [&row.name, &row.detail, &row.comment];
+            let mut text: Vec<&str> = Vec::new();
+            for part in parts {
+                // The detail may hold the comment already
+                if !part.is_empty() && !text.iter().any(|known| known.contains(part.as_str())) {
+                    text.push(part);
+                }
+            }
+            SharedString::from(text.join("\n"))
+        });
         h_flex()
             .id(at)
             .w_full()
@@ -1187,6 +1223,9 @@ impl TreePanel {
             )
             .child(div().flex_1())
             .child(div().text_color(muted).child(row.detail.clone()))
+            .when_some(tooltip, |this, text| {
+                this.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+            })
             .when_some(dragged, |this, dragged| {
                 this.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
             })
@@ -1351,6 +1390,15 @@ fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -
                     .menu(tr("navigator.filtered_objects"), Box::new(FilterNames))
             },
         )
+        .menu(tr("navigator.toggle_filter"), Box::new(ToggleFilter))
+        .menu(tr("navigator.connected_only"), Box::new(ToggleConnected))
+        .menu(tr("navigator.expand_all"), Box::new(ExpandAll))
+        .submenu(tr("navigator.connection_view"), window, cx, |menu, _, _| {
+            menu.menu(tr("navigator.view_simple"), Box::new(SimpleView))
+                .menu(tr("navigator.view_advanced"), Box::new(AdvancedView))
+                .menu(tr("navigator.view_custom"), Box::new(EditConnection))
+        })
+        .menu(tr("navigator.paste"), Box::new(PasteRows))
         .menu(tr("navigator.hide_selected"), Box::new(HideSelected))
         .menu(tr("navigator.show_selected"), Box::new(ShowSelected))
         .menu(tr("navigator.clear_filter"), Box::new(ClearFilter))
@@ -1590,6 +1638,12 @@ impl Render for TreePanel {
                     this.set_filtered(Filtered::Objects, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &ToggleConnected, _, cx| this.toggle_connected(cx)))
+            .on_action(cx.listener(|this, _: &ToggleFilter, _, cx| this.toggle_filter(cx)))
+            .on_action(cx.listener(|this, _: &ExpandAll, _, cx| this.expand_all(cx)))
+            .on_action(cx.listener(|this, _: &SimpleView, _, cx| this.set_simple_view(true, cx)))
+            .on_action(cx.listener(|this, _: &AdvancedView, _, cx| this.set_simple_view(false, cx)))
+            .on_action(cx.listener(|this, _: &PasteRows, _, cx| this.paste(cx)))
             .on_action(cx.listener(|this, _: &HideSelected, _, cx| this.filter_selected(true, cx)))
             .on_action(cx.listener(|this, _: &ShowSelected, _, cx| this.filter_selected(false, cx)))
             .on_action(cx.listener(|this, _: &ClearFilter, _, cx| this.clear_filter(cx)))

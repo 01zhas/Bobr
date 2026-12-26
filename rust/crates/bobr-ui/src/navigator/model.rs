@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::filtering;
 use crate::layout::data::Data;
+use crate::settings::model::{self as settings, Scope};
 
 /// The top folders of a project in the Files view, as in CE.
 pub const FILE_FOLDERS: [&str; 4] = ["Bookmarks", "Dashboards", "Diagrams", "Scripts"];
@@ -39,6 +40,70 @@ impl Filtered {
             Filtered::Connections => matches!(node, Node::Connection { .. }),
             Filtered::Containers => matches!(node, Node::Object { path, .. } if container(path)),
             Filtered::Objects => matches!(node, Node::Object { path, .. } if !container(path)),
+        }
+    }
+}
+
+/// The preferences of the navigator, `NavigatorPreferences` of CE.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    pub host: bool,
+    pub description: bool,
+    pub child_count: bool,
+    pub folders_first: bool,
+    pub alphabetically: bool,
+    pub ignore_case: bool,
+    pub color_all: bool,
+    pub tooltips: bool,
+    pub expand_on_connect: bool,
+    pub restore_filter: bool,
+    pub object_double_click: DoubleClick,
+    pub connection_double_click: DoubleClick,
+}
+
+/// What a double click on a row does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DoubleClick {
+    #[default]
+    Properties,
+    Expand,
+    Connect,
+    /// A new SQL editor of the connection.
+    Editor,
+}
+
+impl Options {
+    pub fn read(data: &Data) -> Self {
+        let values = data.values();
+        let text = |key: &str| values.effective(&Scope::Global, key);
+        let on = |key: &str| text(key).as_bool() == Some(true);
+        let click = |key: &str| match text(key).as_str() {
+            Some("expand") => DoubleClick::Expand,
+            Some("connect") => DoubleClick::Connect,
+            Some("editor") => DoubleClick::Editor,
+            _ => DoubleClick::Properties,
+        };
+        Self {
+            host: on(settings::NAVIGATOR_HOST),
+            description: on(settings::NAVIGATOR_DESCRIPTION),
+            child_count: on(settings::NAVIGATOR_CHILD_COUNT),
+            folders_first: on(settings::NAVIGATOR_FOLDERS_FIRST),
+            alphabetically: on(settings::NAVIGATOR_ALPHABETICALLY),
+            ignore_case: on(settings::NAVIGATOR_IGNORE_CASE),
+            color_all: on(settings::NAVIGATOR_COLOR_ALL),
+            tooltips: on(settings::NAVIGATOR_TOOLTIPS),
+            expand_on_connect: on(settings::NAVIGATOR_EXPAND_ON_CONNECT),
+            restore_filter: on(settings::NAVIGATOR_RESTORE_FILTER),
+            object_double_click: click(settings::NAVIGATOR_OBJECT_DOUBLE_CLICK),
+            connection_double_click: click(settings::NAVIGATOR_CONNECTION_DOUBLE_CLICK),
+        }
+    }
+
+    /// The key by which names are ordered.
+    fn order(self, name: &str) -> String {
+        match self.ignore_case {
+            true => name.to_lowercase(),
+            false => name.to_owned(),
         }
     }
 }
@@ -238,6 +303,7 @@ pub struct Snapshot {
     pub files: BTreeMap<String, Vec<String>>,
     /// The file folders of each project, the empty ones too.
     pub dirs: BTreeMap<String, Vec<String>>,
+    pub options: Options,
     /// The connection folders of each project, the empty ones too.
     pub folders: BTreeMap<String, BTreeSet<String>>,
     links: BTreeMap<(String, String), String>,
@@ -247,7 +313,10 @@ impl Snapshot {
     pub fn read(data: &Data) -> Self {
         let state = data.state();
         let projects = data.projects();
-        let mut this = Self::default();
+        let mut this = Self {
+            options: Options::read(data),
+            ..Self::default()
+        };
         for project in &projects {
             let stored = &state["projects"][project];
             for (id, profile) in stored["profiles"].as_object().into_iter().flatten() {
@@ -488,6 +557,8 @@ pub struct Row {
     pub name: String,
     /// The type of a column, or the connection of a script.
     pub detail: String,
+    /// The comment of a database object, for the tooltip.
+    pub comment: String,
     /// `None` is a leaf.
     pub expanded: Option<bool>,
 }
@@ -502,6 +573,8 @@ pub struct Tree {
     pub filter: String,
     pub filtered: Filtered,
     pub favorites_only: bool,
+    /// Only connections which are open are shown.
+    pub connected_only: bool,
 }
 
 struct Walk<'a> {
@@ -520,6 +593,7 @@ struct Item {
     node: Node,
     name: String,
     detail: String,
+    comment: String,
     leaf: bool,
 }
 
@@ -529,6 +603,7 @@ impl Item {
             node,
             name: name.into(),
             detail: String::new(),
+            comment: String::new(),
             leaf: false,
         }
     }
@@ -685,15 +760,32 @@ impl Walk<'_> {
                 )
             })
             .collect();
-        items.extend(profiles().filter(|p| p.folder == folder).map(|p| {
-            Item::folder(
+        let shown = |p: &&Profile| {
+            p.folder == folder
+                && (!self.tree.connected_only || self.catalogs.connected(project, &p.id))
+        };
+        items.extend(profiles().filter(shown).map(|p| {
+            let mut item = Item::folder(
                 Node::Connection {
                     project: project.to_owned(),
                     id: p.id.clone(),
                 },
                 &p.name,
-            )
+            );
+            if self.snapshot.options.host {
+                item.detail = p.configuration["host"].as_str().unwrap_or_default().into();
+            }
+            item
         }));
+        self.mix(items)
+    }
+
+    /// Folders stay above the rest, unless the preference mixes them by name.
+    fn mix(&self, mut items: Vec<Item>) -> Vec<Item> {
+        let options = self.snapshot.options;
+        if !options.folders_first {
+            items.sort_by_cached_key(|item| options.order(&item.name));
+        }
         items
     }
 
@@ -733,6 +825,7 @@ impl Walk<'_> {
                         .get(&(project.to_owned(), path.clone()))
                         .cloned()
                         .unwrap_or_default(),
+                    comment: String::new(),
                     leaf: true,
                 }),
             }
@@ -750,7 +843,7 @@ impl Walk<'_> {
             })
             .collect();
         items.extend(files);
-        items
+        self.mix(items)
     }
 
     fn provider(&self, project: &str, id: &str) -> &str {
@@ -799,7 +892,13 @@ impl Walk<'_> {
                 };
                 items.extend(self.listed(list, node));
             } else {
-                items.push(Item::folder(
+                let list = List {
+                    project: project.clone(),
+                    id: id.clone(),
+                    path: path.clone(),
+                    kind,
+                };
+                let mut item = Item::folder(
                     Node::Group {
                         project,
                         id,
@@ -807,7 +906,13 @@ impl Walk<'_> {
                         kind,
                     },
                     crate::i18n::tr(group_key(kind)),
-                ));
+                );
+                if self.snapshot.options.child_count
+                    && let Some(Listed::Ready { objects, .. }) = self.catalogs.listed(&list)
+                {
+                    item.detail = objects.len().to_string();
+                }
+                items.push(item);
             }
         }
         items
@@ -866,7 +971,8 @@ impl Walk<'_> {
             .snapshot
             .profile(&list.project, &list.id)
             .is_some_and(|profile| profile.show_system);
-        objects
+        let options = self.snapshot.options;
+        let mut items: Vec<Item> = objects
             .iter()
             .filter(|object| filter.is_none_or(|filter| filter.matches(&object.name)))
             .filter(|object| {
@@ -882,6 +988,22 @@ impl Walk<'_> {
                     .iter()
                     .any(|(name, value)| &**name == "connectable" && &**value == "false");
                 let leaf = closed || children(provider, &path).is_empty();
+                let property = |wanted: &str| {
+                    let found = object.properties.iter().find(|(name, _)| &**name == wanted);
+                    found.map_or_else(String::new, |(_, value)| value.to_string())
+                };
+                let comment = property("comment");
+                let mut detail = match object.kind {
+                    ObjectKind::Column => property("type"),
+                    ObjectKind::Reference => property("table"),
+                    _ => String::new(),
+                };
+                if options.description && !comment.is_empty() {
+                    detail = match detail.is_empty() {
+                        true => comment.clone(),
+                        false => format!("{detail}  {comment}"),
+                    };
+                }
                 Item {
                     node: Node::Object {
                         project: list.project.clone(),
@@ -889,19 +1011,16 @@ impl Walk<'_> {
                         path,
                     },
                     name: object.name.to_string(),
-                    detail: object
-                        .properties
-                        .iter()
-                        .find(|(name, _)| match object.kind {
-                            ObjectKind::Column => &**name == "type",
-                            ObjectKind::Reference => &**name == "table",
-                            _ => false,
-                        })
-                        .map_or_else(String::new, |(_, value)| value.to_string()),
+                    detail,
+                    comment,
                     leaf,
                 }
             })
-            .collect()
+            .collect();
+        if options.alphabetically {
+            items.sort_by_cached_key(|item| options.order(&item.name));
+        }
+        items
     }
 
     /// What to say under an open node about the list it shows.
@@ -980,6 +1099,7 @@ impl Walk<'_> {
                 depth,
                 name: item.name,
                 detail: item.detail,
+                comment: item.comment,
                 expanded: (!item.leaf).then_some(open),
             });
             let mut below = false;
@@ -999,6 +1119,7 @@ impl Walk<'_> {
                         depth: depth + 1,
                         name: String::new(),
                         detail: String::new(),
+                        comment: String::new(),
                         expanded: None,
                     });
                 }

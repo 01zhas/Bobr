@@ -297,7 +297,7 @@ impl TreePanel {
         exclude: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        let Some((class, parent, old)) = self.filter_of(list) else {
+        let Some((_, _, old)) = self.filter_of(list) else {
             return;
         };
         let filter = (!include.is_empty() || !exclude.is_empty()).then_some(ObjectFilter {
@@ -306,6 +306,28 @@ impl TreePanel {
             exclude,
             ..old
         });
+        self.write_filter(list, filter, cx);
+    }
+
+    /// Switches the filter of the list under the cursor off and on; its masks are kept.
+    pub fn toggle_filter(&mut self, cx: &mut Context<Self>) {
+        let Some(list) = self.list_at_cursor() else {
+            return;
+        };
+        let Some((_, _, old)) = self.filter_of(&list) else {
+            return;
+        };
+        if old.include.is_empty() && old.exclude.is_empty() {
+            return;
+        }
+        let enabled = !old.enabled;
+        self.write_filter(&list, Some(ObjectFilter { enabled, ..old }), cx);
+    }
+
+    fn write_filter(&mut self, list: &List, filter: Option<ObjectFilter>, cx: &mut Context<Self>) {
+        let Some((class, parent, _)) = self.filter_of(list) else {
+            return;
+        };
         let parent = parent.as_deref();
         let root = data(cx).root().to_owned();
         let saved = connection::view::saved(&root, cx)

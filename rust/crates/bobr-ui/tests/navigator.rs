@@ -12,6 +12,7 @@ use bobr_ui::layout::{self, MainWindow, Source, data::Data};
 use bobr_ui::navigator::backend::{Backend, Reply};
 use bobr_ui::navigator::model::{Catalogs, Filtered, List, Node, Note, Snapshot, Tree, View};
 use bobr_ui::navigator::{self, TreePanel};
+use bobr_ui::settings::model::Scope;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px, size};
@@ -715,5 +716,85 @@ fn commands_on_the_selected_rows_filter_copy_and_move(cx: &mut TestAppContext) {
         root.join("data/workspace/projects/General/Scripts/old/report.sql")
             .exists()
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui_kit::test]
+fn preferences_toggles_and_paste_change_the_tree(cx: &mut TestAppContext) {
+    let (root, window, _, fake) = start(cx, "preferences");
+    let data = || Data::open(root.join("data")).unwrap();
+    let tree = panel(cx, View::Connections);
+    let detail = |cx: &mut TestAppContext, name: &str| {
+        cx.update(|cx| {
+            let rows = tree.read(cx).rows();
+            rows.iter()
+                .find(|r| r.name == name)
+                .map(|r| r.detail.clone())
+        })
+    };
+    // The host is shown next to the connection by default
+    assert_eq!(detail(cx, "Local"), Some("localhost".into()));
+    let mut values = data().values();
+    values.set(
+        &Scope::Global,
+        "navigator.show.connection.host",
+        Some(false.into()),
+    );
+    data().save_values(values).unwrap();
+    update(cx, window, &tree, |_, _, _| {});
+    assert_eq!(detail(cx, "Local"), Some(String::new()));
+
+    update(cx, window, &tree, |panel, _, cx| panel.toggle_connected(cx));
+    assert_eq!(shown(cx, window, &tree), Vec::<String>::new());
+    update(cx, window, &tree, |panel, _, cx| panel.toggle_connected(cx));
+
+    // A switched off filter keeps its masks and hides nothing
+    connect(cx);
+    shown(cx, window, &tree);
+    answer_all(cx, &fake);
+    let schemas = List {
+        project: "General".into(),
+        id: "pg-1".into(),
+        path: Vec::new(),
+        kind: ObjectKind::Schema,
+    };
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.set_filter(&schemas, Vec::new(), vec!["b".into()], cx);
+        panel.reveal(connection(), cx);
+        panel.toggle_filter(cx);
+    });
+    assert!(shown(cx, window, &tree).contains(&"  b".to_owned()));
+    update(cx, window, &tree, |panel, _, cx| panel.toggle_filter(cx));
+    assert!(!shown(cx, window, &tree).contains(&"  b".to_owned()));
+
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.set_simple_view(true, cx);
+    });
+    let state = data().store.state().unwrap();
+    let profile = &state["projects"]["General"]["profiles"]["pg-1"];
+    assert_eq!(profile["navigator-hide-folders"], true, "{state}");
+
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.reveal(connection(), cx);
+        panel.copy_names(false, cx);
+        panel.paste(cx);
+        panel.paste(cx);
+    });
+    let rows = shown(cx, window, &tree);
+    assert!(
+        rows.contains(&"Local 2".to_owned()) && rows.contains(&"Local 3".to_owned()),
+        "{rows:?}"
+    );
+
+    let files = panel(cx, View::Files);
+    update(cx, window, &files, |panel, _, cx| {
+        panel.reveal(file("Scripts/report.sql"), cx);
+        panel.copy_names(false, cx);
+        panel.paste(cx);
+        panel.expand_all(cx);
+    });
+    let rows = shown(cx, window, &files);
+    assert!(rows.contains(&"    report 2.sql".to_owned()), "{rows:?}");
+    assert!(rows.contains(&"      a.sql".to_owned()), "{rows:?}");
     fs::remove_dir_all(root).unwrap();
 }

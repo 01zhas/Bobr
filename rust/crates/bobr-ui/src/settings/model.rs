@@ -49,6 +49,18 @@ pub const FORMAT_BLANK_LINES: &str = "sql.format.blank_lines";
 pub const FORMAT_COMMAND: &str = "sql.format.external_command";
 pub const FORMAT_FILE: &str = "sql.format.external_file";
 pub const FORMAT_TIMEOUT: &str = "sql.format.external_timeout";
+pub const NAVIGATOR_HOST: &str = "navigator.show.connection.host";
+pub const NAVIGATOR_DESCRIPTION: &str = "navigator.show.objects.description";
+pub const NAVIGATOR_CHILD_COUNT: &str = "navigator.show.child.count";
+pub const NAVIGATOR_FOLDERS_FIRST: &str = "navigator.sort.folders_first";
+pub const NAVIGATOR_ALPHABETICALLY: &str = "navigator.sort.alphabetically";
+pub const NAVIGATOR_IGNORE_CASE: &str = "navigator.sort.ignore_case";
+pub const NAVIGATOR_COLOR_ALL: &str = "navigator.color.nodes.all";
+pub const NAVIGATOR_TOOLTIPS: &str = "navigator.show.tooltips";
+pub const NAVIGATOR_EXPAND_ON_CONNECT: &str = "navigator.expand.on.connect";
+pub const NAVIGATOR_OBJECT_DOUBLE_CLICK: &str = "navigator.object.doubleClick";
+pub const NAVIGATOR_CONNECTION_DOUBLE_CLICK: &str = "navigator.connection.doubleClick";
+pub const NAVIGATOR_RESTORE_FILTER: &str = "navigator.restore.filters";
 pub const PG_TEMPLATES: &str = "postgresql.show_templates";
 pub const PG_STATISTICS: &str = "postgresql.database_statistics";
 pub const PG_LEGACY_TIMEZONE: &str = "postgresql.replace_legacy_timezone";
@@ -357,6 +369,98 @@ pub const PARAMS: &[Param] = &[
         group: "settings.group_general",
         title: "settings.developer",
         kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_HOST,
+        group: "settings.group_navigator",
+        title: "settings.navigator_host",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_DESCRIPTION,
+        group: "settings.group_navigator",
+        title: "settings.navigator_description",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_CHILD_COUNT,
+        group: "settings.group_navigator",
+        title: "settings.navigator_child_count",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_FOLDERS_FIRST,
+        group: "settings.group_navigator",
+        title: "settings.navigator_folders_first",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_ALPHABETICALLY,
+        group: "settings.group_navigator",
+        title: "settings.navigator_alphabetically",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_IGNORE_CASE,
+        group: "settings.group_navigator",
+        title: "settings.navigator_ignore_case",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_COLOR_ALL,
+        group: "settings.group_navigator",
+        title: "settings.navigator_color_all",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_TOOLTIPS,
+        group: "settings.group_navigator",
+        title: "settings.navigator_tooltips",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_EXPAND_ON_CONNECT,
+        group: "settings.group_navigator",
+        title: "settings.navigator_expand_on_connect",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_RESTORE_FILTER,
+        group: "settings.group_navigator",
+        title: "settings.navigator_restore_filter",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_OBJECT_DOUBLE_CLICK,
+        group: "settings.group_navigator",
+        title: "settings.navigator_object_double_click",
+        kind: Kind::Choice(&[
+            ("properties", "settings.navigator_open_properties"),
+            ("expand", "settings.navigator_expand"),
+        ]),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_CONNECTION_DOUBLE_CLICK,
+        group: "settings.group_navigator",
+        title: "settings.navigator_connection_double_click",
+        kind: Kind::Choice(&[
+            ("expand", "settings.navigator_expand"),
+            ("properties", "settings.navigator_open_properties"),
+            ("connect", "settings.navigator_connect"),
+            ("editor", "settings.navigator_editor"),
+        ]),
         scoped: false,
     },
 ];

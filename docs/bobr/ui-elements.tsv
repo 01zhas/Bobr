@@ -220,9 +220,9 @@ place	element	name	state	ui_issue	function_issue	note
 Навигатор: панель	org.jkiss.dbeaver.core.navigator.linkeditor	Link with editor	не так	BOBR-277		функция есть, но не на этом месте
 Навигатор: список активного проекта	dynamic:org.jkiss.dbeaver.core.menu.project.active	Projects	не так	BOBR-277		функция есть, но не на этом месте
 Навигатор: список типа фильтра	dynamic:org.jkiss.dbeaver.navigator.filter.object.type.dynamic	Object types	не так	BOBR-277		функция есть, но не на этом месте
-Навигатор: строка фильтра	org.jkiss.dbeaver.navigator.filter.connected	Show all connections	нет	BOBR-277	BOBR-255	
+Навигатор: строка фильтра	org.jkiss.dbeaver.navigator.filter.connected	Show all connections	не так	BOBR-277		функция есть, но не на этом месте
 Навигатор: строка фильтра	org.jkiss.dbeaver.navigator.filter.object.type	Navigator filter object type	не так	BOBR-277		функция есть, но не на этом месте
-Дерево: контекстное меню	dynamic:org.jkiss.dbeaver.core.connection.settings	Connection view	нет	BOBR-277	BOBR-255	
+Дерево: контекстное меню	dynamic:org.jkiss.dbeaver.core.connection.settings	Connection view	не так	BOBR-277		функция есть, но не на этом месте
 Дерево: контекстное меню	org.eclipse.ui.edit.copy	Copy	есть			
 Дерево: контекстное меню	org.eclipse.ui.edit.delete	Delete	есть			
 Дерево: контекстное меню	org.eclipse.ui.edit.paste	Paste	не так	BOBR-277		функция есть, но не на этом месте
@@ -260,7 +260,7 @@ place	element	name	state	ui_issue	function_issue	note
 Дерево: контекстное меню > Filter	org.jkiss.dbeaver.core.object.filter.add.include	Show only selected objects	не так	BOBR-277		функция есть, но не на этом месте
 Дерево: контекстное меню > Filter	org.jkiss.dbeaver.core.object.filter.clear	Clear filter	не так	BOBR-277		функция есть, но не на этом месте
 Дерево: контекстное меню > Filter	org.jkiss.dbeaver.core.object.filter.config	Configure filter	не так	BOBR-277		функция есть, но не на этом месте
-Дерево: контекстное меню > Filter	org.jkiss.dbeaver.core.object.filter.toggle	Toggle filter	нет	BOBR-277	BOBR-255	
+Дерево: контекстное меню > Filter	org.jkiss.dbeaver.core.object.filter.toggle	Toggle filter	не так	BOBR-277		функция есть, но не на этом месте
 Дерево: контекстное меню > Generate SQL	dynamic:org.jkiss.dbeaver.core.menu.sql.generate	Generate SQL	есть			
 Дерево: контекстное меню > SQL Editor	org.jkiss.dbeaver.core.sql.editor.console	Open SQL console	не так	BOBR-277		функция есть, но не на этом месте
 Дерево: контекстное меню > SQL Editor	org.jkiss.dbeaver.core.sql.editor.create	New SQL script	не так	BOBR-277		функция есть, но не на этом месте
@@ -282,7 +282,7 @@ place	element	name	state	ui_issue	function_issue	note
 Проекты: панель	org.jkiss.dbeaver.git.commands.projectFromGit	Create project from Git	не так	BOBR-277		функция есть, но не на этом месте
 Файлы: панель	org.eclipse.ui.file.properties	Properties	не так	BOBR-277		функция есть, но не на этом месте
 Файлы: панель	org.eclipse.ui.navigate.collapseAll	Collapse All	не так	BOBR-277		функция есть, но не на этом месте
-Файлы: панель	org.eclipse.ui.navigate.expandAll	Expand All	нет	BOBR-277	BOBR-255	
+Файлы: панель	org.eclipse.ui.navigate.expandAll	Expand All	не так	BOBR-277		функция есть, но не на этом месте
 Файлы: панель	org.jkiss.dbeaver.core.navigator.linkeditor	Link with editor	не так	BOBR-277		функция есть, но не на этом месте
 SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.cancel.query	Cancel active query	не так	BOBR-275		функция есть, но не на этом месте
 SQL-редактор: боковая панель, верх	org.jkiss.dbeaver.ui.editors.sql.export.data	Export from Query	нет	BOBR-275	BOBR-263	
@@ -431,7 +431,7 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Нижняя панель окна объекта	code:create	Создать	не так	BOBR-273		стоит вверху
 Нижняя панель окна объекта	code:open	Открыть	нет	BOBR-273		
 Нижняя панель окна объекта	code:delete	Удалить	не так	BOBR-273		стоит вверху
-Нижняя панель окна объекта	code:move	В начало, вверх, вниз, в конец	нет	BOBR-273	BOBR-255	
+Нижняя панель окна объекта	code:move	В начало, вверх, вниз, в конец	этап 3			в модуле PostgreSQL порядок объектов не меняется, это нужно другим базам
 Нижняя панель окна объекта	code:expand	Развернуть и свернуть	нет	BOBR-273		
 Нижняя панель окна объекта	code:configure	Настроить колонки	нет	BOBR-273		
 Нижняя панель окна объекта	code:save	Сохранить и отменить правки	не так	BOBR-273		правка выполняется сразу из формы
