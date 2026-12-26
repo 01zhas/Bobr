@@ -190,6 +190,46 @@ fn a_result_is_exported_and_imported_again(cx: &mut TestAppContext) {
     let lines = copied.expect("the text").lines().count();
     assert_eq!(lines, source.len() + 1);
 
+    // A column can be left out, and "Open with" writes a file of its own and opens it
+    emit(cx, &main, ResultsEvent::OpenWith("CSV"));
+    cx.run_until_parked();
+    let opened = cx.opened_path().expect("a file is opened");
+    let text = fs::read_to_string(&opened).unwrap();
+    assert_eq!(text.lines().count(), source.len() + 1);
+    cx.update_window(window, |_, window, cx| {
+        gpui_kit::component::WindowExt::close_dialog(window, cx);
+    })
+    .unwrap();
+    emit(cx, &main, ResultsEvent::Export);
+    let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));
+    let narrow = root.join("narrow.csv");
+    cx.update_window(window, |_, window, cx| {
+        form.update(cx, |form, cx| {
+            form.set_path(&narrow.to_string_lossy(), window, cx);
+            form.set_scope(Scope::Query, cx);
+            form.set_column("v", false, cx);
+            form.set_column("b", false, cx);
+            form.start(cx);
+        });
+        gpui_kit::component::WindowExt::close_dialog(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let text = fs::read_to_string(&narrow).unwrap();
+    assert!(text.starts_with("\"id\",\"n\"\n"), "{}", &text[..40]);
+
+    // "Export from query" opens the dialog for the statement at the cursor without running it
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_action(Box::new(bobr_ui::layout::commands::ExportQuery), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert!(main.read(cx).export_form().is_some()));
+    cx.update_window(window, |_, window, cx| {
+        gpui_kit::component::WindowExt::close_dialog(window, cx);
+    })
+    .unwrap();
+
     // Settings of CSV: another delimiter, every value quoted
     emit(cx, &main, ResultsEvent::Export);
     let form = cx.update(|cx| main.read(cx).export_form().expect("the dialog"));

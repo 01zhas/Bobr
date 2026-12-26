@@ -1560,6 +1560,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(Self::switch_panel))
             .on_action(cx.listener(Self::turn_results))
             .on_action(cx.listener(Self::explain_plan))
+            .on_action(cx.listener(Self::export_from_query))
             .on_action(cx.listener(Self::explain_analyze))
             .on_action(cx.listener(Self::query_history))
             .on_action(cx.listener(Self::commit))

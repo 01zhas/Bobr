@@ -366,13 +366,13 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Результат: контекстное меню	code:hints	Подменю «Подсказки»	нет	BOBR-276	BOBR-254	
 Результат: контекстное меню	code:virtual	Подменю «Логическая структура»	не так	BOBR-276	BOBR-210	есть только свой ключ строк
 Результат: контекстное меню	code:layout	Подменю «Расположение»	не так	BOBR-276	BOBR-280	нет масштаба таблицы
-Результат: контекстное меню	code:open-with	Подменю «Открыть в»	нет	BOBR-276	BOBR-263	
+Результат: контекстное меню	code:open-with	Подменю «Открыть в»	есть	BOBR-276	BOBR-263	
 Результат: контекстное меню	code:export	Экспорт данных	нет	BOBR-276		есть кнопкой
 Результат: контекстное меню	code:generate-sql	Сгенерировать SQL	есть			
 Результат: контекстное меню	code:references	Таблицы по ссылкам	нет	BOBR-276	BOBR-280	
 Результат: контекстное меню	code:refresh	Обновить	нет	BOBR-276		есть кнопкой
 Результат: меню «Копировать как»	dynamic:org.jkiss.dbeaver.core.resultset.openWith	Formats	нет	BOBR-276	BOBR-263	
-Результат: меню «Открыть в»	dynamic:org.jkiss.dbeaver.core.resultset.openWith	Formats	нет	BOBR-276	BOBR-263	
+Результат: меню «Открыть в»	dynamic:org.jkiss.dbeaver.core.resultset.openWith	Formats	есть	BOBR-276	BOBR-263	
 Результат: меню «Панели»	dynamic:org.jkiss.dbeaver.core.resultset.panels	Panels	есть			
 Результат: меню «Скрыть пустые»	dynamic:org.jkiss.dbeaver.core.resultset.grid.columnsHideEmpty.criteria	Criteria	не так	BOBR-276		функция есть, но не на этом месте
 Результат: нижняя панель	code:refresh	Обновить со списком автообновления	не так	BOBR-276	BOBR-280	нет списка

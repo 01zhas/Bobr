@@ -1753,6 +1753,7 @@ impl MainWindow {
             }
             ResultsEvent::Save => self.save_rows(number, window, cx),
             ResultsEvent::Export => self.export_rows(number, window, cx),
+            ResultsEvent::OpenWith(format) => self.open_result_with(number, format, window, cx),
             ResultsEvent::Generate(what) => self.generate_rows(number, *what, window, cx),
             ResultsEvent::Virtual(action) => self.change_virtual_model(number, action, window, cx),
             ResultsEvent::Side { panel, sql } => {

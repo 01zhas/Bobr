@@ -38,6 +38,14 @@ impl Progress {
         if let Some(file) = file {
             cx.reveal_path(&file);
         }
+        let file = self
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(file) = file {
+            cx.open_with_system(&file);
+        }
         let text = self
             .clipboard
             .lock()
@@ -101,6 +109,8 @@ pub struct Progress {
     pub clipboard: Arc<Mutex<Option<String>>>,
     /// The written file whose folder the window shows.
     pub reveal: Arc<Mutex<Option<std::path::PathBuf>>>,
+    /// The written file which the program of the system opens.
+    pub open: Arc<Mutex<Option<std::path::PathBuf>>>,
 }
 
 #[derive(Debug, Clone, Default)]

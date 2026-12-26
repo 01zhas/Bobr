@@ -299,6 +299,55 @@ pub struct Also {
     pub path: PathBuf,
 }
 
+/// The source without the columns which are left out.
+struct Without<'a> {
+    inner: &'a mut dyn Source,
+    /// The places of the columns which stay.
+    keep: Vec<usize>,
+    columns: Vec<Column>,
+}
+
+impl<'a> Without<'a> {
+    fn new(inner: &'a mut dyn Source, skip: &[String]) -> Self {
+        let columns = inner.columns();
+        let keep: Vec<usize> = (0..columns.len())
+            .filter(|&at| !skip.contains(&columns[at].name))
+            .collect();
+        let columns = keep.iter().map(|&at| columns[at].clone()).collect();
+        Self {
+            inner,
+            keep,
+            columns,
+        }
+    }
+}
+
+impl LobSource for Without<'_> {
+    fn read(&mut self, id: u64, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.inner.read(id, offset, buffer)
+    }
+}
+
+impl Source for Without<'_> {
+    fn columns(&self) -> &[Column] {
+        &self.columns
+    }
+
+    fn next_rows(&mut self) -> Result<Option<Vec<Vec<Value>>>, Error> {
+        let Some(mut rows) = self.inner.next_rows()? else {
+            return Ok(None);
+        };
+        for row in &mut rows {
+            // the places only grow, so each value moves to where it is not needed any more
+            for (to, &from) in self.keep.iter().enumerate() {
+                row.swap(to, from);
+            }
+            row.truncate(self.keep.len());
+        }
+        Ok(Some(rows))
+    }
+}
+
 /// What the dialog asks for.
 #[derive(Debug, Clone)]
 pub struct ExportJob {
@@ -315,6 +364,10 @@ pub struct ExportJob {
     pub conversion: Conversion,
     /// Tables which are written after the statement, each to its own file.
     pub also: Vec<Also>,
+    /// Columns which are not written, by name.
+    pub skip: Vec<String>,
+    /// The first written file is opened by the program of the system.
+    pub open: bool,
 }
 
 /// A name of the database as SQL reads it.
@@ -354,7 +407,20 @@ pub fn written_by(
     progress: &Progress,
     canceled: &dyn Fn() -> bool,
 ) -> Result<String, String> {
-    let mut format = job.format.format().map_err(|error| error.to_string())?;
+    let mut without = Without::new(source, &job.skip);
+    let mut written = job.format.clone();
+    // the places of the JSON columns are those of the columns which stay
+    if let Written::Other { context, .. } = &mut written {
+        context.json_columns = without
+            .keep
+            .iter()
+            .enumerate()
+            .filter(|(_, from)| context.json_columns.contains(from))
+            .map(|(to, _)| to)
+            .collect();
+    }
+    let source: &mut dyn Source = &mut without;
+    let mut format = written.format().map_err(|error| error.to_string())?;
     let stem = job.path.file_stem().unwrap_or_default().to_string_lossy();
     let folder = job.path.with_file_name(format!("{stem}_files"));
     let mut converted = Converted::new(source, &job.conversion, folder, job.files.replace)
@@ -409,6 +475,10 @@ pub fn written_by(
                 if let Err(error) = start_command(&job.command, file) {
                     said = format!("{said}\n{error}");
                 }
+            }
+            if job.open {
+                let mut kept = progress.open.lock().unwrap_or_else(PoisonError::into_inner);
+                *kept = report.files.first().cloned();
             }
             if job.reveal {
                 let mut kept = progress
@@ -599,6 +669,9 @@ pub struct Kept {
     pub also: String,
     #[serde(default)]
     pub overwrite: bool,
+    /// Columns which are not written, by name.
+    #[serde(default)]
+    pub skip: Vec<String>,
     pub settings: serde_json::Value,
 }
 
@@ -777,6 +850,8 @@ pub fn job_of(
         command: text_of(settings, "command").trim().to_owned(),
         conversion,
         also,
+        skip: kept.skip.clone(),
+        open: false,
     })
 }
 
@@ -807,6 +882,10 @@ pub struct ExportForm {
     renames: Entity<InputState>,
     /// Other tables of the schema which are exported in the same run, by name.
     also: Entity<InputState>,
+    /// Columns which are not written, by name.
+    skip: std::collections::BTreeSet<String>,
+    /// The export of "Open with".
+    open_after: bool,
     /// `datasource`, `catalog` and `project` of the connection, for the name of the file.
     connection: Vec<(&'static str, String)>,
     load: Load,
@@ -935,6 +1014,8 @@ impl ExportForm {
             create: false,
             renames,
             also,
+            skip: Default::default(),
+            open_after: false,
             connection: Vec::new(),
             load: Load::default(),
             step: 0,
@@ -1059,6 +1140,45 @@ impl ExportForm {
         if let Some(format) = (0..FORMATS).find(|&at| format_name(at) == name) {
             self.set_format(format, window, cx);
         }
+    }
+
+    /// Exports into a temporary file of the format and opens it with the program which the
+    /// system has for such files ("Open with" of CE).
+    pub fn open_with(&mut self, format: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply(&json!({"format": format}), window, cx);
+        // a folder of its own for each time, so that no file of another run is replaced
+        let now = jiff::Timestamp::now().as_nanosecond();
+        let folder = std::env::temp_dir().join(format!("bobr-open-{}-{now}", std::process::id()));
+        if let Err(error) = std::fs::create_dir_all(&folder) {
+            return self.finished(error.to_string(), cx);
+        }
+        let name = format!("{}.{}", self.name, extension(self.format)).replace(['/', '\\'], "_");
+        self.set_path(&folder.join(name).to_string_lossy(), window, cx);
+        self.open_after = true;
+        self.start(cx);
+    }
+
+    /// The names of the columns, when they are known before the export.
+    fn column_names(&self, cx: &gpui_kit::App) -> Vec<String> {
+        match &self.grid {
+            _ if !self.types.is_empty() => self.types.iter().map(|(n, _)| n.clone()).collect(),
+            Some(grid) => {
+                let columns = &grid.read(cx).state.read(cx).delegate().grid.columns;
+                let visible = columns.visible().into_iter();
+                visible.map(|c| columns.names[c].clone()).collect()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Leaves the column out of the file, or takes it back.
+    pub fn set_column(&mut self, name: &str, written: bool, cx: &mut Context<Self>) {
+        if written {
+            self.skip.remove(name);
+        } else {
+            self.skip.insert(name.to_owned());
+        }
+        cx.notify();
     }
 
     /// Keeps the current settings under the typed name.
@@ -1259,13 +1379,19 @@ impl ExportForm {
                 command: String::new(),
                 conversion: Conversion::default(),
                 also: Vec::new(),
+                skip: Vec::new(),
+                open: false,
             }));
             return;
         }
         let kept = self.kept(self.sql.clone().unwrap_or_default(), cx);
         match job_of(&kept, self.scope, self.clipboard, &self.connection) {
-            Ok(job) => {
-                keep(&self.root, "export", kept.settings);
+            Ok(mut job) => {
+                // "Open with" is not the choice of the user for the next export
+                job.open = self.open_after;
+                if !self.open_after {
+                    keep(&self.root, "export", kept.settings);
+                }
                 cx.emit(ExportRequested(job));
             }
             Err(message) => self.finished(message, cx),
@@ -1280,6 +1406,7 @@ impl ExportForm {
             path: self.path.read(cx).value().to_string(),
             also: self.also.read(cx).value().to_string(),
             overwrite: self.overwrite,
+            skip: self.skip.iter().cloned().collect(),
             settings: self.settings(cx),
         }
     }
@@ -1333,6 +1460,8 @@ impl ExportForm {
             Written::Table { .. } => return None,
         }
         let mut format = written.format().ok()?;
+        let skip: Vec<String> = self.skip.iter().cloned().collect();
+        let mut rows = Without::new(&mut rows, &skip);
         let mut out = Vec::new();
         let options = Options::default();
         run(
@@ -1503,7 +1632,28 @@ impl Render for ExportForm {
                             |t, on| t.header = on,
                         )),
                 };
+                let names = self.column_names(cx);
+                let columns = (!names.is_empty()).then(|| {
+                    let checks = names.into_iter().enumerate().map(|(at, name)| {
+                        let written = !self.skip.contains(&name);
+                        Checkbox::new(("column", at))
+                            .label(name.clone())
+                            .checked(written)
+                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                this.set_column(&name, *checked, cx);
+                            }))
+                    });
+                    let list = h_flex()
+                        .id("columns")
+                        .flex_wrap()
+                        .gap_2()
+                        .max_h(gpui_kit::px(90.))
+                        .overflow_y_scroll()
+                        .children(checks);
+                    row(tr("transfer.columns"), list)
+                });
                 form.children((!self.binary()).then(|| row(tr("transfer.encoding"), encoding)))
+                    .children(columns)
                     .child(settings)
                     .children(preview.map(|text| {
                         div()

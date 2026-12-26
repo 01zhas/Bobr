@@ -18,7 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Window, px};
 
 use super::console::Reserved;
-use super::{MainWindow, Shared};
+use super::{Connect, ExportQuery, MainWindow, Shared};
 use crate::connection;
 use crate::i18n::tr;
 use crate::objects::ObjectRef;
@@ -219,6 +219,52 @@ impl MainWindow {
             columns: self.console.columns_of_tab(number),
         };
         self.open_export(from, None, generation, window, cx);
+    }
+
+    /// "Open with" of a result: the dialog runs the export at once and opens the file.
+    pub(super) fn open_result_with(
+        &mut self,
+        number: usize,
+        format: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.export_rows(number, window, cx);
+        if let Some(form) = self.export_form() {
+            form.update(cx, |form, cx| form.open_with(format, window, cx));
+        }
+    }
+
+    /// "Export from query": the dialog for the statement at the cursor, which is not run
+    /// before the export.
+    pub(super) fn export_from_query(
+        &mut self,
+        _: &ExportQuery,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(statement) = self.statement(cx) else {
+            return self.report(tr("console.one_statement"), window, cx);
+        };
+        if !repeatable(&statement) {
+            return self.report(tr("transfer.query_only"), window, cx);
+        }
+        let Some(editor) = Self::active_editor(cx) else {
+            return;
+        };
+        let Some(active) = self.open_for(Some(&editor), cx) else {
+            return self.connect(&Connect, window, cx);
+        };
+        let from = ExportFrom {
+            grid: None,
+            sql: Some(statement),
+            more: false,
+            schema: None,
+            name: "export".to_owned(),
+            targets: Vec::new(),
+            columns: Vec::new(),
+        };
+        self.open_export(from, None, active.generation, window, cx);
     }
 
     /// The dialog of the export which `@export` of a script has filled in.

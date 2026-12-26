@@ -449,6 +449,7 @@ impl Export {
             path: path.to_string_lossy().into_owned(),
             also: String::new(),
             overwrite: replace,
+            skip: Vec::new(),
             settings: self.settings.clone(),
         };
         export::job_of(&kept, Scope::Query, self.clipboard, variables)

@@ -57,6 +57,8 @@ pub enum ResultsEvent {
     FetchMore,
     FetchAll,
     Export,
+    /// Export into a file of the format and open it.
+    OpenWith(&'static str),
     /// "Generate SQL" for the selected rows.
     Generate(Generate),
     /// Change what the workspace says about the table of the result.
@@ -1137,7 +1139,8 @@ impl Render for ResultsView {
                         .context_menu(move |menu, window, cx| {
                             let menu = generate_menu(menu, view.clone(), window, cx);
                             let menu = transform::menu(menu, view.clone(), window, cx);
-                            modes::menu(menu, view.clone(), window, cx)
+                            let menu = modes::menu(menu, view.clone(), window, cx);
+                            open_with_menu(menu, view.clone(), window, cx)
                         })
                         .into_any_element()
                 }
@@ -1168,6 +1171,32 @@ impl Render for ResultsView {
             .child(div().flex_1().min_w_0().child(body))
             .child(panels::strip(cx))
     }
+}
+
+/// "Open with" of the context menu of the result: one entry for each format of the export.
+fn open_with_menu(
+    menu: PopupMenu,
+    view: WeakEntity<ResultsView>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    const FORMATS: [&str; 11] = [
+        "CSV", "TSV", "XLSX", "HTML", "JSON", "XML", "SQL", "Markdown", "TXT", "DbUnit", "PHP",
+    ];
+    menu.submenu(
+        tr("results.open_with"),
+        window,
+        cx,
+        move |mut menu, _, _| {
+            for format in FORMATS {
+                let view = view.clone();
+                menu = menu.item(PopupMenuItem::new(format).on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |_, cx| cx.emit(ResultsEvent::OpenWith(format)));
+                }));
+            }
+            menu
+        },
+    )
 }
 
 impl Focusable for ResultsView {
