@@ -28,7 +28,7 @@ place	element	name	state	ui_issue	function_issue	note
 Меню «Правка»	org.eclipse.ui.edit.redo	Redo	не так	BOBR-274		функция есть, но не на этом месте
 Меню «Правка»	org.eclipse.ui.edit.selectAll	Select All	не так	BOBR-274		функция есть, но не на этом месте
 Меню «Правка»	org.eclipse.ui.edit.undo	Undo	не так	BOBR-274		функция есть, но не на этом месте
-Меню «Правка»	org.jkiss.dbeaver.core.edit.copy.special	Advanced Copy	нет	BOBR-274	BOBR-272	
+Меню «Правка»	org.jkiss.dbeaver.core.edit.copy.special	Advanced Copy	не так	BOBR-274		функция есть в таблице результата (Ctrl+Shift+C), но не на этом месте
 Меню «Правка»	org.jkiss.dbeaver.core.generate.uuid	Generate UUID	нет	BOBR-274	BOBR-254	
 Меню «Правка»	org.jkiss.dbeaver.core.navigator.bookmark.add	Add Bookmark	нет	BOBR-274	BOBR-257	
 Меню «Правка»	org.jkiss.dbeaver.core.resultset.applyChanges	Apply changes	не так	BOBR-274		функция есть, но не на этом месте
@@ -230,7 +230,7 @@ place	element	name	state	ui_issue	function_issue	note
 Дерево: контекстное меню	org.eclipse.ui.file.properties	Properties	есть			
 Дерево: контекстное меню	org.jkiss.dbeaver.core.connect	Connect	не так	BOBR-277		функция есть, но не на этом месте
 Дерево: контекстное меню	org.jkiss.dbeaver.core.disconnect	Disconnect	есть			
-Дерево: контекстное меню	org.jkiss.dbeaver.core.edit.copy.special	Copy Advanced Info	нет	BOBR-277	BOBR-272	
+Дерево: контекстное меню	org.jkiss.dbeaver.core.edit.copy.special	Copy Advanced Info	нет	BOBR-277	BOBR-286	
 Дерево: контекстное меню	org.jkiss.dbeaver.core.edit.load.resource	Load resource(s) from local disk	не так	BOBR-277		функция есть, но не на этом месте
 Дерево: контекстное меню	org.jkiss.dbeaver.core.edit.save.resource	Save resource(s) to local disk	не так	BOBR-277		функция есть, но не на этом месте
 Дерево: контекстное меню	org.jkiss.dbeaver.core.export.data	Export Data	есть			
@@ -312,7 +312,7 @@ SQL-редактор: вкладки результатов	code:plan	Вклад
 SQL-редактор: вкладки результатов	code:output	Вкладка «Вывод»	нет	BOBR-275	BOBR-252	
 SQL-редактор: вкладки результатов	code:log	Вкладка «Лог»	нет	BOBR-275	BOBR-252	есть общий лог окна
 SQL-редактор: вкладки результатов	code:variables	Вкладка «Переменные»	нет	BOBR-275	BOBR-252	
-SQL-редактор: контекстное меню	org.jkiss.dbeaver.core.edit.copy.special	Advanced Copy	нет	BOBR-275	BOBR-272	
+SQL-редактор: контекстное меню	org.jkiss.dbeaver.core.edit.copy.special	Advanced Copy	нет	BOBR-275	BOBR-286	
 SQL-редактор: контекстное меню	org.jkiss.dbeaver.ui.editors.sql.copy.query	Copy selected query	не так	BOBR-275		функция есть, но не на этом месте
 SQL-редактор: контекстное меню	org.jkiss.dbeaver.ui.editors.sql.search.web	Search in web	не так	BOBR-275		функция есть, но не на этом месте
 SQL-редактор: контекстное меню	org.jkiss.dbeaver.ui.editors.sql.show.terminalView	SQL Terminal	не так	BOBR-275		функция есть, но не на этом месте
@@ -354,13 +354,13 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Результат: боковые вкладки	code:text	Текст	не так	BOBR-276		есть только в меню
 Результат: боковые вкладки	code:spatial	Пространственный вид	не так	BOBR-276		есть только боковой панелью справа
 Результат: боковые вкладки	code:record	Запись	не так	BOBR-276		есть только в меню
-Результат: контекстное меню	code:copy	Копировать, вставить, специальная вставка	не так	BOBR-276	BOBR-272	вставка есть, её настроек нет
+Результат: контекстное меню	code:copy	Копировать, вставить, специальная вставка	не так	BOBR-276		копирование, вставка и их настройки есть; меню другого вида
 Результат: контекстное меню	code:copy-as	Копировать как	есть			
 Результат: контекстное меню	code:copy-names	Копировать имена и номера	не так	BOBR-276		функция есть, но не на этом месте
 Результат: контекстное меню	code:filters	Подменю «Фильтры»	не так	BOBR-276		часть пунктов отдельно
 Результат: контекстное меню	code:order	Подменю «Порядок»	нет	BOBR-276		сортировка есть в заголовке
 Результат: контекстное меню	code:navigate	Подменю «Навигация»	не так	BOBR-276	BOBR-280	нет перехода по внешнему ключу
-Результат: контекстное меню	code:edit	Подменю «Правка»	не так	BOBR-276	BOBR-272	нет значения по умолчанию
+Результат: контекстное меню	code:edit	Подменю «Правка»	не так	BOBR-276		значение по умолчанию есть; меню другого вида
 Результат: контекстное меню	code:panels	Подменю «Панели»	нет	BOBR-276		
 Результат: контекстное меню	code:view-format	Подменю «Вид/Формат»	не так	BOBR-276		есть «Преобразовать» и цвета другими пунктами
 Результат: контекстное меню	code:hints	Подменю «Подсказки»	нет	BOBR-276	BOBR-254	
@@ -404,9 +404,9 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Результат: полоса панелей справа	code:references	Ссылки	есть			
 Результат: полоса панелей справа	code:dictionary	Справочник	есть			
 Результат: список «Сохранить»	hint	Hint: Auto-commit is OFF. You need to commit changes manually.	нет	BOBR-276		строка-подсказка в списке
-Результат: список «Сохранить»	org.jkiss.dbeaver.core.resultset.applyAndCommitChanges	Apply and commit changes	нет	BOBR-276	BOBR-272	
+Результат: список «Сохранить»	org.jkiss.dbeaver.core.resultset.applyAndCommitChanges	Apply and commit changes	есть	BOBR-276		
 Результат: список «Сохранить»	org.jkiss.dbeaver.core.resultset.generateScript	Generate script	нет	BOBR-276	BOBR-280	
-Результат: список «Сохранить»	org.jkiss.dbeaver.core.resultset.toggleConfirmSave	Show confirmation before save	нет	BOBR-276	BOBR-272	
+Результат: список «Сохранить»	org.jkiss.dbeaver.core.resultset.toggleConfirmSave	Show confirmation before save	есть	BOBR-276		
 Результат: список «Экспорт»	dynamic:org.jkiss.dbeaver.resultset.export.openwith.list	Open with	нет	BOBR-276	BOBR-263	
 Результат: список «Экспорт»	hint	Hint: try to use Advanced Copy	нет	BOBR-276		строка-подсказка в списке
 Результат: список «Экспорт»	org.jkiss.dbeaver.core.resultset.export	Export data	не так	BOBR-276		функция есть, но не на этом месте

@@ -92,21 +92,39 @@ pub struct Selection {
     rows: Rows,
     /// Table columns, fixed when the selection was made.
     columns: Vec<usize>,
+    /// The cells of the other rectangles, which Ctrl+click keeps.
+    extra: HashMap<RowId, HashSet<usize>>,
+    /// Every column with a selected cell.
+    all_columns: Vec<usize>,
 }
 
 impl Selection {
     pub fn new(anchor: Place, cursor: Place, columns: &Columns) -> Self {
         let visible = columns.visible();
         let span = span(anchor.column, cursor.column);
+        let columns = visible
+            .get(*span.start()..=(*span.end()).min(visible.len().saturating_sub(1)))
+            .unwrap_or_default()
+            .to_vec();
         Self {
             anchor,
             cursor,
             rows: Rows::Range,
-            columns: visible
-                .get(*span.start()..=(*span.end()).min(visible.len().saturating_sub(1)))
-                .unwrap_or_default()
-                .to_vec(),
+            all_columns: columns.clone(),
+            columns,
+            extra: HashMap::new(),
         }
+    }
+
+    /// Keeps the cells of the other rectangles beside this one.
+    fn with(mut self, extra: HashMap<RowId, HashSet<usize>>) -> Self {
+        for &column in extra.values().flatten() {
+            if !self.all_columns.contains(&column) {
+                self.all_columns.push(column);
+            }
+        }
+        self.extra = extra;
+        self
     }
 
     pub fn anchor(&self) -> Place {
@@ -114,18 +132,23 @@ impl Selection {
     }
 
     pub fn contains(&self, row: usize, id: RowId, column: usize) -> bool {
-        self.columns.contains(&column) && self.has_row(row, id)
+        (self.columns.contains(&column) && self.in_rectangle(row, id))
+            || self.extra.get(&id).is_some_and(|c| c.contains(&column))
     }
 
     fn has_row(&self, row: usize, id: RowId) -> bool {
+        (!self.columns.is_empty() && self.in_rectangle(row, id)) || self.extra.contains_key(&id)
+    }
+
+    fn in_rectangle(&self, row: usize, id: RowId) -> bool {
         match &self.rows {
             Rows::Range => span(self.anchor.row, self.cursor.row).contains(&row),
             Rows::Set(ids) => ids.contains(&id),
         }
     }
 
-    pub fn columns(&self) -> &[usize] {
-        &self.columns
+    pub fn all_columns(&self) -> &[usize] {
+        &self.all_columns
     }
 
     /// The selected rows which are shown, in the order of the screen.
@@ -175,6 +198,8 @@ pub struct Grid {
     pub selection: Option<Selection>,
     /// Columns of geometries: their WKB hex is read and edited as EWKT, as DBeaver shows it.
     pub geometry: Vec<usize>,
+    /// Name of the database type of each column, as far as it is known.
+    pub types: Vec<String>,
     /// How numbers, dates and times are shown and copied.
     pub formats: Formats,
     /// By column, what the key of a row is called in the table it refers to.
@@ -195,6 +220,7 @@ impl Grid {
             columns: Columns::new(names),
             selection: None,
             geometry: Vec::new(),
+            types: Vec::new(),
             transforms: HashMap::new(),
             zone: "UTC".to_owned(),
             undo: Vec::new(),
@@ -248,8 +274,38 @@ impl Grid {
             return self.select(to);
         };
         if let (Some(anchor), Some(to)) = (self.clamp(anchor), self.clamp(to)) {
-            self.selection = Some(Selection::new(anchor, to, &self.columns));
+            let extra = self.selection.take().map(|s| s.extra).unwrap_or_default();
+            self.selection = Some(Selection::new(anchor, to, &self.columns).with(extra));
         }
+    }
+
+    /// Starts one more rectangle beside those which are selected, as Ctrl+click does. On a
+    /// selected cell it takes that cell out instead.
+    pub fn add_selection(&mut self, place: Place) {
+        let Some(place) = self.clamp(place) else {
+            return;
+        };
+        let Some((row, column)) = self.cell(place) else {
+            return;
+        };
+        let mut extra: HashMap<RowId, HashSet<usize>> = HashMap::new();
+        for (row, column) in self.selected_cells() {
+            extra.entry(row).or_default().insert(column);
+        }
+        let selected = self.is_selected(place.row, place.column);
+        let mut next = Selection::new(place, place, &self.columns);
+        if selected {
+            if let Some(columns) = extra.get_mut(&row) {
+                columns.remove(&column);
+                if columns.is_empty() {
+                    extra.remove(&row);
+                }
+            }
+            // the rectangle of the cursor selects nothing
+            next.columns.clear();
+            next.all_columns.clear();
+        }
+        self.selection = Some(next.with(extra));
     }
 
     pub fn select_all(&mut self) {
@@ -279,16 +335,20 @@ impl Grid {
         let Some(selection) = &self.selection else {
             return Vec::new();
         };
-        selection
-            .row_ids(&self.table)
-            .flat_map(|row| selection.columns().iter().map(move |&column| (row, column)))
-            .collect()
+        let rows = self.table.order().iter().enumerate();
+        rows.flat_map(|(at, &row)| {
+            let columns = selection.all_columns().iter().copied();
+            columns
+                .filter(move |&column| selection.contains(at, row, column))
+                .map(move |column| (row, column))
+        })
+        .collect()
     }
 
     pub fn selected_columns(&self) -> Vec<usize> {
         self.selection
             .as_ref()
-            .map_or_else(Vec::new, |s| s.columns().to_vec())
+            .map_or_else(Vec::new, |s| s.all_columns().to_vec())
     }
 
     pub fn is_selected(&self, row: usize, column: usize) -> bool {
@@ -316,16 +376,6 @@ impl Grid {
 
     /// The text of the selected cells. NULL is copied as nothing.
     pub fn copy(&self, format: CopyFormat, header: bool) -> Result<String, CopyRefused> {
-        let Some(selection) = &self.selection else {
-            return Ok(String::new());
-        };
-        // In the order of the screen, which may differ from the order at selection
-        let columns: Vec<usize> = self
-            .columns
-            .visible()
-            .into_iter()
-            .filter(|c| selection.columns.contains(c))
-            .collect();
         let (separator, quote) = match format {
             CopyFormat::Tabs => ("\t", false),
             CopyFormat::Csv => (",", true),
@@ -337,21 +387,55 @@ impl Grid {
                 text
             }
         };
+        self.join_selected(false, header, false, separator, "\n", |text, _| field(text))
+    }
+
+    /// The selected rows with a place for every column which has a selected cell; the places of
+    /// the cells which are not selected stay empty. `field` gets the text of a name or a cell,
+    /// and whether it is a name.
+    pub(super) fn join_selected(
+        &self,
+        editable: bool,
+        header: bool,
+        numbers: bool,
+        separator: &str,
+        row_separator: &str,
+        field: impl Fn(String, bool) -> String,
+    ) -> Result<String, CopyRefused> {
+        let Some(selection) = &self.selection else {
+            return Ok(String::new());
+        };
+        // In the order of the screen, which may differ from the order at selection
+        let columns: Vec<usize> = self
+            .columns
+            .visible()
+            .into_iter()
+            .filter(|c| selection.all_columns().contains(c))
+            .collect();
         let mut lines = Vec::new();
         if header {
+            let number = numbers.then(|| "#".to_owned());
             let names = columns
                 .iter()
-                .map(|&c| field(self.columns.names[c].clone()));
-            lines.push(names.collect::<Vec<_>>().join(separator));
+                .map(|&c| field(self.columns.names[c].clone(), true));
+            lines.push(number.into_iter().chain(names).collect::<Vec<_>>());
         }
         let mut unloaded = Vec::new();
-        for id in selection.row_ids(&self.table) {
+        let rows = self.table.order().iter().enumerate();
+        for (at, &id) in rows.filter(|(at, id)| selection.has_row(*at, **id)) {
             let Some(row) = self.table.row(id) else {
                 unloaded.push(id);
                 continue;
             };
-            let mut cells = Vec::with_capacity(columns.len());
+            let mut cells = Vec::with_capacity(columns.len() + 1);
+            if numbers {
+                cells.push((at + 1).to_string());
+            }
             for &column in &columns {
+                if !selection.contains(at, id, column) {
+                    cells.push(String::new());
+                    continue;
+                }
                 if matches!(row[column], Value::Lob(_)) {
                     return Err(CopyRefused::Partial { row: id, column });
                 }
@@ -362,13 +446,20 @@ impl Grid {
                     .get(&column)
                     .filter(|t| t.id != bobr_data::transform::URL)
                     .and_then(|t| t.show(&value, &self.zone));
-                let text = shown.or_else(|| self.formats.text(&value));
-                cells.push(field(text.unwrap_or_default()));
+                let text = shown.or_else(|| {
+                    if editable {
+                        value.text()
+                    } else {
+                        self.formats.text(&value)
+                    }
+                });
+                cells.push(field(text.unwrap_or_default(), false));
             }
-            lines.push(cells.join(separator));
+            lines.push(cells);
         }
         if unloaded.is_empty() {
-            Ok(lines.join("\n"))
+            let lines: Vec<String> = lines.iter().map(|l| l.join(separator)).collect();
+            Ok(lines.join(row_separator))
         } else {
             Err(CopyRefused::Unloaded(unloaded))
         }

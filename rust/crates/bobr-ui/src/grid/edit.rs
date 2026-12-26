@@ -134,14 +134,10 @@ impl Grid {
 
     /// Makes every selected cell NULL. Cells which cannot be changed stay.
     pub fn set_null(&mut self) {
-        let rows = self.selected_rows();
-        let columns = self.selected_columns();
         let mut steps = Vec::new();
-        for &row in &rows {
-            for &column in &columns {
-                if let Ok(step) = self.change(row, column, Value::Null) {
-                    steps.extend(step);
-                }
+        for (row, column) in self.selected_cells() {
+            if let Ok(step) = self.change(row, column, Value::Null) {
+                steps.extend(step);
             }
         }
         if !steps.is_empty() {
@@ -247,14 +243,17 @@ impl Grid {
 
     /// Takes back the changes of the selected rows: edited cells and removal marks.
     pub fn reset_selected(&mut self) {
-        let columns = self.selected_columns();
+        let mut cells: std::collections::HashMap<RowId, Vec<usize>> = Default::default();
+        for (row, column) in self.selected_cells() {
+            cells.entry(row).or_default().push(column);
+        }
         let mut steps = Vec::new();
         for row in self.selected_rows() {
             if self.table.is_removed(row) {
                 self.table.restore(row);
                 continue;
             }
-            for &column in &columns {
+            for &column in cells.get(&row).into_iter().flatten() {
                 if self.table.is_edited(row, column) {
                     let before = self.table.row(row).map(|mut r| r.swap_remove(column));
                     self.table.reset(row, column);

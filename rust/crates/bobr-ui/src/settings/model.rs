@@ -40,6 +40,7 @@ pub const TIMESTAMP_PATTERN: &str = "results.timestamp_pattern";
 pub const TIMESTAMP_TZ_PATTERN: &str = "results.timestamp_tz_pattern";
 pub const TIME_ZONE: &str = "results.time_zone";
 pub const CONFIRM_DANGEROUS: &str = "sql.confirm_dangerous";
+pub const CONFIRM_SAVE: &str = "results.confirm_save";
 pub const DEVELOPER: &str = "general.developer_tools";
 pub const SCRIPT_ERRORS: &str = "sql.script.errors";
 pub const SCRIPT_COMMIT: &str = "sql.script.commit";
@@ -267,6 +268,13 @@ pub const PARAMS: &[Param] = &[
         key: CONFIRM_DANGEROUS,
         group: "settings.group_sql",
         title: "settings.confirm_dangerous",
+        kind: Kind::Switch(true),
+        scoped: true,
+    },
+    Param {
+        key: CONFIRM_SAVE,
+        group: "settings.group_sql",
+        title: "settings.confirm_save",
         kind: Kind::Switch(true),
         scoped: true,
     },

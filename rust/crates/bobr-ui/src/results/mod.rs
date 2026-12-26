@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use bobr_data::{Filter, SortKey, SortRule, Value};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -53,8 +53,11 @@ pub enum ResultsEvent {
     /// Run the query again with this SQL condition on its rows; empty for none.
     Filter(String),
     Refresh,
-    /// Write the changes of the grid.
-    Save,
+    /// Write the changes of the grid; `commit` also ends a manual transaction.
+    Save {
+        commit: bool,
+    },
+    ToggleConfirmSave,
     FetchMore,
     FetchAll,
     Export,
@@ -368,8 +371,12 @@ impl ResultsView {
             .map(|(at, _)| at)
             .collect();
         if let Some(grid) = &self.grid {
+            let types = types.clone();
             grid.update(cx, |view, cx| {
-                view.update(cx, |delegate| delegate.grid.geometry = geometry)
+                view.update(cx, |delegate| {
+                    delegate.grid.geometry = geometry;
+                    delegate.grid.types = types;
+                })
             });
         }
         // the header shows the order the database applied
@@ -975,6 +982,30 @@ impl ResultsView {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| click(this, window, cx)))
     }
 
+    /// The list beside "Save".
+    fn save_menu(&self, dirty: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.weak_entity();
+        Button::new("results.save_menu")
+            .label("▾")
+            .tooltip(tr("results.save_menu"))
+            .ghost()
+            .xsmall()
+            .dropdown_menu(move |menu, _, _| {
+                let entry = |key, event: ResultsEvent| {
+                    let view = view.clone();
+                    PopupMenuItem::new(tr(key)).on_click(move |_, _, cx| {
+                        _ = view.update(cx, |_, cx| cx.emit(event.clone()));
+                    })
+                };
+                let commit = ResultsEvent::Save { commit: true };
+                menu.item(entry("results.save_commit", commit).disabled(!dirty))
+                    .item(entry(
+                        "results.confirm_save",
+                        ResultsEvent::ToggleConfirmSave,
+                    ))
+            })
+    }
+
     fn ask(
         &self,
         key: &'static str,
@@ -1081,7 +1112,13 @@ impl Render for ResultsView {
             .gap_1()
             .p_1()
             .child(self.ask("results.refresh", shown, ResultsEvent::Refresh, cx))
-            .child(self.ask("results.save", dirty, ResultsEvent::Save, cx))
+            .child(self.ask(
+                "results.save",
+                dirty,
+                ResultsEvent::Save { commit: false },
+                cx,
+            ))
+            .child(self.save_menu(dirty, cx))
             .child(self.button("results.cancel", dirty, cx, |this, _, cx| {
                 this.change(cx, Grid::revert)
             }))

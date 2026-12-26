@@ -83,7 +83,7 @@ pub fn snapshot(grid: &Grid, selection_only: bool) -> Result<Snapshot, &'static 
     let mut columns = grid.columns.visible();
     let ids: Vec<_> = match &grid.selection {
         Some(selection) if selection_only => {
-            columns.retain(|c| selection.columns().contains(c));
+            columns.retain(|c| selection.all_columns().contains(c));
             selection.row_ids(&grid.table).collect()
         }
         _ if selection_only => return Err("transfer.no_selection"),
@@ -952,9 +952,9 @@ impl ExportForm {
         let selected = from.grid.as_ref().is_some_and(|grid| {
             let grid = &grid.read(cx).state.read(cx).delegate().grid;
             // one cell is where the cursor is, not a choice of rows
-            grid.selection
-                .as_ref()
-                .is_some_and(|s| s.columns().len() > 1 || s.row_ids(&grid.table).nth(1).is_some())
+            grid.selection.as_ref().is_some_and(|s| {
+                s.all_columns().len() > 1 || s.row_ids(&grid.table).nth(1).is_some()
+            })
         });
         let mut scopes = Vec::new();
         if from.grid.is_some() {

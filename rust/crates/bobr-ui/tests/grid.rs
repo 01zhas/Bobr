@@ -311,6 +311,43 @@ fn rows_are_added_copied_removed_and_brought_back() {
 }
 
 #[gpui_kit::test]
+fn advanced_copy_and_fit_to_screen_in_a_window(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let mut view = None;
+    let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+        let grid = cx.new(|cx| GridView::new(small(), window, cx));
+        view = Some(grid.clone());
+        gpui_kit::base::Root::new(grid, window, cx)
+    });
+    let window = window.into();
+    let view = view.unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        view.read(cx).focus_handle(cx).focus(window, cx);
+    })
+    .unwrap();
+    cx.simulate_keystrokes(window, "down up");
+    cx.simulate_keystrokes(window, primary!("shift-c"));
+    cx.run_until_parked();
+    assert!(cx.read_from_clipboard().is_none(), "the dialog asks first");
+    cx.dispatch_action(
+        window,
+        gpui_kit::base::actions::Confirm { secondary: false },
+    );
+    cx.run_until_parked();
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("id\n2"));
+
+    cx.update(|cx| view.update(cx, |view, cx| view.fit_screen(cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let delegate = view.read(cx).state.read(cx).delegate();
+        let total = delegate.widths.iter().fold(px(0.), |sum, &w| sum + w);
+        assert!(total > px(700.) && total < px(800.), "{total:?}");
+    });
+}
+
+#[gpui_kit::test]
 fn enter_edits_a_cell_and_escape_leaves_it(cx: &mut TestAppContext) {
     cx.update(bobr_ui::init);
     let mut view = None;
@@ -517,5 +554,161 @@ mod arrange {
         // text which is no number is refused
         grid.select(Place { row: 0, column: 0 });
         assert!(grid.paste("no").is_err());
+    }
+}
+
+mod special {
+    use bobr_data::{Table, Value};
+    use bobr_ui::grid::{CopyFormat, CopySettings, Grid, PasteSettings, Place, parse_lines};
+
+    fn grid() -> Grid {
+        let mut table = Table::new(3, usize::MAX);
+        let row = |a: i64, b: &str| vec![Value::Int(a), Value::Text(b.to_owned()), Value::Null];
+        assert!(
+            table
+                .append(vec![row(1, "x"), row(2, "y\tz"), row(3, "<w>")])
+                .is_ok()
+        );
+        let mut grid = Grid::new(table, ["a", "b", "c"].map(str::to_owned).to_vec());
+        grid.types = ["int4", "text", "timestamptz"].map(str::to_owned).to_vec();
+        grid
+    }
+
+    fn place(row: usize, column: usize) -> Place {
+        Place { row, column }
+    }
+
+    fn at(grid: &Grid, row: usize, column: usize) -> Option<String> {
+        let (id, column) = grid.cell(place(row, column))?;
+        let value = grid.table.row(id)?.swap_remove(column);
+        value.text().map(|text| text.to_string())
+    }
+
+    fn tabs(grid: &Grid) -> Option<String> {
+        grid.copy(CopyFormat::Tabs, false).ok()
+    }
+
+    #[test]
+    fn several_rectangles_keep_their_places_in_the_copy() {
+        let mut grid = grid();
+        grid.select(place(0, 0));
+        grid.add_selection(place(2, 1));
+        assert_eq!(grid.selected_cells().len(), 2);
+        assert_eq!(tabs(&grid).as_deref(), Some("1\t\n\t<w>"));
+        // Shift stretches the last one only
+        grid.extend(place(1, 1));
+        assert_eq!(grid.selected_cells().len(), 3);
+        // a second Ctrl+click takes a cell out again
+        grid.add_selection(place(0, 0));
+        assert_eq!(tabs(&grid).as_deref(), Some("y\tz\n<w>"));
+        grid.select(place(0, 0));
+        assert_eq!(grid.selected_cells().len(), 1);
+    }
+
+    #[test]
+    fn null_and_reset_touch_the_selected_cells_only() {
+        let mut grid = grid();
+        grid.select(place(0, 0));
+        grid.add_selection(place(1, 1));
+        grid.set_null();
+        assert_eq!(at(&grid, 0, 0), None);
+        assert_eq!(at(&grid, 0, 1).as_deref(), Some("x"));
+        assert_eq!(at(&grid, 1, 0).as_deref(), Some("2"));
+        assert_eq!(at(&grid, 1, 1), None);
+        grid.reset_selected();
+        assert_eq!(at(&grid, 0, 0).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn advanced_copy_quotes_numbers_and_marks_up() {
+        let mut grid = grid();
+        grid.select(place(0, 0));
+        grid.extend(place(1, 1));
+        let mut settings = CopySettings {
+            row_numbers: true,
+            ..CopySettings::default()
+        };
+        assert_eq!(
+            grid.copy_special(&settings).ok().as_deref(),
+            Some("#\ta\tb\n1\t1\tx\n2\t2\t\"y\tz\"")
+        );
+        settings = CopySettings {
+            header: false,
+            force_quotes: true,
+            column_delimiter: ";".to_owned(),
+            row_delimiter: "|".to_owned(),
+            quote: "'".to_owned(),
+            ..CopySettings::default()
+        };
+        assert_eq!(
+            grid.copy_special(&settings).ok().as_deref(),
+            Some("'1';'x'|'2';'y\tz'")
+        );
+        grid.select(place(2, 1));
+        settings = CopySettings {
+            html: true,
+            ..CopySettings::default()
+        };
+        assert_eq!(
+            grid.copy_special(&settings).ok().as_deref(),
+            Some(
+                "<table border=\"1\">\n<tr><th>b</th></tr>\n<tr><td>&lt;w&gt;</td></tr>\n</table>\n"
+            )
+        );
+    }
+
+    #[test]
+    fn pasted_lines_are_split_as_ce_splits_them() {
+        assert_eq!(
+            parse_lines("a\t\"b\tc\"\r\nd", true, false),
+            [vec!["a", "b\tc"], vec!["d"]]
+        );
+        assert_eq!(parse_lines("\"b\"", true, true), [vec!["\"b\""]]);
+        assert_eq!(parse_lines("a\nb", false, false), [vec!["a", "b"]]);
+    }
+
+    #[test]
+    fn advanced_paste_adds_rows_and_nulls() {
+        let mut grid = grid();
+        let settings = PasteSettings {
+            nulls: true,
+            null_mark: "NULL".to_owned(),
+            ..PasteSettings::default()
+        };
+        grid.select(place(2, 0));
+        assert!(grid.paste_special("7\tnull\n8\tq\n", &settings).is_ok());
+        assert_eq!(grid.rows(), 4);
+        assert_eq!(at(&grid, 2, 0).as_deref(), Some("7"));
+        assert_eq!(at(&grid, 2, 1), None);
+        assert_eq!(at(&grid, 3, 1).as_deref(), Some("q"));
+        grid.undo();
+        assert_eq!(grid.rows(), 3);
+        assert_eq!(at(&grid, 2, 0).as_deref(), Some("3"));
+
+        // into new rows before the selection
+        let settings = PasteSettings {
+            new_rows: true,
+            ..PasteSettings::default()
+        };
+        grid.select(place(1, 0));
+        assert!(grid.paste_special("9\tn", &settings).is_ok());
+        assert_eq!(grid.rows(), 4);
+        assert_eq!(at(&grid, 1, 1).as_deref(), Some("n"));
+        assert_eq!(at(&grid, 2, 0).as_deref(), Some("2"));
+
+        grid.select(place(0, 0));
+        grid.add_selection(place(2, 1));
+        assert!(grid.paste_special("1", &settings).is_err());
+    }
+
+    #[test]
+    fn the_default_value_follows_the_type() {
+        let mut grid = grid();
+        grid.select(place(0, 0));
+        grid.extend(place(0, 2));
+        grid.set_default();
+        assert_eq!(at(&grid, 0, 0).as_deref(), Some("0"));
+        assert_eq!(at(&grid, 0, 1).as_deref(), Some(""));
+        assert!(at(&grid, 0, 2).is_some_and(|now| now.starts_with("20")));
     }
 }

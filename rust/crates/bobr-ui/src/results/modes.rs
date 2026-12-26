@@ -460,7 +460,7 @@ pub(super) fn menu(
         ("results.goto_column", || Box::new(GotoColumn)),
         ("results.find", || Box::new(FindText)),
     ];
-    const COLUMNS: [Entry; 10] = [
+    const COLUMNS: [Entry; 11] = [
         ("results.select_column", || Box::new(grid::SelectColumns)),
         ("results.move_left", || Box::new(grid::MoveColumnLeft)),
         ("results.move_right", || Box::new(grid::MoveColumnRight)),
@@ -470,9 +470,10 @@ pub(super) fn menu(
         ("results.hide_empty", || Box::new(grid::HideEmptyColumns)),
         ("results.show_columns", || Box::new(grid::ShowColumns)),
         ("results.fit_columns", || Box::new(grid::FitColumns)),
+        ("results.fit_screen", || Box::new(grid::FitScreen)),
         ("results.copy_names", || Box::new(grid::CopyColumnNames)),
     ];
-    const ROWS: [Entry; 7] = [
+    const ROWS: [Entry; 8] = [
         ("results.select_row", || Box::new(grid::SelectRows)),
         ("results.add_before", || Box::new(grid::AddRowBefore)),
         ("results.duplicate_before", || {
@@ -481,6 +482,7 @@ pub(super) fn menu(
         ("results.copy_above", || Box::new(grid::CopyFromAbove)),
         ("results.copy_below", || Box::new(grid::CopyFromBelow)),
         ("results.paste", || Box::new(grid::Paste)),
+        ("results.set_default", || Box::new(grid::SetDefault)),
         ("results.copy_numbers", || Box::new(grid::CopyRowNumbers)),
     ];
     let Some(grid) = view.upgrade().and_then(|view| view.read(cx).grid.clone()) else {
@@ -503,6 +505,9 @@ pub(super) fn menu(
     let menu = submenu(menu, "results.view_menu", &VIEW, window, cx);
     let menu = submenu(menu, "results.columns_menu", &COLUMNS, window, cx);
     let menu = submenu(menu, "results.rows_menu", &ROWS, window, cx);
+    let menu = menu
+        .menu(tr("copy.title"), Box::new(grid::AdvancedCopy))
+        .menu(tr("paste.title"), Box::new(grid::AdvancedPaste));
     menu.submenu(tr("results.copy_as"), window, cx, move |mut menu, _, _| {
         const KINDS: [(&str, Kind); 6] = [
             ("SQL", Kind::Sql),

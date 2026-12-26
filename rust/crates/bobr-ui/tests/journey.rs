@@ -135,7 +135,7 @@ fn a_working_day_on_postgresql(cx: &mut TestAppContext) {
                     .unwrap();
             })
         });
-        view.update(cx, |_, cx| cx.emit(ResultsEvent::Save));
+        view.update(cx, |_, cx| cx.emit(ResultsEvent::Save { commit: false }));
     });
     cx.run_until_parked();
     dispatch(

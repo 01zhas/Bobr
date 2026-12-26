@@ -44,7 +44,9 @@ use crate::layout::value::CellTarget;
 use crate::policy::Policy;
 use crate::results::panels::Rows;
 use crate::results::{ResultsEvent, ResultsView};
-use crate::settings::model::{CONFIRM_DANGEROUS, FETCH_SIZE, SCRIPT_COMMIT, SCRIPT_ERRORS, Scope};
+use crate::settings::model::{
+    CONFIRM_DANGEROUS, CONFIRM_SAVE, FETCH_SIZE, SCRIPT_COMMIT, SCRIPT_ERRORS, Scope,
+};
 use crate::transfer::export::repeatable;
 use crate::transfer::pragma::{self, Pragma};
 
@@ -1428,6 +1430,24 @@ impl MainWindow {
         Scope::Connection(active.project.clone(), active.id.clone())
     }
 
+    /// Whether the statements of an edit of the rows are shown before they are sent.
+    fn confirms_save(&self, number: usize, cx: &mut App) -> bool {
+        let generation = self.console.tab(number).map(|tab| tab.generation);
+        let active = generation.and_then(|g| connection::global(cx).read(cx).of(g));
+        let scope = active.map_or(Scope::Global, |active| Self::scope(&active));
+        Self::data(cx).values().effective(&scope, CONFIRM_SAVE) != false
+    }
+
+    fn toggle_confirm_save(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let on = !self.confirms_save(number, cx);
+        let data = Self::data(cx);
+        let mut values = data.values();
+        values.set(&Scope::Global, CONFIRM_SAVE, Some(on.into()));
+        if let Err(error) = data.save_values(values) {
+            self.report(error.to_string(), window, cx);
+        }
+    }
+
     fn confirms(active: &Active, cx: &App) -> bool {
         let values = Self::data(cx).values();
         values.effective(&Self::scope(active), CONFIRM_DANGEROUS) != false
@@ -1755,7 +1775,8 @@ impl MainWindow {
             ResultsEvent::Filter(condition) => {
                 self.query_again(number, condition.clone(), window, cx)
             }
-            ResultsEvent::Save => self.save_rows(number, window, cx),
+            ResultsEvent::Save { commit } => self.save_rows(number, *commit, window, cx),
+            ResultsEvent::ToggleConfirmSave => self.toggle_confirm_save(number, window, cx),
             ResultsEvent::Export => self.export_rows(number, window, cx),
             ResultsEvent::OpenWith(format) => self.open_result_with(number, format, window, cx),
             ResultsEvent::Generate(what) => self.generate_rows(number, *what, window, cx),
@@ -1938,7 +1959,13 @@ impl MainWindow {
     }
 
     /// Finds the table of the result and shows the statements before any of them is sent.
-    fn save_rows(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_rows(
+        &mut self,
+        number: usize,
+        commit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.console.tab(number) else {
             return;
         };
@@ -1998,7 +2025,12 @@ impl MainWindow {
                     Err(message) => Err(message),
                 };
                 match planned {
-                    Ok(statements) => this.confirm_save(number, statements, window, cx),
+                    Ok(statements) if this.confirms_save(number, cx) => {
+                        this.confirm_save(number, statements, commit, window, cx)
+                    }
+                    Ok(statements) => {
+                        this.write_rows(number, Arc::new(statements), commit, window, cx)
+                    }
                     Err(message) => this.report(message, window, cx),
                 }
                 cx.notify();
@@ -2101,6 +2133,7 @@ impl MainWindow {
         &mut self,
         number: usize,
         planned: Vec<Dml>,
+        commit: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2118,8 +2151,9 @@ impl MainWindow {
                 .on_ok(move |_, window, cx| {
                     let (this, planned) = (this.clone(), planned.clone());
                     window.defer(cx, move |window, cx| {
-                        _ = this
-                            .update(cx, |this, cx| this.write_rows(number, planned, window, cx));
+                        _ = this.update(cx, |this, cx| {
+                            this.write_rows(number, planned, commit, window, cx)
+                        });
                     });
                     true
                 })
@@ -2130,6 +2164,7 @@ impl MainWindow {
         &mut self,
         number: usize,
         planned: Arc<Vec<Dml>>,
+        commit: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2155,7 +2190,17 @@ impl MainWindow {
                 &planned,
                 manual,
                 &cancelled,
-            )
+            )?;
+            // without auto-commit the changes wait for a commit, which this save may bring
+            let committed = (manual && commit).then(|| {
+                transaction(
+                    &active.worker,
+                    active.session,
+                    Transaction::Commit,
+                    TRANSACTION_WAIT,
+                )
+            });
+            Ok::<_, String>(committed)
         });
         cx.spawn_in(window, async move |this, cx| {
             let written = task.await;
@@ -2166,7 +2211,16 @@ impl MainWindow {
                     session.pending += 1;
                 }
                 match written {
-                    Ok(()) => {
+                    Ok(committed) => {
+                        match committed {
+                            Some(Ok(())) => this.console.session(generation).pending = 0,
+                            Some(Err((outcome, _))) => this.report(
+                                format!("{:?} ({outcome:?})", Transaction::Commit),
+                                window,
+                                cx,
+                            ),
+                            None => {}
+                        }
                         // What the database holds now is read again
                         let grid = this.console.tab(number).and_then(|tab| tab.grid.upgrade());
                         if let Some(grid) = grid {

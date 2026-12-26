@@ -251,7 +251,9 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
                 d.grid.table.set(id, 1, Value::Text("it's".into())).unwrap();
             })
         });
-        view.update(cx, |_, cx| cx.emit(results::ResultsEvent::Save));
+        view.update(cx, |_, cx| {
+            cx.emit(results::ResultsEvent::Save { commit: false })
+        });
     });
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.has_active_dialog(cx))
@@ -270,6 +272,40 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
     assert_eq!(rows(cx, &main)[0], ["Int(1)", "Text(\"it's\")"]);
 
     dispatch(cx, window, commands::ManualCommit);
+
+    // Without the confirmation the rows are written at once, and may be committed with it
+    script(cx, window, "select * from t order by id");
+    cx.update(|cx| {
+        let view = main.read(cx).result_views(cx).remove(0);
+        let grid = view.read(cx).grid().unwrap().clone();
+        grid.update(cx, |grid, cx| {
+            grid.update(cx, |d| {
+                let id = d.grid.table.order()[0];
+                d.grid.table.set(id, 1, Value::Text("kept".into())).unwrap();
+            })
+        });
+        view.update(cx, |_, cx| {
+            cx.emit(results::ResultsEvent::ToggleConfirmSave);
+            cx.emit(results::ResultsEvent::Save { commit: true });
+        });
+    });
+    cx.run_until_parked();
+    assert!(
+        !cx.update_window(window, |_, window, cx| window.has_active_dialog(cx))
+            .unwrap()
+    );
+    assert!(pending(cx, &main).0, "the commit stays manual");
+    dispatch(cx, window, commands::Rollback);
+    script(cx, window, "select * from t order by id");
+    assert_eq!(rows(cx, &main)[0], ["Int(1)", "Text(\"kept\")"]);
+    cx.update(|cx| {
+        let view = main.read(cx).result_views(cx).remove(0);
+        view.update(cx, |_, cx| {
+            cx.emit(results::ResultsEvent::ToggleConfirmSave)
+        });
+    });
+    cx.run_until_parked();
+    dispatch(cx, window, commands::Rollback);
 
     // Deleting every row is asked about first: nothing is sent without a yes
     script(cx, window, "delete from t");
@@ -659,7 +695,9 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
                 d.grid.table.set(id, 1, Value::Text("z".into())).unwrap();
             })
         });
-        view.update(cx, |_, cx| cx.emit(results::ResultsEvent::Save));
+        view.update(cx, |_, cx| {
+            cx.emit(results::ResultsEvent::Save { commit: false })
+        });
     });
     cx.run_until_parked();
     dispatch(
