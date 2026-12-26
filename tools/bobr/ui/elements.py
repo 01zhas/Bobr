@@ -7,7 +7,9 @@ plugin.xml is the source of truth for the declared elements. The list also holds
 DBeaver builds in code (their id starts with "code:"), which only a person can keep complete, and
 what the declarations cannot know: the state in Bobr and the Linear issues.
 Exits with 1 when a declared element has no row, a row names a declared element that is gone, or an
-element that is not carried over yet has no issue. --list prints the rows that still need work.
+element that is not carried over yet has no issue. The same for the stubs in the code of the client
+(NotReady::new): each names the issue of a row with the state "заглушка", and each such row has its
+issue in the code. --list prints the rows that still need work.
 """
 import argparse
 import csv
@@ -18,6 +20,8 @@ from collections import Counter
 from pathlib import Path
 
 LIST = "docs/bobr/ui-elements.tsv"
+CLIENT = "rust/crates/bobr-ui/src"
+STUB = re.compile(r'NotReady::new\(\s*"[\w.]+",\s*(\d+),?\s*\)')
 FIELDS = ["place", "element", "name", "state", "ui_issue", "function_issue", "note"]
 DONE = "есть"
 # The last three carry no work for stage 2: the reason is in the note.
@@ -163,6 +167,18 @@ def problems(rows, elements):
             yield f"no reason in the note: {' | '.join(key)}"
 
 
+def stub_problems(rows, root):
+    code = {}
+    for path in sorted((root / CLIENT).rglob("*.rs")):
+        # The documentation of the element itself holds examples
+        if path.name != "stub.rs":
+            for number in STUB.findall(path.read_text(encoding="utf-8")):
+                code.setdefault(f"BOBR-{number}", path.relative_to(root))
+    promised = {row["function_issue"] for row in rows if row["state"] == "заглушка"}
+    yield from (f"stub without a row: {issue} in {path}" for issue, path in code.items() if issue not in promised)
+    yield from (f"row without a stub in the code: {issue}" for issue in sorted(promised - code.keys()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[3])
@@ -171,7 +187,7 @@ def main():
     arguments = parser.parse_args()
     with open(arguments.root / LIST, encoding="utf-8", newline="") as file:
         rows = list(csv.DictReader(file, delimiter="\t"))
-    found = list(problems(rows, declared(arguments.root)))
+    found = [*problems(rows, declared(arguments.root)), *stub_problems(rows, arguments.root)]
     rows = [row for row in rows if row["place"].startswith(arguments.place)]
     if arguments.list:
         for row in rows:

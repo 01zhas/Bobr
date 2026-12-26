@@ -21,9 +21,9 @@ fn modes_and_scale(cx: &mut TestAppContext) {
         ] {
             theme::apply(mode, scale, cx);
             let expected = if mode.is_dark() {
-                "DBeaver CE Dark"
+                "Bobr Graphite"
             } else {
-                "DBeaver CE Light"
+                "Bobr Light"
             };
             assert_eq!(cx.theme().theme_name().as_ref(), expected);
             assert_eq!(cx.theme().font_size, px(theme::FONT_SIZE * scale));

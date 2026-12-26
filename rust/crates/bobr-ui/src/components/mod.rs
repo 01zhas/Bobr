@@ -2,6 +2,7 @@
 //! styled by the theme; only what the library lacks is here.
 
 pub mod assets;
+pub mod stub;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Img, img, rems};

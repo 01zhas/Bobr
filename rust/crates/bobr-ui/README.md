@@ -362,14 +362,16 @@ SQL, 2 аргументы, 3 нет подключения, 4 не подклю�
 | Ресурс | Источник | Лицензия | Где используется |
 |---|---|---|---|
 | Значки дерева и SQL, `src/components/assets.rs` | `plugins/org.jkiss.dbeaver.model/icons`, `plugins/org.jkiss.dbeaver.ui/icons` этого репозитория | Apache-2.0 | `components::icon` |
-| Цвета и шрифты, `src/theme/theme.json` | замер по снимкам собранного CE на Linux (GTK, Adwaita и Adwaita dark); тёмная подсветка SQL из `e4-dark-sql-editor.css` | свои значения; CSS Apache-2.0 | `theme` |
+| Цвета светлой темы, `src/theme/theme.json` | замер по снимкам собранного CE на Linux (GTK, Adwaita) | свои значения | `theme` |
+| Тёмная тема «Графит», скругления | `docs/bobr/ui-style.md` | свои значения | `theme` |
+| Шрифты Onest 400, 500, 600 и Fira Code 400, 700, `src/theme/fonts` | переменные шрифты из `google/fonts` (`ofl/onest`, `ofl/firacode`), 26.12.2026; fontTools 4: начертание через `instancer`, оставлены латиница, кириллица U+0400–052F, знаки, стрелки и рамки, без хинтинга, у Fira Code без `calt` и `liga` | SIL OFL 1.1, тексты рядом с файлами, зарезервированных имён нет | `theme` |
 | Поля, кнопки, списки, меню, окна, уведомления | GPUI Kit | Apache-2.0 | без копирования кода |
 | Строки `locales/*.yml` | написаны для Bobr | Apache-2.0 | `i18n` |
 
 ## Границы
 
 - Проверяется только Linux. Windows, macOS и вид один в один с CE отложены на последний этап (решение Olzhas 22.12.2026). Wayland проверяется сценарием `wayland-check.sh` (результат в `docs/bobr/qa/wayland.md`). Экранный диктор, IME и смена монитора не проверялись (BOBR-187).
-- В тёмной теме фоны, рамки и текст измерены по CE, цвета подсветки SQL взяты из `plugins/org.jkiss.dbeaver.ui.editors.sql/css/e4-dark-sql-editor.css`. Цвет выделения задаёт тема GTK, он не измерен.
+- Тёмная тема не повторяет цвета CE: её выбрал Olzhas (`docs/bobr/ui-style.md`).
 - Масштаб задаётся размером шрифта, значки растут вместе с ним. Размеры, заданные в пикселях, не растут.
 - `.github/workflows/bobr-ui.yml` проверяет crate на Linux.
 

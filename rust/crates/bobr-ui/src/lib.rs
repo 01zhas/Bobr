@@ -1,4 +1,4 @@
-//! Look and input of the Bobr client: themes of DBeaver CE, icons and the string catalog.
+//! Look and input of the Bobr client: themes, icons and the string catalog.
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -35,6 +35,7 @@ use gpui_kit::App;
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     theme::init(cx);
+    components::stub::init(cx);
     grid::init(cx);
     results::modes::init(cx);
     editor::view::bind_keys(cx);
