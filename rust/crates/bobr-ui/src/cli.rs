@@ -9,8 +9,8 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use bobr_jdbc::execution::{Event, Transaction, transaction};
@@ -21,6 +21,7 @@ use bobr_sql::script::{
     ErrorHandling, Host, Outcome, Risk, Runner, Settings, Status, Stop, Target, Variables,
 };
 use bobr_sql::{Options as SplitOptions, Splitter};
+use bobr_transfer::convert::Converted;
 use bobr_transfer::csv::{CsvExport, ExportOptions};
 use bobr_transfer::formats::{self, Context, Kind};
 use bobr_transfer::{Column, Destination, Format, Options, run};
@@ -32,8 +33,8 @@ use crate::connection::{self, Active, Java, Profile};
 use crate::layout::data::Data;
 use crate::policy::Policy;
 use crate::tasks::saved::Store;
-use crate::transfer::export::Query;
-use crate::transfer::pragma;
+use crate::transfer::export::{self, ExportJob, Kept, Query, Scope, Written};
+use crate::transfer::{Progress, pragma};
 
 const HELP: &str = "\
 bobr-cli [--data <directory>] <command>
@@ -422,63 +423,88 @@ fn numbered(path: &Path, number: u32) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Where `@export` of the script sends the result of the next statement.
+/// Where `@export` of the script sends the result of the next statement: the dialog of the
+/// window, filled in by the command.
 struct Export {
-    form: Form,
-    set: BTreeMap<String, String>,
+    settings: serde_json::Value,
     /// Without one the result goes where the others go.
     path: Option<PathBuf>,
+    clipboard: bool,
 }
 
-/// What the command line can do of an `@export`; anything else stops the script, so that a file
-/// which is not what was asked for is never written.
+impl Export {
+    /// The export of the result of `sql` into `path`.
+    fn job(
+        &self,
+        sql: &str,
+        path: &Path,
+        replace: bool,
+        variables: &[(&str, String)],
+    ) -> Result<ExportJob, String> {
+        let kept = Kept {
+            sql: sql.to_owned(),
+            schema: None,
+            // as in the window: the script does not say which table the rows are of
+            name: "export".to_owned(),
+            path: path.to_string_lossy().into_owned(),
+            also: String::new(),
+            overwrite: replace,
+            settings: self.settings.clone(),
+        };
+        export::job_of(&kept, Scope::Query, self.clipboard, variables)
+    }
+}
+
+/// A setting which the export cannot take stops the script here, so that a file which is not
+/// what was asked for is never written.
 fn export(parameter: &str) -> Result<Export, String> {
     let pragma = pragma::parse(parameter)?;
-    let settings = &pragma.settings;
-    let text = |key: &str| settings[key].as_str().unwrap_or_default();
-    let (name, extension) = match text("format") {
-        "PHP" => ("sourcecode".to_owned(), "php"),
-        "Markdown" => ("markdown".to_owned(), "md"),
-        "DbUnit" => ("dbunit".to_owned(), "xml"),
-        format => {
-            let name = format.to_ascii_lowercase();
-            (name, "")
-        }
-    };
-    let extension = match extension {
-        "" => name.clone(),
-        other => other.to_owned(),
-    };
-    let unsupported = pragma.clipboard
-        || settings["zip"] == true
-        || settings["bom"] == true
-        || settings["header"] == false
-        || !text("null").is_empty()
-        || !text("split_mb").is_empty()
-        || !matches!(text("encoding"), "" | "UTF-8");
-    let variables = [&pragma.folder, &pragma.pattern]
-        .into_iter()
-        .flatten()
-        .any(|part| part.contains("${"));
-    if unsupported || variables {
-        return Err(
-            "@export: bobr-cli has no compression, splitting, clipboard, byte order mark, \
-             other encodings or variables in file names"
-                .to_owned(),
-        );
-    }
-    let set: BTreeMap<String, String> = settings["properties"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(id, value)| Some((id.clone(), value.as_str()?.to_owned())))
-        .collect();
-    let form = Form::read(&name, &set).map_err(|failed| failed.1)?;
     let path = (pragma.folder.is_some() || pragma.pattern.is_some()).then(|| {
         let file = pragma.pattern.as_deref().unwrap_or("export");
+        let extension = export::extension_of(&pragma.settings);
         Path::new(pragma.folder.as_deref().unwrap_or(".")).join(format!("{file}.{extension}"))
     });
-    Ok(Export { form, set, path })
+    let export = Export {
+        settings: pragma.settings,
+        path,
+        clipboard: pragma.clipboard,
+    };
+    let encoding = export.settings["encoding"].as_str().unwrap_or_default();
+    if !encoding.is_empty() && encoding_rs::Encoding::for_label(encoding.as_bytes()).is_none() {
+        return Err(format!("@export: no encoding {encoding}"));
+    }
+    export.job("", Path::new("export"), false, &[])?;
+    Ok(export)
+}
+
+/// Puts `text` into the clipboard with the program of the system: the command line has no window
+/// which could do it.
+fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    const PROGRAMS: &[&[&str]] = if cfg!(target_os = "macos") {
+        &[&["pbcopy"]]
+    } else if cfg!(windows) {
+        &[&["clip.exe"]]
+    } else {
+        &[&["wl-copy"], &["xclip", "-selection", "clipboard"]]
+    };
+    for program in PROGRAMS {
+        let Ok(mut child) = std::process::Command::new(program[0])
+            .args(&program[1..])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+        else {
+            continue;
+        };
+        let written = match child.stdin.take() {
+            Some(mut input) => input.write_all(text.as_bytes()),
+            None => Ok(()),
+        };
+        let status = child.wait();
+        if written.is_ok() && status.is_ok_and(|status| status.success()) {
+            return Ok(());
+        }
+    }
+    Err("@export: the text could not be put into the clipboard".to_owned())
 }
 
 /// The command line as the host of the script runner.
@@ -491,6 +517,77 @@ struct Terminal<'a> {
     /// Why a result was not written; the script stops there.
     output: Option<String>,
     export: Option<Export>,
+    /// What `${datasource}`, `${catalog}` and `${project}` of a file name stand for.
+    variables: [(&'static str, String); 3],
+}
+
+impl Terminal<'_> {
+    /// Writes one result where the command line, or the `@export` before it, says.
+    fn write_result(
+        &self,
+        export: Option<&Export>,
+        sql: &str,
+        source: &mut Query<'_>,
+        json: Vec<usize>,
+        canceled: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
+        let out = self.run.out.as_deref();
+        let out = out.map(|path| numbered(path, self.results));
+        let mut stdout = std::io::stdout().lock();
+        let Some(export) = export else {
+            let mut format = self
+                .form
+                .format(&self.run.set, json)
+                .map_err(|error| error.to_string())?;
+            let options = Options {
+                replace: self.run.replace,
+                ..Default::default()
+            };
+            let destination = match out {
+                Some(path) => Destination::File(path),
+                None => Destination::Stream(&mut stdout),
+            };
+            run(
+                source,
+                format.as_mut(),
+                destination,
+                &options,
+                canceled,
+                &mut |_| {},
+            )
+            .map_err(|failed| failed.error.to_string())?;
+            return Ok(());
+        };
+        let path = export.path.clone().or(out);
+        let named = path.as_deref().unwrap_or(Path::new("export"));
+        let mut job = export.job(sql, named, self.run.replace, &self.variables)?;
+        if let Written::Other { context, .. } = &mut job.format {
+            context.json_columns = json;
+        }
+        let progress = Progress::default();
+        if path.is_none() && !job.clipboard {
+            let mut format = job.format.format().map_err(|error| error.to_string())?;
+            let mut converted = Converted::new(source, &job.conversion, PathBuf::new(), false)
+                .map_err(|error| error.to_string())?;
+            run(
+                &mut converted,
+                format.as_mut(),
+                Destination::Stream(&mut stdout),
+                &job.files,
+                canceled,
+                &mut |_| {},
+            )
+            .map_err(|failed| failed.error.to_string())?;
+            return Ok(());
+        }
+        export::written_by(&job, source, &progress, canceled)?;
+        let text = progress
+            .clipboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        text.map_or(Ok(()), |text| copy_to_clipboard(&text))
+    }
 }
 
 impl Host for Terminal<'_> {
@@ -541,40 +638,13 @@ impl Host for Terminal<'_> {
         }
         self.results += 1;
         let mut source = Query::resume(sql.to_owned(), columns, rows, open, &canceled);
-        let (form, set, path) = match &export {
-            Some(Export { form, set, path }) => (form, set, path.clone()),
-            None => (&self.form, &self.run.set, None),
-        };
-        let path = path.or_else(|| {
-            let out = self.run.out.as_deref();
-            out.map(|path| numbered(path, self.results))
-        });
-        let written = form.format(set, json).and_then(|mut format| {
-            let options = Options {
-                replace: self.run.replace,
-                ..Default::default()
-            };
-            let mut stdout = std::io::stdout().lock();
-            let destination = match path {
-                Some(path) => Destination::File(path),
-                None => Destination::Stream(&mut stdout),
-            };
-            run(
-                &mut source,
-                format.as_mut(),
-                destination,
-                &options,
-                &canceled,
-                &mut |_| {},
-            )
-            .map_err(|failed| failed.error)
-        });
+        let written = self.write_result(export.as_ref(), sql, &mut source, json, &canceled);
         source.close();
         match written {
             Ok(_) => outcome,
             Err(_) if canceled() => Outcome::Canceled,
             Err(error) => {
-                self.output = Some(error.to_string());
+                self.output = Some(error);
                 outcome
             }
         }
@@ -752,6 +822,11 @@ fn execute(
         results: 0,
         output: None,
         export: None,
+        variables: [
+            ("datasource", active.name.clone()),
+            ("catalog", active.database()),
+            ("project", active.project.clone()),
+        ],
     };
     let mut variables = Variables::default();
     for (name, value) in &run.params {

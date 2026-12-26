@@ -273,7 +273,7 @@ pub enum Written {
 }
 
 impl Written {
-    fn format(&self) -> Result<Box<dyn Format>, Error> {
+    pub(crate) fn format(&self) -> Result<Box<dyn Format>, Error> {
         Ok(match self {
             Written::Csv(options) => Box::new(CsvExport::new(options.clone())?),
             Written::Table { .. } => {
@@ -609,6 +609,11 @@ fn format_of(settings: &serde_json::Value) -> usize {
     (0..FORMATS)
         .find(|&at| settings["format"] == format_name(at))
         .unwrap_or(0)
+}
+
+/// The extension of the file of the format which the settings name.
+pub fn extension_of(settings: &serde_json::Value) -> &'static str {
+    extension(format_of(settings))
 }
 
 fn text_of<'a>(settings: &'a serde_json::Value, name: &str) -> &'a str {

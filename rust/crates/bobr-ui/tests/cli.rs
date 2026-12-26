@@ -168,9 +168,28 @@ fn a_script_of_a_file_and_of_the_input_is_written_as_csv() {
     assert!(exported.status.success(), "{}", text(&exported.stderr));
     assert_eq!(text(&exported.stdout), "\"b\"\n2\n");
     assert!(text(&fs::read(folder.join("one.json")).unwrap()).contains("\"a\""));
-    let zipped =
-        "@export {\"type\": \"csv\", \"consumer\": {\"compressResults\": true}}\nSELECT 1;";
-    let refused = run(&root, &["run", "-c", "local"], zipped);
+    let zipped = format!(
+        "@export {{\"type\": \"csv\", \"consumer\": {{\"outputFolder\": {}, \
+         \"outputFilePattern\": \"of_${{datasource}}\", \"compressResults\": true}}}}\n\
+         SELECT 1 AS a;",
+        serde_json::json!(folder)
+    );
+    let ran = run(&root, &["run", "-c", "local"], &zipped);
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let written: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("of_local"))
+        .collect();
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert!(
+        fs::read(folder.join(&written[0]))
+            .unwrap()
+            .starts_with(b"PK")
+    );
+    let unknown = "@export {\"type\": \"csv\", \"consumer\": \
+                   {\"outputEncoding\": \"klingon\"}}\nSELECT 1;";
+    let refused = run(&root, &["run", "-c", "local"], unknown);
     assert_eq!(refused.status.code(), Some(1));
     assert!(text(&refused.stdout).is_empty());
 
