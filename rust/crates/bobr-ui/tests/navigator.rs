@@ -10,7 +10,9 @@ use bobr_catalog::{Answer, Key, Object, ObjectKind, Request, Segment};
 use bobr_ui::connection::Active;
 use bobr_ui::layout::{self, MainWindow, Source, data::Data};
 use bobr_ui::navigator::backend::{Backend, Reply};
-use bobr_ui::navigator::model::{Catalogs, Filtered, List, Node, Note, Snapshot, Tree, View};
+use bobr_ui::navigator::model::{
+    Catalogs, Filtered, List, Node, Note, Options, Snapshot, Tree, View,
+};
 use bobr_ui::navigator::{self, TreePanel};
 use bobr_ui::settings::model::Scope;
 use gpui_kit::component::WindowExt as _;
@@ -33,6 +35,15 @@ fn answer_of(key: &Key) -> Answer {
     let Request::List(kind) = key.request else {
         panic!("only lists are asked")
     };
+    // more than one portion of a long list
+    if kind == ObjectKind::Sequence {
+        let many = (0..150).map(|n| Object {
+            kind,
+            name: format!("s{n:03}").into(),
+            properties: Vec::new(),
+        });
+        return Answer::Complete(many.collect());
+    }
     let names: &[&str] = match kind {
         ObjectKind::Schema => &["a", "b"],
         ObjectKind::Table => &["orders"],
@@ -48,6 +59,8 @@ fn answer_of(key: &Key) -> Answer {
                 name: (*name).into(),
                 properties: match *name {
                     "closed" => vec![("connectable".into(), "false".into())],
+                    "orders" => vec![("size".into(), "16 kB".into())],
+                    "id" => vec![("type".into(), "int4".into())],
                     _ => Vec::new(),
                 },
             })
@@ -156,6 +169,7 @@ fn shown(
                     Some(Note::Loading) => "(loading)".to_owned(),
                     Some(Note::Empty) => "(empty)".to_owned(),
                     Some(Note::Partial) => "(partial)".to_owned(),
+                    Some(Note::More) => "(more)".to_owned(),
                     Some(Note::Error(error)) => format!("({error})"),
                     None => row.name.clone(),
                 };
@@ -839,5 +853,127 @@ fn linked_files_are_read_in_place_and_only_the_link_is_deleted(cx: &mut TestAppC
     assert!(outside.join("far.sql").exists());
     let rows = shown(cx, window, &tree);
     assert!(!rows.iter().any(|row| row.contains("outside")), "{rows:?}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui_kit::test]
+fn the_other_navigator_preferences_are_read_and_used(cx: &mut TestAppContext) {
+    let (root, window, _, fake) = start(cx, "more-preferences");
+    let data = || Data::open(root.join("data")).unwrap();
+    let set = |settings: &[(&str, serde_json::Value)]| {
+        let mut values = data().values();
+        for (key, value) in settings {
+            values.set(&Scope::Global, key, Some(value.clone()));
+        }
+        data().save_values(values).unwrap();
+    };
+    // the defaults
+    let options = Options::read(&data());
+    assert!(options.statistics && options.node_actions && options.placeholders);
+    assert!(options.localize_folders && options.object_tips && options.sql_preview);
+    assert!(!options.file_tooltips && !options.table_grid);
+    assert!(!options.sync_editor && !options.refresh_editors);
+    assert_eq!((options.fetch_size, options.restore_depth), (5000, 0));
+    for key in [
+        "navigator.show.node.actions",
+        "navigator.localize.folder.names",
+        "navigator.editor.show.preview",
+    ] {
+        set(&[(key, false.into())]);
+    }
+    for key in [
+        "navigator.show.contents.tooltips",
+        "navigator.editor.show.table.grid",
+        "navigator.sync.editor.datasource",
+        "navigator.refresh.editor.open",
+    ] {
+        set(&[(key, true.into())]);
+    }
+    let options = Options::read(&data());
+    assert!(!options.node_actions && !options.localize_folders && !options.sql_preview);
+    assert!(options.file_tooltips && options.table_grid);
+    assert!(options.sync_editor && options.refresh_editors);
+
+    // The size of a table stands next to it
+    let tree = panel(cx, View::Connections);
+    let detail = |cx: &mut TestAppContext, name: &str| {
+        cx.update(|cx| {
+            let rows = tree.read(cx).rows();
+            rows.iter()
+                .find(|r| r.name == name)
+                .map(|r| r.detail.clone())
+        })
+    };
+    connect(cx);
+    shown(cx, window, &tree);
+    answer_all(cx, &fake);
+    let table = Node::Object {
+        project: "General".into(),
+        id: "pg-1".into(),
+        path: vec![
+            Segment::new(ObjectKind::Schema, "a"),
+            Segment::new(ObjectKind::Table, "orders"),
+        ],
+    };
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.reveal(table.clone(), cx)
+    });
+    answer_all(cx, &fake);
+    shown(cx, window, &tree);
+    assert_eq!(detail(cx, "orders"), Some("16 kB".into()));
+    set(&[("navigator.show.statistics.info", false.into())]);
+    update(cx, window, &tree, |_, _, _| {});
+    assert_eq!(detail(cx, "orders"), Some(String::new()));
+
+    // A long list is cut and shown portion by portion
+    set(&[("navigator.long.list.fetch.size", 100.into())]);
+    let sequences = Node::Group {
+        project: "General".into(),
+        id: "pg-1".into(),
+        path: vec![Segment::new(ObjectKind::Schema, "a")],
+        kind: ObjectKind::Sequence,
+    };
+    update(cx, window, &tree, |panel, window, cx| {
+        panel.reveal(sequences.clone(), cx);
+        panel.set_expanded(&sequences, true, window, cx);
+    });
+    answer_all(cx, &fake);
+    let rows = shown(cx, window, &tree);
+    assert!(rows.iter().any(|row| row.ends_with("(more)")), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.ends_with("s100")), "{rows:?}");
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.show_more(&sequences, cx);
+    });
+    let rows = shown(cx, window, &tree);
+    assert!(rows.iter().any(|row| row.ends_with("s149")), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.ends_with("(more)")), "{rows:?}");
+
+    // Empty folders of the project are hidden
+    let files = panel(cx, View::Files);
+    assert!(
+        shown(cx, window, &files)
+            .iter()
+            .any(|r| r.trim() == "Dashboards")
+    );
+    set(&[("navigator.show.folder.placeholders", false.into())]);
+    let rows = shown(cx, window, &files);
+    assert!(rows.iter().any(|r| r.trim() == "Scripts"), "{rows:?}");
+    assert!(!rows.iter().any(|r| r.trim() == "Dashboards"), "{rows:?}");
+
+    // What was open is open again in a new window
+    set(&[("navigator.restore.state.depth", 5.into())]);
+    update(cx, window, &files, |panel, _, cx| panel.expand_all(cx));
+    let stored = fs::read_to_string(root.join("data/navigator-expanded.json")).unwrap();
+    assert!(stored.contains("Scripts/old"), "{stored}");
+    let mut main = None;
+    cx.open_window(size(px(1200.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| MainWindow::new(data(), window, cx));
+        main = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    cx.run_until_parked();
+    let again = panel(cx, View::Files);
+    let open = cx.update(|cx| again.read(cx).tree().expanded.len());
+    assert!(open > 0);
     fs::remove_dir_all(root).unwrap();
 }

@@ -59,6 +59,18 @@ pub struct Options {
     pub restore_filter: bool,
     pub object_double_click: DoubleClick,
     pub connection_double_click: DoubleClick,
+    pub statistics: bool,
+    pub node_actions: bool,
+    pub placeholders: bool,
+    pub localize_folders: bool,
+    pub object_tips: bool,
+    pub file_tooltips: bool,
+    pub table_grid: bool,
+    pub sync_editor: bool,
+    pub refresh_editors: bool,
+    pub sql_preview: bool,
+    pub fetch_size: usize,
+    pub restore_depth: usize,
 }
 
 /// What a double click on a row does.
@@ -77,6 +89,10 @@ impl Options {
         let values = data.values();
         let text = |key: &str| values.effective(&Scope::Global, key);
         let on = |key: &str| text(key).as_bool() == Some(true);
+        let number = |key: &str| {
+            let value = text(key).as_u64().unwrap_or_default();
+            usize::try_from(value).unwrap_or(usize::MAX)
+        };
         let click = |key: &str| match text(key).as_str() {
             Some("expand") => DoubleClick::Expand,
             Some("connect") => DoubleClick::Connect,
@@ -96,6 +112,26 @@ impl Options {
             restore_filter: on(settings::NAVIGATOR_RESTORE_FILTER),
             object_double_click: click(settings::NAVIGATOR_OBJECT_DOUBLE_CLICK),
             connection_double_click: click(settings::NAVIGATOR_CONNECTION_DOUBLE_CLICK),
+            statistics: on(settings::NAVIGATOR_STATISTICS),
+            node_actions: on(settings::NAVIGATOR_NODE_ACTIONS),
+            placeholders: on(settings::NAVIGATOR_PLACEHOLDERS),
+            localize_folders: on(settings::NAVIGATOR_LOCALIZE_FOLDERS),
+            object_tips: on(settings::NAVIGATOR_OBJECT_TIPS),
+            file_tooltips: on(settings::NAVIGATOR_FILE_TOOLTIPS),
+            table_grid: on(settings::NAVIGATOR_TABLE_GRID),
+            sync_editor: on(settings::NAVIGATOR_SYNC_EDITOR),
+            refresh_editors: on(settings::NAVIGATOR_REFRESH_EDITORS),
+            sql_preview: on(settings::NAVIGATOR_SQL_PREVIEW),
+            fetch_size: number(settings::NAVIGATOR_FETCH_SIZE),
+            restore_depth: number(settings::NAVIGATOR_RESTORE_DEPTH),
+        }
+    }
+
+    /// The name of a folder of objects.
+    fn folder(self, key: &str) -> String {
+        match self.localize_folders {
+            true => crate::i18n::tr(key),
+            false => rust_i18n::t!(key, locale = "en").into_owned(),
         }
     }
 
@@ -210,39 +246,56 @@ impl Node {
             }
             Node::Dir { project, path } => json!(["dir", project, path]),
             Node::File { project, path } => json!(["file", project, path]),
-            _ => Value::Null,
+            Node::Project(project) => json!(["project", project]),
+            Node::Connections(project) => json!(["connections", project]),
+            Node::ConnectionFolder { project, folder } => json!(["folder", project, folder]),
+            Node::Group {
+                project,
+                id,
+                path,
+                kind,
+            } => json!(["group", project, id, segments(path), format!("{kind:?}")]),
         }
     }
 
     pub fn from_json(value: &Value) -> Option<Node> {
         let text = |at: usize| value[at].as_str().map(str::to_owned);
         let project = text(1)?;
+        let kind = |name: &Value| {
+            let kinds = pg::KINDS.iter().chain(&[ObjectKind::Database]);
+            kinds
+                .copied()
+                .find(|kind| Some(format!("{kind:?}").as_str()) == name.as_str())
+        };
+        let path = |segments: &Value| {
+            segments
+                .as_array()?
+                .iter()
+                .map(|segment| Some(Segment::new(kind(&segment[0])?, segment[1].as_str()?)))
+                .collect::<Option<Vec<_>>>()
+        };
         Some(match value[0].as_str()? {
             "connection" => Node::Connection {
                 project,
                 id: text(2)?,
             },
-            "object" => {
-                let path = value[3]
-                    .as_array()?
-                    .iter()
-                    .map(|segment| {
-                        let kind =
-                            pg::KINDS
-                                .iter()
-                                .chain(&[ObjectKind::Database])
-                                .find(|kind| {
-                                    Some(format!("{kind:?}").as_str()) == segment[0].as_str()
-                                })?;
-                        Some(Segment::new(*kind, segment[1].as_str()?))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                Node::Object {
-                    project,
-                    id: text(2)?,
-                    path,
-                }
-            }
+            "object" => Node::Object {
+                project,
+                id: text(2)?,
+                path: path(&value[3])?,
+            },
+            "group" => Node::Group {
+                project,
+                id: text(2)?,
+                path: path(&value[3])?,
+                kind: kind(&value[4])?,
+            },
+            "project" => Node::Project(project),
+            "connections" => Node::Connections(project),
+            "folder" => Node::ConnectionFolder {
+                project,
+                folder: text(2)?,
+            },
             "dir" => Node::Dir {
                 project,
                 path: text(2)?,
@@ -290,6 +343,7 @@ pub struct Profile {
     pub filters: BTreeMap<String, Filters>,
     /// The navigator settings of DBeaver, `DataSourceNavigatorSettings`.
     pub show_system: bool,
+    pub read_only: bool,
     /// Its "Simple" view: tables, views and their containers only, without folders.
     pub only_entities: bool,
     pub hide_folders: bool,
@@ -333,6 +387,7 @@ impl Snapshot {
                     folder: text("folder"),
                     configuration: profile["configuration"].clone(),
                     filters: filters::filters(profile),
+                    read_only: profile["read-only"].as_bool() == Some(true),
                     show_system: flag("show-system-objects"),
                     only_entities: flag("navigator-show-only-entities"),
                     hide_folders: flag("navigator-hide-folders"),
@@ -546,6 +601,9 @@ pub enum Note {
     Error(String),
     Empty,
     Partial,
+    /// A long list is cut; a click shows more of it.
+    /// A long list is cut; a click shows more of it.
+    More,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -575,6 +633,8 @@ pub struct Tree {
     pub favorites_only: bool,
     /// Only connections which are open are shown.
     pub connected_only: bool,
+    /// How many further portions of a long list are shown.
+    pub pages: HashMap<Node, usize>,
 }
 
 struct Walk<'a> {
@@ -672,15 +732,27 @@ impl Walk<'_> {
                     ),
                 ],
                 View::Files => {
+                    let shown = |name: &&str| {
+                        let prefix = format!("{name}/");
+                        let under = |paths: &BTreeMap<String, Vec<String>>| {
+                            let paths = paths.get(project).into_iter().flatten();
+                            paths.into_iter().any(|path| path.starts_with(&prefix))
+                        };
+                        snapshot.options.placeholders
+                            || under(&snapshot.files)
+                            || under(&snapshot.dirs)
+                    };
                     let mut items: Vec<Item> = FILE_FOLDERS
                         .iter()
+                        .copied()
+                        .filter(shown)
                         .map(|name| {
                             Item::folder(
                                 Node::Dir {
                                     project: project.clone(),
-                                    path: (*name).into(),
+                                    path: name.into(),
                                 },
-                                *name,
+                                name,
                             )
                         })
                         .collect();
@@ -905,7 +977,7 @@ impl Walk<'_> {
                         path,
                         kind,
                     },
-                    crate::i18n::tr(group_key(kind)),
+                    self.snapshot.options.folder(group_key(kind)),
                 );
                 if self.snapshot.options.child_count
                     && let Some(Listed::Ready { objects, .. }) = self.catalogs.listed(&list)
@@ -994,7 +1066,8 @@ impl Walk<'_> {
                 };
                 let comment = property("comment");
                 let mut detail = match object.kind {
-                    ObjectKind::Column => property("type"),
+                    ObjectKind::Column if options.object_tips => property("type"),
+                    ObjectKind::Table if options.statistics => property("size"),
                     ObjectKind::Reference => property("table"),
                     _ => String::new(),
                 };
@@ -1085,7 +1158,22 @@ impl Walk<'_> {
     fn walk(&mut self, parent: Option<&Node>, view: View, depth: usize, within: bool) -> bool {
         let searching = !self.filter.is_empty() || self.tree.favorites_only;
         let mut any = false;
-        for item in self.items(parent, view) {
+        let mut items = self.items(parent, view);
+        // a long list of the database is shown portion by portion, but not while it is searched
+        let mut more = None;
+        if let Some(parent @ (Node::Group { .. } | Node::Object { .. } | Node::Connection { .. })) =
+            parent
+            && !searching
+        {
+            let size = self.snapshot.options.fetch_size.max(1);
+            let pages = self.tree.pages.get(parent).copied().unwrap_or_default();
+            let limit = size.saturating_mul(pages + 1);
+            if items.len() > limit {
+                items.truncate(limit);
+                more = Some(parent.clone());
+            }
+        }
+        for item in items {
             let open = self.tree.expanded.contains(&item.node);
             let favorite = self.favorites.contains(&item.node.to_json().to_string());
             let matches = (self.filter.is_empty()
@@ -1128,6 +1216,17 @@ impl Walk<'_> {
                 self.rows.truncate(at);
             }
             any |= matches || below;
+        }
+        if let Some(node) = more {
+            self.rows.push(Row {
+                node,
+                note: Some(Note::More),
+                depth,
+                name: String::new(),
+                detail: String::new(),
+                comment: String::new(),
+                expanded: None,
+            });
         }
         any
     }

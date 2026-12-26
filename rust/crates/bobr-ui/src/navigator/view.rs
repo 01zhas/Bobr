@@ -266,6 +266,8 @@ pub struct TreePanel {
     wanted: Option<Node>,
 }
 
+const EXPANDED: &str = "navigator-expanded.json";
+
 fn data(cx: &App) -> std::rc::Rc<crate::layout::data::Data> {
     cx.global::<Shared>().data.clone()
 }
@@ -341,6 +343,7 @@ impl TreePanel {
         }
         this.update_rows(cx);
         this.restore_filter(window, cx);
+        this.restore_expanded(cx);
         this
     }
 
@@ -378,6 +381,7 @@ impl TreePanel {
 
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.update_rows(cx);
+        self.save_expanded(cx);
         cx.notify();
     }
 
@@ -434,6 +438,63 @@ impl TreePanel {
             }
         }
         scope
+    }
+
+    /// Shows one more portion of the long list under `node`.
+    pub fn show_more(&mut self, node: &Node, cx: &mut Context<Self>) {
+        *self.tree.pages.entry(node.clone()).or_default() += 1;
+        self.changed(cx);
+    }
+
+    /// Makes the editor use the connection of the cursor, if the preference says so.
+    fn follow_cursor(&self, cx: &mut Context<Self>) {
+        if !self.snapshot.options.sync_editor {
+            return;
+        }
+        let Some((project, id)) = self.tree.cursor.as_ref().and_then(Node::connection) else {
+            return;
+        };
+        let open = self.hub.read(cx).open.iter();
+        let found = open
+            .filter(|active| active.project == project && active.id == id)
+            .map(|active| active.generation)
+            .next();
+        if let Some(generation) = found {
+            connection::global(cx).update(cx, |all, cx| all.select(generation, cx));
+        }
+    }
+
+    /// The nodes open in this view, for the next start.
+    fn save_expanded(&self, cx: &App) {
+        if self.snapshot.options.restore_depth == 0 {
+            return;
+        }
+        let expanded: Vec<Value> = self.tree.expanded.iter().map(Node::to_json).collect();
+        let data = data(cx);
+        let mut stored = data.read_json(EXPANDED).unwrap_or_default();
+        if !stored.is_object() {
+            stored = Value::Object(Default::default());
+        }
+        stored[self.name] = expanded.into();
+        _ = data.write_json(EXPANDED, &stored);
+    }
+
+    /// Opens what was open at the last end, down to the depth of the preference.
+    fn restore_expanded(&mut self, cx: &mut Context<Self>) {
+        let depth = self.snapshot.options.restore_depth;
+        if depth == 0 {
+            return;
+        }
+        let stored = data(cx).read_json(EXPANDED);
+        let nodes = stored.as_ref().and_then(|all| all[self.name].as_array());
+        let levels = |node: &Node| std::iter::successors(Some(node.clone()), Node::parent).count();
+        for node in nodes.into_iter().flatten().filter_map(Node::from_json) {
+            // a connection which is not open has nothing to show
+            if levels(&node) <= depth + 1 {
+                self.tree.expanded.insert(node);
+            }
+        }
+        self.changed(cx);
     }
 
     fn scroll_to(&self, node: &Node) {
@@ -503,6 +564,7 @@ impl TreePanel {
         };
         let next = nodes[next].clone();
         self.tree.select(next.clone());
+        self.follow_cursor(cx);
         self.scroll_to(&next);
         cx.notify();
     }
@@ -1159,6 +1221,7 @@ impl TreePanel {
             return;
         }
         self.tree.select(node.clone());
+        self.follow_cursor(cx);
         if event.click_count() == 2 {
             self.open(&node, window, cx);
         }
@@ -1188,6 +1251,7 @@ impl TreePanel {
                 Note::Loading => (tr("navigator.loading"), muted),
                 Note::Empty => (tr("navigator.empty"), muted),
                 Note::Partial => (tr("navigator.partial"), cx.theme().warning),
+                Note::More => (tr("navigator.more"), cx.theme().link),
                 Note::Error(error) => (error.clone(), cx.theme().danger),
             };
             return h_flex()
@@ -1197,6 +1261,10 @@ impl TreePanel {
                 .text_color(color)
                 .whitespace_nowrap()
                 .child(text)
+                .when(*note == Note::More, |this| {
+                    let node = row.node.clone();
+                    this.on_click(cx.listener(move |this, _, _, cx| this.show_more(&node, cx)))
+                })
                 .into_any_element();
         }
         let node = row.node.clone();
@@ -1267,8 +1335,23 @@ impl TreePanel {
             }
             SharedString::from(text.join("\n"))
         });
+        let file = match &node {
+            Node::File { project, path } if self.snapshot.options.file_tooltips => {
+                Some((project.clone(), path.clone()))
+            }
+            _ => None,
+        };
+        let group = SharedString::from(format!("navigator-row-{at}"));
+        let buttons = match &node {
+            Node::Connection { project, id } if self.snapshot.options.node_actions => self
+                .snapshot
+                .profile(project, id)
+                .map(|profile| (profile.read_only, project.clone(), id.clone())),
+            _ => None,
+        };
         h_flex()
             .id(at)
+            .group(group.clone())
             .w_full()
             .gap_1()
             .pl(pad)
@@ -1288,8 +1371,39 @@ impl TreePanel {
             )
             .child(div().flex_1())
             .child(div().text_color(muted).child(row.detail.clone()))
+            .when_some(buttons, |this, (read_only, project, id)| {
+                this.when(read_only, |this| {
+                    this.child(Icon::new(IconName::Eye).xsmall().text_color(muted))
+                })
+                .child(
+                    div()
+                        .invisible()
+                        .group_hover(group, |this| this.visible())
+                        .child(
+                            Button::new("settings")
+                                .icon(IconName::Settings)
+                                .ghost()
+                                .xsmall()
+                                .accessibility_label(tr("navigator.settings_button"))
+                                .tooltip(tr("navigator.settings_button"))
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    cx.stop_propagation();
+                                    let root = data(cx).root().to_owned();
+                                    connection::view::show(&root, &project, Some(&id), window, cx);
+                                })),
+                        ),
+                )
+            })
             .when_some(tooltip, |this, text| {
-                this.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+                this.tooltip(move |window, cx| {
+                    let contents = file.as_ref().and_then(|(project, path)| {
+                        let (content, _) = data(cx).store.read_script(project, path).ok()?;
+                        let text = String::from_utf8_lossy(&content);
+                        Some(text.lines().take(20).collect::<Vec<_>>().join("\n"))
+                    });
+                    let text = contents.map_or_else(|| text.clone(), SharedString::from);
+                    Tooltip::new(text).build(window, cx)
+                })
             })
             .when_some(dragged, |this, dragged| {
                 this.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))

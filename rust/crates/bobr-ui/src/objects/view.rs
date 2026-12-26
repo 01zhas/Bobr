@@ -23,6 +23,8 @@ use super::{
 };
 use crate::components::icon;
 use crate::i18n::tr;
+use crate::layout::panels::Shared;
+use crate::settings::model::{NAVIGATOR_SQL_PREVIEW, NAVIGATOR_TABLE_GRID, Scope};
 
 /// The page each object was left on, until the program ends.
 #[derive(Default)]
@@ -34,6 +36,8 @@ struct Rows {
     sheet: Sheet,
     /// Names which get the key icon: the columns of the primary key.
     keys: Vec<String>,
+    /// Lines between the columns.
+    grid: bool,
 }
 
 impl TableDelegate for Rows {
@@ -59,7 +63,7 @@ impl TableDelegate for Rows {
         row_ix: usize,
         col_ix: usize,
         _: &mut Window,
-        _: &mut Context<TableState<Self>>,
+        cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let text = self.sheet.rows[row_ix][col_ix].clone();
         let text = match self.sheet.columns[col_ix].as_str() {
@@ -68,11 +72,21 @@ impl TableDelegate for Rows {
             _ => text,
         };
         let key = col_ix == 0 && self.keys.contains(&text);
+        let line = cx.theme().table_row_border;
         h_flex()
             .gap_1()
+            .when(self.grid, |cell| {
+                cell.size_full().border_r_1().border_color(line)
+            })
             .when(key, |cell| cell.child(icon("key")))
             .child(text)
     }
+}
+
+/// A switch of the preferences, off when the window has no settings.
+fn switched_on(key: &str, cx: &App) -> bool {
+    cx.try_global::<Shared>()
+        .is_some_and(|shared| shared.data.values().effective(&Scope::Global, key) == true)
 }
 
 /// The catalog name of a property, or the name itself when the catalog has none.
@@ -495,6 +509,7 @@ impl ObjectView {
         let ready = (form.editor.is_some() || matches!(preview, Some(Ok(_)))) && !form.running;
         let text = match preview {
             _ if form.editor.is_some() => String::new(),
+            Some(Ok(_)) if !switched_on(NAVIGATOR_SQL_PREVIEW, cx) => String::new(),
             Some(Ok(sql)) => sql,
             Some(Err(why)) => why,
             None => String::new(),
@@ -668,6 +683,7 @@ impl ObjectView {
                 let rows = Rows {
                     sheet: sheet.clone(),
                     keys: Vec::new(),
+                    grid: switched_on(NAVIGATOR_TABLE_GRID, cx),
                 };
                 Some(Shown::Table(cx.new(|cx| {
                     TableState::new(rows, window, cx).col_selectable(false)

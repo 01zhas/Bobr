@@ -47,6 +47,7 @@ use crate::i18n::{self, tr};
 use crate::navigator;
 use crate::objects::{self, ObjectPanel, ObjectRef};
 use crate::results::panels::Area;
+use crate::settings::model::{NAVIGATOR_REFRESH_EDITORS, Scope};
 use crate::tasks::saved::{Action, Store, Task as SavedTask};
 use crate::tasks::{DumpPanel, DumpView, Kind, PgPrograms};
 use crate::tasks::{For, Saver, TasksPanel, TasksView};
@@ -997,6 +998,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Entity<ObjectPanel> {
         self.objects.retain(|panel| panel.upgrade().is_some());
+        let data = Self::data(cx);
         let open = self
             .objects
             .iter()
@@ -1005,8 +1007,17 @@ impl MainWindow {
                 let view = panel.read(cx).view();
                 view.is_some_and(|view| *view.read(cx).object() == object)
             });
+        let refresh = data
+            .values()
+            .effective(&Scope::Global, NAVIGATOR_REFRESH_EDITORS)
+            == true;
         let panel = match open {
-            Some(panel) => panel,
+            Some(panel) => {
+                if refresh && let Some(view) = panel.read(cx).view().cloned() {
+                    view.update(cx, |view, cx| view.refresh(window, cx));
+                }
+                panel
+            }
             None => {
                 let panel = cx.new(|cx| ObjectPanel::new(object, source, window, cx));
                 self.objects.push(panel.downgrade());

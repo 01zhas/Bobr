@@ -294,7 +294,14 @@ fn statement(key: &Key) -> Result<(ObjectKind, String), Error> {
         ),
         // Partitions are listed under their table.
         ObjectKind::Table => (
-            relations("'r', 'p'", "") + " and not c.relispartition",
+            // the size needs a lock of the table, so one which is being changed has none
+            relations(
+                "'r', 'p'",
+                ", case when not exists (select from pg_catalog.pg_locks l \
+                 where l.relation = c.oid and l.mode = 'AccessExclusiveLock' and l.granted) \
+                 then pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(c.oid)) \
+                 end as size",
+            ) + " and not c.relispartition",
             "c.relname",
             "1",
         ),

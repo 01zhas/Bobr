@@ -67,6 +67,18 @@ pub const NAVIGATOR_EXPAND_ON_CONNECT: &str = "navigator.expand.on.connect";
 pub const NAVIGATOR_OBJECT_DOUBLE_CLICK: &str = "navigator.object.doubleClick";
 pub const NAVIGATOR_CONNECTION_DOUBLE_CLICK: &str = "navigator.connection.doubleClick";
 pub const NAVIGATOR_RESTORE_FILTER: &str = "navigator.restore.filters";
+pub const NAVIGATOR_STATISTICS: &str = "navigator.show.statistics.info";
+pub const NAVIGATOR_NODE_ACTIONS: &str = "navigator.show.node.actions";
+pub const NAVIGATOR_PLACEHOLDERS: &str = "navigator.show.folder.placeholders";
+pub const NAVIGATOR_LOCALIZE_FOLDERS: &str = "navigator.localize.folder.names";
+pub const NAVIGATOR_OBJECT_TIPS: &str = "navigator.show.object.tips";
+pub const NAVIGATOR_FILE_TOOLTIPS: &str = "navigator.show.contents.tooltips";
+pub const NAVIGATOR_TABLE_GRID: &str = "navigator.editor.show.table.grid";
+pub const NAVIGATOR_SYNC_EDITOR: &str = "navigator.sync.editor.datasource";
+pub const NAVIGATOR_REFRESH_EDITORS: &str = "navigator.refresh.editor.open";
+pub const NAVIGATOR_SQL_PREVIEW: &str = "navigator.editor.show.preview";
+pub const NAVIGATOR_FETCH_SIZE: &str = "navigator.long.list.fetch.size";
+pub const NAVIGATOR_RESTORE_DEPTH: &str = "navigator.restore.state.depth";
 pub const PG_TEMPLATES: &str = "postgresql.show_templates";
 pub const PG_STATISTICS: &str = "postgresql.database_statistics";
 pub const PG_LEGACY_TIMEZONE: &str = "postgresql.replace_legacy_timezone";
@@ -491,6 +503,98 @@ pub const PARAMS: &[Param] = &[
         group: "settings.group_navigator",
         title: "settings.navigator_restore_filter",
         kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_STATISTICS,
+        group: "settings.group_navigator",
+        title: "settings.navigator_statistics",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_NODE_ACTIONS,
+        group: "settings.group_navigator",
+        title: "settings.navigator_node_actions",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_PLACEHOLDERS,
+        group: "settings.group_navigator",
+        title: "settings.navigator_placeholders",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_LOCALIZE_FOLDERS,
+        group: "settings.group_navigator",
+        title: "settings.navigator_localize_folders",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_OBJECT_TIPS,
+        group: "settings.group_navigator",
+        title: "settings.navigator_object_tips",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_FILE_TOOLTIPS,
+        group: "settings.group_navigator",
+        title: "settings.navigator_file_tooltips",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_TABLE_GRID,
+        group: "settings.group_navigator",
+        title: "settings.navigator_table_grid",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_SYNC_EDITOR,
+        group: "settings.group_navigator",
+        title: "settings.navigator_sync_editor",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_REFRESH_EDITORS,
+        group: "settings.group_navigator",
+        title: "settings.navigator_refresh_editors",
+        kind: Kind::Switch(false),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_SQL_PREVIEW,
+        group: "settings.group_navigator",
+        title: "settings.navigator_sql_preview",
+        kind: Kind::Switch(true),
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_FETCH_SIZE,
+        group: "settings.group_navigator",
+        title: "settings.navigator_fetch_size",
+        kind: Kind::Number {
+            default: 5000,
+            min: 100,
+            max: 1_000_000,
+        },
+        scoped: false,
+    },
+    Param {
+        key: NAVIGATOR_RESTORE_DEPTH,
+        group: "settings.group_navigator",
+        title: "settings.navigator_restore_depth",
+        kind: Kind::Number {
+            default: 0,
+            min: 0,
+            max: 20,
+        },
         scoped: false,
     },
     Param {

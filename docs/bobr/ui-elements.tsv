@@ -537,7 +537,7 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Настройки	org.jkiss.dbeaver.preferences.main.toolbar.customization	Toolbar Customization	нет	BOBR-279	BOBR-280	
 Настройки	org.jkiss.dbeaver.preferences.main.transactions	Transactions	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.misc.qm	Query Manager	нет	BOBR-279	BOBR-257	
-Настройки	org.jkiss.dbeaver.preferences.navigator	Navigator	не так	BOBR-279		настройки есть, страница не повторяет DBeaver; недостающие настройки в BOBR-285
+Настройки	org.jkiss.dbeaver.preferences.navigator	Navigator	не так	BOBR-279		настройки есть, страница не повторяет DBeaver; страница редактора по умолчанию появится с вкладкой Data (BOBR-273)
 Настройки	org.jkiss.dbeaver.preferences.network.expert	Expert Settings	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.postgresql.general	PostgreSQL	не так	BOBR-279		параметры есть отдельной группой
 Настройки	org.jkiss.dbeaver.preferences.productConfiguration	Product Configuration	нет	BOBR-279	BOBR-258	
