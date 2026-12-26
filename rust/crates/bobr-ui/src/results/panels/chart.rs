@@ -184,7 +184,7 @@ fn collect(grid: &Grid, choice: &Choice, more: bool) -> Data {
     let x = choice.x.as_ref().and_then(at);
     let mut y: Vec<usize> = choice.y.iter().filter_map(at).collect();
     if y.is_empty() {
-        let first = ids.first().and_then(|&row| grid.table.row(row));
+        let first = ids.first().and_then(|&row| grid.row(row));
         y = (first.iter().flatten().enumerate())
             .filter(|(column, value)| Some(*column) != x && number(value).is_some())
             .map(|(column, _)| column)
@@ -192,7 +192,7 @@ fn collect(grid: &Grid, choice: &Choice, more: bool) -> Data {
             .collect();
     }
     let rows = ids.iter().enumerate().filter_map(|(at, &id)| {
-        let row = grid.table.row(id)?;
+        let row = grid.row(id)?;
         let label = match x {
             Some(x) => row[x].text().unwrap_or_else(|| "NULL".to_owned()),
             None => (at + 1).to_string(),

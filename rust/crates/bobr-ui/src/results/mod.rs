@@ -37,6 +37,7 @@ use crate::grid::{Grid, GridEvent, GridView, Place};
 use crate::i18n::tr;
 use crate::layout::value::CellTarget;
 use crate::transfer::export::repeatable;
+use bobr_data::transform::Transform;
 use bobr_workspace::virtual_model::{Color, ViewColumn};
 
 use panels::{Area, Rows, SideQuery};
@@ -91,6 +92,8 @@ pub enum VirtualAction {
     Stripes(Vec<String>),
     /// Keep how the filter settings were left.
     View(Vec<ViewColumn>),
+    /// Keep the transformer chosen for a column, or forget it.
+    Transform(String, Option<Transform>),
 }
 
 /// The choices of the menu; what they do depends on the selected cells.
@@ -325,7 +328,7 @@ impl ResultsView {
             let grid = &view.read(cx).state.read(cx).delegate().grid;
             let at = grid.selection.as_ref().and_then(|selection| {
                 let (row, column) = grid.cell(selection.cursor)?;
-                Some((row, column, grid.table.row(row)?.swap_remove(column)))
+                Some((row, column, grid.row(row)?.swap_remove(column)))
             });
             if at != cell {
                 cell = at;
@@ -399,6 +402,22 @@ impl ResultsView {
 
     pub fn source(&self) -> Option<&str> {
         self.source.as_deref()
+    }
+
+    /// Adds the columns of the fields of composite columns, each given by name and type.
+    pub fn expand(&mut self, nested: &[(usize, Vec<(String, String)>)], cx: &mut Context<Self>) {
+        let Some(grid) = &self.grid else {
+            return;
+        };
+        grid.update(cx, |grid, cx| {
+            grid.update(cx, |delegate| {
+                for (parent, fields) in nested {
+                    delegate.grid.expand(*parent, fields);
+                }
+            })
+        });
+        let kinds = nested.iter().flat_map(|(_, fields)| fields);
+        self.types.extend(kinds.map(|(_, kind)| kind.clone()));
     }
 
     pub fn types(&self) -> &[String] {
@@ -504,7 +523,7 @@ impl ResultsView {
         let grid = &grid.read(cx).state.read(cx).delegate().grid;
         let Some((column, value)) = grid.selection.as_ref().and_then(|selection| {
             let (row, column) = grid.cell(selection.cursor)?;
-            let value = grid.table.row(row)?.swap_remove(column);
+            let value = grid.row(row)?.swap_remove(column);
             Some((column, grid.readable(column, value)))
         }) else {
             return;
@@ -533,7 +552,7 @@ impl ResultsView {
         let names = &grid.columns.names;
         let cursor = grid.selection.as_ref().and_then(|selection| {
             let (row, column) = grid.cell(selection.cursor)?;
-            Some((column, grid.table.row(row)?.swap_remove(column)))
+            Some((column, grid.row(row)?.swap_remove(column)))
         });
         let selected = || {
             let columns = grid.selected_columns();
@@ -584,7 +603,7 @@ impl ResultsView {
             // from the least to the greatest of the loaded numbers
             (VirtualChoice::Gradient, Some((column, _))) => {
                 let numbers = grid.table.order().iter().filter_map(|&row| {
-                    let value = grid.table.row(row)?.swap_remove(column);
+                    let value = grid.row(row)?.swap_remove(column);
                     value.text()?.parse::<f64>().ok()
                 });
                 let ends = numbers.fold(None, |ends: Option<(f64, f64)>, number| {

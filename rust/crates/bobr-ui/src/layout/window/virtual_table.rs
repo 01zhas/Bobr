@@ -1,6 +1,7 @@
 //! The virtual model of the table of a result: its key for a table without a primary one, and
 //! its color rules. Kept in the workspace in the format of DBeaver.
 
+use bobr_data::transform::Transform;
 use bobr_workspace::virtual_model::{self, Color, Table, ViewColumn};
 use gpui_kit::{App, Context, Window};
 use serde_json::Value;
@@ -47,6 +48,23 @@ impl VirtualModel {
     }
 
     /// The color rules of the table of `sql` which name a column of the result.
+    /// The transformers chosen before for columns of the table, by their places.
+    pub(super) fn transforms(&self, sql: &str, columns: &[String]) -> Vec<(usize, Transform)> {
+        let Some(written) = save::source_table(sql) else {
+            return Vec::new();
+        };
+        let kept = self.table(&written).transforms.into_iter();
+        kept.filter_map(|kept| {
+            let column = columns.iter().position(|column| *column == kept.column)?;
+            let transform = Transform {
+                id: kept.id,
+                options: kept.options,
+            };
+            Some((column, transform))
+        })
+        .collect()
+    }
+
     pub(super) fn colors(&self, sql: &str, columns: &[String]) -> Vec<(usize, Color)> {
         let Some(written) = save::source_table(sql) else {
             return Vec::new();
@@ -142,6 +160,10 @@ impl MainWindow {
                 // it only opens the dialog
                 VirtualAction::EditColors => {}
                 VirtualAction::View(view) => virtual_model::set_view(at, &id, path, view),
+                VirtualAction::Transform(column, transform) => {
+                    let transform = transform.as_ref().map(|t| (t.id.as_str(), &t.options));
+                    virtual_model::set_transform(at, &id, path, column, transform)
+                }
                 VirtualAction::ClearColors(column) => {
                     virtual_model::clear_colors(at, &id, path, column)
                 }

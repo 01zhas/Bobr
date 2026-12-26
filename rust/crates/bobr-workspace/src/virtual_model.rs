@@ -5,6 +5,7 @@
 use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 
 const MODELS: &str = "virtual-models";
@@ -20,6 +21,15 @@ pub struct Table {
     pub colors: Vec<Color>,
     pub stripes: Option<Stripes>,
     pub view: Vec<ViewColumn>,
+    pub transforms: Vec<Transformed>,
+}
+
+/// The transformer chosen for a column, as `DBVEntityAttribute` keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transformed {
+    pub column: String,
+    pub id: String,
+    pub options: BTreeMap<String, String>,
 }
 
 /// `DBVGroupRowStriping`: runs of rows with the same values in `columns` take turns in color.
@@ -238,6 +248,22 @@ pub fn read(project: &Value, connection: &str, path: [&str; 3]) -> Table {
             colors: [color("background1"), color("background2")],
         });
     }
+    for (column, attribute) in entity["attributes"].as_object().into_iter().flatten() {
+        let transforms = &attribute["transforms"];
+        let Some(id) = transforms["custom"].as_str() else {
+            continue;
+        };
+        let options = transforms["properties"].as_object();
+        table.transforms.push(Transformed {
+            column: column.to_owned(),
+            id: id.to_owned(),
+            options: options
+                .into_iter()
+                .flatten()
+                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
+                .collect(),
+        });
+    }
     for column in entity["bobr-view"].as_array().into_iter().flatten() {
         let Some(name) = column["name"].as_str() else {
             continue;
@@ -362,6 +388,28 @@ pub fn set_stripes(
     *member(entity, "group-row-striping") = kept;
 }
 
+/// Keeps the transformer chosen for a column, or forgets it, where DBeaver keeps it.
+pub fn set_transform(
+    project: &mut Value,
+    connection: &str,
+    path: [&str; 3],
+    column: &str,
+    transform: Option<(&str, &BTreeMap<String, String>)>,
+) {
+    let attributes = member(entity_mut(project, connection, path), "attributes");
+    let attribute = member(attributes, column);
+    match transform {
+        Some((id, options)) => {
+            *member(attribute, "transforms") = json!({"custom": id, "properties": options});
+        }
+        None => {
+            if let Some(attribute) = attribute.as_object_mut() {
+                attribute.remove("transforms");
+            }
+        }
+    }
+}
+
 /// Keeps how the columns of the result were left. DBeaver keeps this elsewhere and does not
 /// read it.
 pub fn set_view(project: &mut Value, connection: &str, path: [&str; 3], columns: &[ViewColumn]) {
@@ -389,6 +437,24 @@ mod tests {
     use super::*;
 
     const PATH: [&str; 3] = ["shop", "public", "orders"];
+
+    #[test]
+    fn a_chosen_transformer_is_kept_until_it_is_dropped() {
+        let mut project = json!({});
+        let options = BTreeMap::from([("unit".to_string(), "seconds".to_string())]);
+        set_transform(&mut project, "c1", PATH, "at", Some(("epoch", &options)));
+        let kept = read(&project, "c1", PATH).transforms;
+        assert_eq!(
+            kept,
+            [Transformed {
+                column: "at".into(),
+                id: "epoch".into(),
+                options,
+            }]
+        );
+        set_transform(&mut project, "c1", PATH, "at", None);
+        assert!(read(&project, "c1", PATH).transforms.is_empty());
+    }
 
     #[test]
     fn key_and_colors_are_kept_beside_the_rest() {

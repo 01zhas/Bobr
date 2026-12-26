@@ -323,6 +323,75 @@ struct Shown {
     rows: Vec<Vec<Value>>,
     sql: String,
     generation: u64,
+    /// The composite columns with the name and type of each field, see [`composites`].
+    nested: Vec<(usize, Vec<(String, String)>)>,
+}
+
+/// The fields of the composite columns of a result, and of their fields which are composite
+/// themselves. A column is named by its place: those of the result, then the fields in the order
+/// of this list.
+fn composites(
+    statements: &mut Statements<'_>,
+    columns: &[(String, String)],
+    rows: &[Vec<Value>],
+    cancelled: &dyn Fn() -> bool,
+) -> Vec<(usize, Vec<(String, String)>)> {
+    // `record_out` writes a composite in parentheses; only such a column is asked about
+    let mut wanted: Vec<(usize, String, usize)> = columns
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| {
+            rows.iter().any(|row| {
+                matches!(&row[*at], Value::Opaque(o) if o.text.as_ref().is_some_and(|t| t.starts_with('(')))
+            })
+        })
+        .map(|(at, (_, kind))| (at, kind.clone(), 0))
+        .collect();
+    let mut found = Vec::new();
+    let mut width = columns.len();
+    let mut next = 0;
+    while let Some((column, kind, depth)) = wanted.get(next).cloned() {
+        next += 1;
+        let literal = kind.replace('\'', "''");
+        // Neither the type nor its field, when the name is unknown: nothing is expanded
+        let sql = format!(
+            "SELECT a.attname, pg_catalog.format_type(a.atttypid, NULL), t.typtype::text \
+             FROM pg_catalog.pg_type c \
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.typrelid AND a.attnum > 0 \
+             AND NOT a.attisdropped \
+             JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
+             WHERE c.oid = pg_catalog.to_regtype('{literal}') ORDER BY a.attnum"
+        );
+        let mut answer = Vec::new();
+        let (outcome, open) = statements.execute_whole(&sql, cancelled, &mut |event| {
+            if let Event::Rows(page) = event {
+                answer.extend(page);
+            }
+        });
+        if let Some(mut open) = open {
+            open.close();
+        }
+        if !matches!(outcome, Outcome::Completed { .. }) {
+            break;
+        }
+        let text = |value: &Value| value.text().unwrap_or_default();
+        let fields: Vec<(String, String)> = answer
+            .iter()
+            .map(|row| (text(&row[0]), text(&row[1])))
+            .collect();
+        if fields.is_empty() {
+            continue;
+        }
+        for (at, row) in answer.iter().enumerate() {
+            // ponytail: three levels, deeper ones stay text
+            if text(&row[2]) == "c" && depth < 2 {
+                wanted.push((width + at, text(&row[1]), depth + 1));
+            }
+        }
+        width += fields.len();
+        found.push((column, fields));
+    }
+    found
 }
 
 /// What one run brought back.
@@ -457,6 +526,7 @@ impl Host for Sender<'_> {
                 rows,
                 sql: sql.to_owned(),
                 generation: self.statements.generation,
+                nested: Vec::new(),
             });
         }
         outcome
@@ -519,6 +589,15 @@ fn run(active: &Active, job: &Job, variables: &mut Variables, cancel: &AtomicBoo
     }
     if host.asked {
         return None;
+    }
+    for result in &mut host.ran.results {
+        let cancelled = || cancel.load(Ordering::Relaxed);
+        result.nested = composites(
+            &mut host.statements,
+            &result.columns,
+            &result.rows,
+            &cancelled,
+        );
     }
     host.ran.operation = host.statements.operation;
     let mut ran = host.ran;
@@ -1323,6 +1402,7 @@ impl MainWindow {
             rows,
             sql,
             generation,
+            nested,
         } = result;
         let Some(view) = self.console.tab(number).and_then(|tab| tab.view.upgrade()) else {
             return;
@@ -1353,6 +1433,7 @@ impl MainWindow {
             .map(|active| self.virtual_model(&active, cx));
         let colors = model.as_ref().map(|model| model.colors(&sql, &names));
         let stripes = model.as_ref().and_then(|model| model.stripes(&sql, &names));
+        let transforms = model.as_ref().map(|model| model.transforms(&sql, &names));
         let kept = model.map(|model| model.view(&sql)).unwrap_or_default();
         let types = columns.iter().map(|(_, kind)| kind.clone()).collect();
         let more = open.is_some();
@@ -1368,9 +1449,13 @@ impl MainWindow {
             view.set_source(sql.clone(), types, cx);
             grid
         });
+        if !nested.is_empty() {
+            view.update(cx, |view, cx| view.expand(&nested, cx));
+        }
         grid.update(cx, |grid, cx| {
             grid.update(cx, |d| {
                 d.more = more;
+                d.grid.transforms.extend(transforms.unwrap_or_default());
                 d.paint(colors.unwrap_or_default(), stripes);
             })
         });
@@ -1896,7 +1981,7 @@ impl MainWindow {
         });
         let mut rows = Vec::new();
         for id in selected {
-            let Some(values) = data.table.row(id) else {
+            let Some(values) = data.row(id) else {
                 continue;
             };
             let row: Option<Vec<Option<String>>> = shown

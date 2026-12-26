@@ -106,7 +106,7 @@ fn rows_query(grid: &Grid, key: &Key) -> Result<String, String> {
     }
     let conditions: Vec<String> = selected
         .into_iter()
-        .filter_map(|row| grid.table.row(row))
+        .filter_map(|row| grid.row(row))
         .filter_map(|values| {
             // a NULL part of a key refers to nothing
             let parts: Option<Vec<String>> = at

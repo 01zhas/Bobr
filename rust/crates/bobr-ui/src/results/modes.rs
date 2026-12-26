@@ -499,7 +499,7 @@ pub(super) fn menu(
         ("results.goto_column", || Box::new(GotoColumn)),
         ("results.find", || Box::new(FindText)),
     ];
-    const COLUMNS: [Entry; 11] = [
+    const COLUMNS: [Entry; 12] = [
         ("results.select_column", || Box::new(grid::SelectColumns)),
         ("results.move_left", || Box::new(grid::MoveColumnLeft)),
         ("results.move_right", || Box::new(grid::MoveColumnRight)),
@@ -508,6 +508,7 @@ pub(super) fn menu(
         ("results.hide_columns", || Box::new(grid::HideColumns)),
         ("results.hide_empty", || Box::new(grid::HideEmptyColumns)),
         ("results.show_columns", || Box::new(grid::ShowColumns)),
+        ("results.toggle_nested", || Box::new(grid::ToggleNested)),
         ("results.fit_columns", || Box::new(grid::FitColumns)),
         ("results.fit_screen", || Box::new(grid::FitScreen)),
         ("results.copy_names", || Box::new(grid::CopyColumnNames)),

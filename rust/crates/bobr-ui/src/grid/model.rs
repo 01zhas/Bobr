@@ -3,6 +3,7 @@
 //! The rows and their order are those of [`bobr_data::Table`], which sorts and filters the loaded
 //! rows only. Nothing here reaches a database.
 
+use super::nested::Nested;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 
@@ -47,6 +48,19 @@ impl Columns {
 
     pub fn pin(&mut self, count: usize) {
         self.pinned = count.min(self.names.len());
+    }
+
+    /// Adds a column which stands right after `after` on the screen.
+    pub(super) fn insert_after(&mut self, name: String, after: usize) {
+        let column = self.names.len();
+        self.names.push(name);
+        let at = self.order.iter().position(|&c| c == after);
+        self.order
+            .insert(at.map_or(self.order.len(), |at| at + 1), column);
+    }
+
+    pub fn show(&mut self, column: usize) {
+        self.hidden.remove(&column);
     }
 
     pub fn hide(&mut self, column: usize) {
@@ -209,6 +223,7 @@ pub struct Grid {
     /// The time zone of the system, which the epoch transformer shows by default.
     pub zone: String,
     pub(super) undo: Vec<Step>,
+    pub(super) nested: Vec<Nested>,
 }
 
 impl Grid {
@@ -224,6 +239,7 @@ impl Grid {
             transforms: HashMap::new(),
             zone: "UTC".to_owned(),
             undo: Vec::new(),
+            nested: Vec::new(),
         }
     }
 
@@ -363,7 +379,10 @@ impl Grid {
         if let Some(selection) = &mut self.selection {
             selection.keep_rows(&self.table);
         }
-        self.table.sort(keys, rule, || false).map(drop)
+        // nested columns are read from their parents and do not order the rows
+        let width = self.width();
+        let keys: Vec<SortKey> = keys.iter().filter(|k| k.column < width).cloned().collect();
+        self.table.sort(&keys, rule, || false).map(drop)
     }
 
     /// Filters the loaded rows; see [`Table::set_filter`].
@@ -423,7 +442,7 @@ impl Grid {
         let mut unloaded = Vec::new();
         let rows = self.table.order().iter().enumerate();
         for (at, &id) in rows.filter(|(at, id)| selection.has_row(*at, **id)) {
-            let Some(row) = self.table.row(id) else {
+            let Some(row) = self.row(id) else {
                 unloaded.push(id);
                 continue;
             };
@@ -482,7 +501,7 @@ impl Grid {
                 column: at % visible.len(),
             };
             if row.as_ref().is_none_or(|(of, _)| *of != place.row) {
-                row = Some((place.row, self.table.row(self.table.order()[place.row])));
+                row = Some((place.row, self.row(self.table.order()[place.row])));
             }
             let column = visible[place.column];
             let value = row.as_ref()?.1.as_ref()?[column].clone();
@@ -493,12 +512,7 @@ impl Grid {
 
     /// The record view of one row: each visible column with its value.
     pub fn record(&self, row: usize) -> Vec<(&str, Option<String>)> {
-        let Some(values) = self
-            .table
-            .order()
-            .get(row)
-            .and_then(|&id| self.table.row(id))
-        else {
+        let Some(values) = self.table.order().get(row).and_then(|&id| self.row(id)) else {
             return Vec::new();
         };
         let visible = self.columns.visible();
@@ -526,7 +540,7 @@ impl Grid {
             .get(rows.start..rows.end.min(order.len()))
             .unwrap_or_default()
         {
-            let Some(values) = self.table.row(id) else {
+            let Some(values) = self.row(id) else {
                 continue;
             };
             let line = |&c: &usize| {

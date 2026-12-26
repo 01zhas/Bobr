@@ -9,6 +9,7 @@ mod encoding;
 mod format;
 mod pages;
 mod profile;
+pub mod record;
 mod temporal;
 pub mod transform;
 mod value;

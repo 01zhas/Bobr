@@ -10,6 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, WeakEntity, Window, div, px};
 
 use super::ResultsView;
+use super::{ResultsEvent, VirtualAction};
 use crate::i18n::tr;
 
 /// The column of the cursor and its transformer.
@@ -29,14 +30,17 @@ fn set(
         let Some(grid) = view.grid().cloned() else {
             return;
         };
-        grid.update(cx, |grid, cx| {
+        let name = grid.update(cx, |grid, cx| {
             grid.update(cx, |delegate| {
-                match to {
+                let name = delegate.grid.columns.names[column].clone();
+                match to.clone() {
                     Some(transform) => delegate.grid.transforms.insert(column, transform),
                     None => delegate.grid.transforms.remove(&column),
                 };
-            });
+                name
+            })
         });
+        cx.emit(ResultsEvent::Virtual(VirtualAction::Transform(name, to)));
         cx.notify();
     });
 }

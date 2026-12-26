@@ -83,12 +83,18 @@ impl Grid {
 
     /// The text an editor of this cell starts with; `None` when text cannot edit it.
     pub fn editable(&self, row: RowId, column: usize) -> Option<String> {
+        if column >= self.width() {
+            return None;
+        }
         let value = self.table.row(row)?.swap_remove(column);
         let value = self.readable(column, value);
         (typable(&value) && !self.table.is_removed(row)).then(|| value.text().unwrap_or_default())
     }
 
     fn change(&mut self, row: RowId, column: usize, value: Value) -> Result<Option<Step>, Error> {
+        if column >= self.width() {
+            return Ok(None);
+        }
         let Some(before) = self.table.row(row).map(|mut r| r.swap_remove(column)) else {
             return Ok(None);
         };
@@ -108,7 +114,7 @@ impl Grid {
 
     /// Takes the text of the editor of a cell. Unchanged text changes nothing.
     pub fn set_text(&mut self, row: RowId, column: usize, text: String) -> Result<(), Error> {
-        let Some(shown) = self.table.row(row).map(|mut r| r.swap_remove(column)) else {
+        let Some(shown) = self.row(row).map(|mut r| r.swap_remove(column)) else {
             return Ok(());
         };
         let readable = |value: &Value| self.readable(column, value.clone()).text();
@@ -166,7 +172,7 @@ impl Grid {
         position: usize,
         values: Option<Vec<Value>>,
     ) -> Result<(), Error> {
-        let columns = self.columns.names.len();
+        let columns = self.width();
         // Large values stay with their row
         let values = values.map_or_else(
             || vec![Value::Null; columns],
@@ -175,7 +181,7 @@ impl Grid {
                     Value::Lob(_) => Value::Null,
                     v => v,
                 };
-                row.into_iter().map(kept).collect()
+                row.into_iter().take(columns).map(kept).collect()
             },
         );
         let row = self.table.add(position.min(self.rows()), values)?;

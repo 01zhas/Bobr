@@ -73,7 +73,7 @@ impl Grid {
     pub fn hide_empty(&mut self) {
         let empty = |column: &usize| {
             self.table.order().iter().all(|&id| {
-                self.table.row(id).is_some_and(|row| match &row[*column] {
+                self.row(id).is_some_and(|row| match &row[*column] {
                     Value::Null => true,
                     Value::Text(text) => text.is_empty(),
                     _ => false,
@@ -135,7 +135,7 @@ impl Grid {
     /// The most characters any of the `rows` shows in a column, its name included.
     pub fn text_width(&self, column: usize, rows: usize) -> usize {
         let values = self.table.order().iter().take(rows).filter_map(|&id| {
-            let value = self.table.row(id)?.swap_remove(column);
+            let value = self.row(id)?.swap_remove(column);
             let value = self.readable(column, value);
             let shown = self.transformed(column, &value);
             let text = shown.or_else(|| self.formats.text(&value));
@@ -175,7 +175,7 @@ impl Grid {
         } else {
             rows.first().and_then(|first| first.checked_sub(1))
         };
-        let Some(source) = source.and_then(|at| self.table.row(*order.get(at)?)) else {
+        let Some(source) = source.and_then(|at| self.row(*order.get(at)?)) else {
             return;
         };
         let values: Vec<(RowId, usize, Value)> = cells

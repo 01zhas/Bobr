@@ -92,7 +92,7 @@ pub fn snapshot(grid: &Grid, selection_only: bool) -> Result<Snapshot, &'static 
     let rows: Vec<Vec<Value>> = ids
         .into_iter()
         .map(|id| {
-            let row = grid.table.row(id).ok_or("console.export_partial")?;
+            let row = grid.row(id).ok_or("console.export_partial")?;
             Ok(columns.iter().map(|&c| row[c].clone()).collect())
         })
         .collect::<Result<_, &'static str>>()?;

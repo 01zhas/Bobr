@@ -776,6 +776,52 @@ fn scripts_run_and_transactions_end_on_postgresql(cx: &mut TestAppContext) {
         drop(view);
     }
 
+    // the fields of composite values are columns of their own, also of a composite inside one
+    let schema = format!("nested_{}", std::process::id());
+    script(
+        cx,
+        window,
+        &format!(
+            "create schema {schema};\n\
+             create type {schema}.street as (name text, number int);\n\
+             create type {schema}.address as (city text, street {schema}.street);\n\
+             create table {schema}.person(id int primary key, home {schema}.address);\n\
+             insert into {schema}.person values (1, row('Almaty', row('Abai, 1', 7))), (2, null);\n\
+             select * from {schema}.person order by id;"
+        ),
+    );
+    cx.run_until_parked();
+    let (names, first, second) = cx.update(|cx| {
+        let view = main.read(cx).result_views(cx).pop().unwrap();
+        let grid = view.read(cx).grid().unwrap().clone();
+        let grid = &grid.read(cx).state.read(cx).delegate().grid;
+        let row = |at: usize| {
+            let values = grid.row(grid.table.order()[at]).unwrap();
+            let shown = grid.columns.visible();
+            let text = |&c: &usize| values[c].text().unwrap_or_default();
+            shown.iter().skip(2).map(text).collect::<Vec<_>>()
+        };
+        let shown = grid.columns.visible();
+        let names: Vec<String> = shown
+            .iter()
+            .map(|&c| grid.columns.names[c].clone())
+            .collect();
+        (names, row(0), row(1))
+    });
+    assert_eq!(
+        names,
+        [
+            "id",
+            "home",
+            "home.city",
+            "home.street",
+            "home.street.name",
+            "home.street.number"
+        ]
+    );
+    assert_eq!(first, ["Almaty", "(\"Abai, 1\",7)", "Abai, 1", "7"]);
+    assert_eq!(second, ["", "", "", ""]);
+
     dispatch(cx, window, commands::Disconnect);
     assert_eq!(pending(cx, &main), (false, 0));
 }

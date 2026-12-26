@@ -9,6 +9,7 @@ mod dialogs;
 mod edit;
 mod format;
 mod model;
+mod nested;
 mod special;
 
 pub use format::Formats;
@@ -87,6 +88,7 @@ actions!(
         AdvancedPaste,
         CopyColumnNames,
         CopyRowNumbers,
+        ToggleNested,
         ZoomIn,
         ZoomOut
     ]
@@ -257,7 +259,7 @@ impl GridDelegate {
         let table = &self.grid.table;
         if self.striped.0 != self.revision || self.striped.1.len() != table.order().len() {
             let keys = table.order().iter().map(|&id| {
-                let row = table.row(id).unwrap_or_default();
+                let row = self.grid.row(id).unwrap_or_default();
                 let key = columns.iter().map(|&at| format!("{:?}", row.get(at)));
                 key.collect()
             });
@@ -341,7 +343,7 @@ impl TableDelegate for GridDelegate {
         let id = self.grid.table.order().get(row_ix).copied();
         // `None`: the page of the row is not in memory
         let value = id
-            .and_then(|id| self.grid.table.row(id))
+            .and_then(|id| self.grid.row(id))
             .map(|mut row| self.grid.readable(column, row.swap_remove(column)));
         let place = Place {
             row: row_ix,
@@ -349,7 +351,7 @@ impl TableDelegate for GridDelegate {
         };
         let (painted, ink) = id
             .filter(|_| !self.colors.is_empty())
-            .and_then(|id| self.grid.table.row(id))
+            .and_then(|id| self.grid.row(id))
             .map_or((None, None), |row| row_color(&self.colors, &row, column));
         let painted = painted.or_else(|| self.stripe(row_ix));
         let formats = &self.grid.formats;
@@ -865,6 +867,9 @@ impl Render for GridView {
         }))
         .on_action(cx.listener(|this, _: &HideColumns, _, cx| {
             this.arrange(cx, Grid::hide_columns);
+        }))
+        .on_action(cx.listener(|this, _: &ToggleNested, _, cx| {
+            this.arrange(cx, Grid::toggle_nested);
         }))
         .on_action(cx.listener(|this, _: &ShowColumns, _, cx| {
             this.arrange(cx, |grid| grid.columns.show_all());

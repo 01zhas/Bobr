@@ -130,7 +130,7 @@ fn columns(grid: &Grid, types: &[String]) -> Vec<usize> {
             return true;
         }
         let first = grid.table.order().iter().take(100).find_map(|&id| {
-            let row = grid.table.row(id)?;
+            let row = grid.row(id)?;
             read(&row[column])
         });
         first.is_some_and(|parsed| parsed.is_ok())
@@ -186,7 +186,7 @@ fn collect(
         }
     };
     for (&id, number) in ids.iter().zip(numbers) {
-        let Some(row) = grid.table.row(id) else {
+        let Some(row) = grid.row(id) else {
             continue;
         };
         for &column in columns {

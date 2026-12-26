@@ -128,7 +128,7 @@ fn labels_query(key: &Key, grid: &Grid, column: usize) -> Option<String> {
     }
     let mut keys: Vec<String> = Vec::new();
     for &id in grid.table.order() {
-        let value = grid.table.row(id).and_then(|row| row.get(column)?.text());
+        let value = grid.row(id).and_then(|row| row.get(column)?.text());
         let Some(value) = value else {
             continue;
         };
@@ -248,7 +248,7 @@ impl Render for DictionaryPanel {
         let grid = &grid.read(cx).state.read(cx).delegate().grid;
         let cell = grid.selection.as_ref().and_then(|selection| {
             let (row, column) = grid.cell(selection.cursor)?;
-            let value = grid.table.row(row)?.swap_remove(column);
+            let value = grid.row(row)?.swap_remove(column);
             Some((column, grid.columns.names[column].clone(), value.text()))
         });
         let Some((table, query)) = view
