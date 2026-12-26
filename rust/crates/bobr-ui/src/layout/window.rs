@@ -1433,6 +1433,16 @@ impl MainWindow {
         crate::connection::import_view::show(root, window, cx);
     }
 
+    fn export_data(&mut self, _: &ExportData, window: &mut Window, cx: &mut Context<Self>) {
+        let root = Self::data(cx).root().to_path_buf();
+        crate::connection::exchange_view::show(root, false, window, cx);
+    }
+
+    fn import_data(&mut self, _: &ImportData, window: &mut Window, cx: &mut Context<Self>) {
+        let root = Self::data(cx).root().to_path_buf();
+        crate::connection::exchange_view::show(root, true, window, cx);
+    }
+
     fn quit(&mut self, _: &Quit, window: &mut Window, cx: &mut Context<Self>) {
         if self.may_close(window, cx) {
             cx.quit();
@@ -1582,6 +1592,8 @@ impl Render for MainWindow {
             )
             .on_action(cx.listener(Self::new_connection))
             .on_action(cx.listener(Self::import_workspace))
+            .on_action(cx.listener(Self::export_data))
+            .on_action(cx.listener(Self::import_data))
             .on_action(cx.listener(Self::git))
             .on_action(cx.listener(Self::extensions))
             .children(super::titlebar::client(window, close))

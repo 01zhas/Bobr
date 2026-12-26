@@ -213,7 +213,7 @@ fn read_project(root: &Path, name: &str, problems: &mut Vec<String>) -> Project 
 
 /// Secret keys are dropped anywhere in the configuration; a JDBC URL with a secret is dropped
 /// whole, since a partly hidden URL would not connect.
-fn strip_configuration(configuration: &mut Value) -> bool {
+pub(crate) fn strip_configuration(configuration: &mut Value) -> bool {
     let Value::Object(map) = configuration else {
         return false;
     };

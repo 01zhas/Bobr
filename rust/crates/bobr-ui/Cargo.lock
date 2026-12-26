@@ -1056,11 +1056,13 @@ dependencies = [
  "base64 0.23.1",
  "bobr-core",
  "cbc",
+ "flate2",
  "pbkdf2",
  "regex",
  "roxmltree",
  "serde_json",
  "sha2",
+ "zip",
 ]
 
 [[package]]

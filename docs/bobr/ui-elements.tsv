@@ -2,8 +2,8 @@ place	element	name	state	ui_issue	function_issue	note
 Меню «Файл»	org.eclipse.ui.edit.rename	Rename	не так	BOBR-274		функция есть, но не на этом месте
 Меню «Файл»	org.eclipse.ui.file.close	Close	не так	BOBR-274		функция есть, но не на этом месте
 Меню «Файл»	org.eclipse.ui.file.exit	Exit	есть			
-Меню «Файл»	org.eclipse.ui.file.export	Export	нет	BOBR-274	BOBR-260	
-Меню «Файл»	org.eclipse.ui.file.import	Import	нет	BOBR-274	BOBR-260	
+Меню «Файл»	org.eclipse.ui.file.export	Export	есть	BOBR-274	BOBR-260	
+Меню «Файл»	org.eclipse.ui.file.import	Import	есть	BOBR-274	BOBR-260	
 Меню «Файл»	org.eclipse.ui.file.print	Print	нет	BOBR-274	BOBR-280	
 Меню «Файл»	org.eclipse.ui.file.properties	Properties	не так	BOBR-274		функция есть, но не на этом месте
 Меню «Файл»	org.eclipse.ui.file.refresh	Refresh	не так	BOBR-274		функция есть, но не на этом месте

@@ -75,6 +75,11 @@ impl Store {
         write_atomic(&path, text.as_bytes())
     }
 
+    /// Where the files of a project are kept, whether or not there are any yet.
+    pub(crate) fn project_folder(&self, project: &str) -> Result<PathBuf> {
+        inside(&inside(&self.root, "projects")?, project)
+    }
+
     fn file(&self, area: &str, project: &str, path: &str) -> Result<PathBuf> {
         let own = Workspace::script(&inside(&self.root, area)?, project, path)?;
         if area != "projects" {
@@ -205,7 +210,7 @@ impl Store {
                 files.insert(path.clone(), new.0.into());
             }
         }
-        if first {
+        if first && !source.tabs.is_empty() {
             state["tabs"] = tabs_value(&source.tabs);
         }
         self.save_state(&state)?;

@@ -5,6 +5,7 @@
 //! buffers which were not saved. [`secrets`] reads the passwords DBeaver saved, and only when the
 //! user asks to take them over.
 
+pub mod archive;
 pub mod behavior;
 mod files;
 pub mod filters;
