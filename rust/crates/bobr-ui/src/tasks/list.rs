@@ -8,11 +8,16 @@ use std::thread;
 use futures_channel::mpsc;
 use futures_util::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, panel_handle, register_panel};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, Window, div, px};
+use gpui_kit::{
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Window, div, px,
+};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
@@ -54,6 +59,13 @@ pub struct TasksView {
     chosen: For,
     name: Entity<InputState>,
     file: Entity<InputState>,
+    /// The folder which is made, or which a task is moved to.
+    folder: Entity<InputState>,
+    folders: Vec<String>,
+    /// The list is grouped by the kind of the tasks in place of their folders.
+    grouped: bool,
+    /// The history shows the runs of this task alone.
+    history_of: Option<String>,
     tasks: Vec<Task>,
     history: Vec<Record>,
     /// A restore or a script which waits for the user to confirm it.
@@ -68,11 +80,16 @@ impl TasksView {
     pub fn new(store: Store, chosen: For, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.name")));
         let file = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.script_file")));
+        let folder = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.folder")));
         let mut this = Self {
             store,
             chosen,
             name,
             file,
+            folder,
+            folders: Vec::new(),
+            grouped: false,
+            history_of: None,
             tasks: Vec::new(),
             history: Vec::new(),
             asked: None,
@@ -90,6 +107,7 @@ impl TasksView {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.folders = self.store.folders().unwrap_or_default();
         match (self.store.tasks(), self.store.history()) {
             (Ok(tasks), Ok(history)) => {
                 self.tasks = tasks;
@@ -127,6 +145,7 @@ impl TasksView {
             connection: self.chosen.id.clone(),
             database: String::new(),
             programs: String::new(),
+            folder: String::new(),
             action: Action::Script { file },
         };
         self.message = self.store.save(task).err();
@@ -154,6 +173,73 @@ impl TasksView {
     pub fn delete(&mut self, name: &str, cx: &mut Context<Self>) {
         self.message = self.store.remove(name).err();
         self.reload(cx);
+    }
+
+    pub fn folders(&self) -> &[String] {
+        &self.folders
+    }
+
+    pub fn copy(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.message = self.store.copy(name).err();
+        self.reload(cx);
+    }
+
+    pub fn set_folder(&mut self, folder: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = folder.to_owned();
+        self.folder
+            .update(cx, |input, cx| input.set_value(folder, window, cx));
+    }
+
+    /// Makes the folder of the typed name.
+    pub fn add_folder(&mut self, cx: &mut Context<Self>) {
+        let folder = self.folder.read(cx).value().trim().to_owned();
+        self.message = self.store.add_folder(&folder).err();
+        self.reload(cx);
+    }
+
+    pub fn remove_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        self.message = self.store.remove_folder(folder).err();
+        self.reload(cx);
+    }
+
+    /// Moves the task into the typed folder, or out of its folder when none is typed.
+    pub fn move_task(&mut self, name: &str, cx: &mut Context<Self>) {
+        let folder = self.folder.read(cx).value().trim().to_owned();
+        self.message = self.store.move_to(name, &folder).err();
+        self.reload(cx);
+    }
+
+    pub fn group_by_kind(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.grouped = on;
+        cx.notify();
+    }
+
+    pub fn clear_history(&mut self, cx: &mut Context<Self>) {
+        let task = self.history_of.as_deref();
+        self.message = self.store.clear_history(task).err();
+        self.reload(cx);
+    }
+
+    /// The tasks under the header of their group, in the order of the list.
+    pub fn groups(&self) -> Vec<(String, Vec<&Task>)> {
+        let of = |task: &Task| match self.grouped {
+            true => kind(&task.action),
+            false => task.folder.clone(),
+        };
+        let mut keys: Vec<String> = match self.grouped {
+            true => self.tasks.iter().map(of).collect(),
+            false => std::iter::once(String::new())
+                .chain(self.folders.iter().cloned())
+                .collect(),
+        };
+        keys.sort();
+        keys.dedup();
+        keys.into_iter()
+            .map(|key| {
+                let tasks = self.tasks.iter().filter(|task| of(task) == key).collect();
+                (key, tasks)
+            })
+            .collect()
     }
 
     /// A backup and an export start at once; what changes the database asks first.
@@ -198,6 +284,7 @@ impl TasksView {
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));
+        let task_name = task.name.clone();
         self.running = Some(cancel.clone());
         self.lines.clear();
         let store = self.store.clone();
@@ -209,9 +296,10 @@ impl TasksView {
             });
             _ = sender.unbounded_send(Said::Ended(result));
         });
+        let name = task_name;
         cx.spawn_in(window, async move |this, cx| {
             while let Some(said) = receiver.next().await {
-                let kept = this.update(cx, |this, cx| {
+                let kept = this.update_in(cx, |this, window, cx| {
                     match said {
                         Said::Line(line) => {
                             this.lines.push_back(line);
@@ -221,10 +309,13 @@ impl TasksView {
                         }
                         Said::Ended(result) => {
                             this.running = None;
-                            this.message = Some(match result {
+                            let said = match result {
                                 Ok(()) => tr("tasks.done"),
                                 Err(message) => message,
-                            });
+                            };
+                            // also seen when another tab is in front
+                            window.push_notification(format!("{name}: {said}"), cx);
+                            this.message = Some(said);
                             this.reload(cx);
                         }
                     }
@@ -278,31 +369,98 @@ impl Render for TasksView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let running = self.running.is_some();
         let muted = cx.theme().muted_foreground;
-        let rows = self.tasks.iter().enumerate().map(|(at, task)| {
-            let (run, delete) = (task.name.clone(), task.name.clone());
-            h_flex()
-                .gap_2()
-                .child(div().w(px(200.)).truncate().child(task.name.clone()))
-                .child(div().w(px(90.)).child(kind(&task.action)))
-                .child(div().flex_1().truncate().child(task.action.detail()))
-                .child(
-                    Button::new(("run", at))
+        let mut rows = Vec::new();
+        let mut at = 0_usize;
+        for (group, tasks) in self.groups() {
+            if !group.is_empty() {
+                let folder = (!self.grouped).then(|| {
+                    let folder = group.clone();
+                    Button::new(SharedString::from(format!("remove-folder-{group}")))
                         .xsmall()
-                        .primary()
-                        .disabled(running)
-                        .label(tr("tasks.start"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.start(&run, window, cx);
-                        })),
-                )
-                .child(
-                    Button::new(("delete", at))
-                        .xsmall()
-                        .disabled(running)
-                        .label(tr("tasks.delete"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.delete(&delete, cx))),
-                )
-        });
+                        .label(tr("tasks.delete_folder"))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.remove_folder(&folder, cx)),
+                        )
+                });
+                rows.push(
+                    h_flex()
+                        .gap_2()
+                        .pt_1()
+                        .child(div().text_color(muted).child(group.clone()))
+                        .children(folder),
+                );
+            }
+            for task in tasks {
+                at += 1;
+                let [run, delete, copy, moved, of] = std::array::from_fn(|_| task.name.clone());
+                rows.push(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new(("history", at))
+                                .xsmall()
+                                .ghost()
+                                .label(task.name.clone())
+                                .tooltip(tr("tasks.show_runs"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let same = this.history_of.as_deref() == Some(&of);
+                                    this.history_of = (!same).then(|| of.clone());
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().w(px(90.)).child(kind(&task.action)))
+                        .child(div().flex_1().truncate().child(task.action.detail()))
+                        .child(
+                            Button::new(("run", at))
+                                .xsmall()
+                                .primary()
+                                .disabled(running)
+                                .label(tr("tasks.start"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.start(&run, window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(("copy", at))
+                                .xsmall()
+                                .label(tr("tasks.copy"))
+                                .on_click(cx.listener(move |this, _, _, cx| this.copy(&copy, cx))),
+                        )
+                        .child(
+                            Button::new(("move", at))
+                                .xsmall()
+                                .label(tr("tasks.move"))
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.move_task(&moved, cx)),
+                                ),
+                        )
+                        .child(
+                            Button::new(("delete", at))
+                                .xsmall()
+                                .disabled(running)
+                                .label(tr("tasks.delete"))
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.delete(&delete, cx)),
+                                ),
+                        ),
+                );
+            }
+        }
+        let bar = h_flex()
+            .gap_2()
+            .child(div().w(px(200.)).child(Input::new(&self.folder).small()))
+            .child(
+                Button::new("new-folder")
+                    .small()
+                    .label(tr("tasks.new_folder"))
+                    .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+            )
+            .child(
+                Checkbox::new("group-tasks")
+                    .label(tr("tasks.group_by_kind"))
+                    .checked(self.grouped)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| this.group_by_kind(*on, cx))),
+            );
         let new = h_flex()
             .gap_2()
             .child(div().w(px(200.)).child(Input::new(&self.name).small()))
@@ -339,7 +497,13 @@ impl Render for TasksView {
                         })),
                 )
         });
-        let history = self.history.iter().rev().take(RUNS).map(|run| {
+        let of = self.history_of.clone();
+        let runs = self
+            .history
+            .iter()
+            .rev()
+            .filter(|run| of.as_ref().is_none_or(|of| *of == run.task));
+        let history = runs.take(RUNS).map(|run| {
             let outcome = run.error.clone().unwrap_or_else(|| tr("tasks.done"));
             h_flex()
                 .gap_2()
@@ -354,6 +518,7 @@ impl Render for TasksView {
             .overflow_y_scroll()
             .p_2()
             .gap_2()
+            .child(bar)
             .children(rows)
             .child(new)
             .children(question)
@@ -369,7 +534,21 @@ impl Render for TasksView {
                 view.child(div().child(message))
             })
             .children(self.lines.iter().cloned())
-            .child(div().pt_2().text_color(muted).child(tr("tasks.history")))
+            .child(
+                h_flex()
+                    .pt_2()
+                    .gap_2()
+                    .child(div().text_color(muted).child(match &self.history_of {
+                        Some(task) => format!("{} · {task}", tr("tasks.history")),
+                        None => tr("tasks.history"),
+                    }))
+                    .child(
+                        Button::new("clear-history")
+                            .xsmall()
+                            .label(tr("tasks.clear_history"))
+                            .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
+                    ),
+            )
             .children(history)
     }
 }

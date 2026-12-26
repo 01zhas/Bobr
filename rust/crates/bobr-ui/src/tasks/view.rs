@@ -61,6 +61,12 @@ enum Said {
     Ended(Result<(), String>),
 }
 
+/// The names of a list which is separated by commas.
+fn names(list: &str) -> Vec<String> {
+    let names = list.split(',').map(str::trim).filter(|n| !n.is_empty());
+    names.map(str::to_owned).collect()
+}
+
 pub struct DumpView {
     kind: Kind,
     database: String,
@@ -73,6 +79,9 @@ pub struct DumpView {
     format: usize,
     schema_only: bool,
     data_only: bool,
+    /// What a backup takes, separated by commas; all when empty.
+    schemas: Entity<InputState>,
+    tables: Entity<InputState>,
     clean: bool,
     /// The whole server with `pg_dumpall`, and only its roles and tablespaces.
     all: bool,
@@ -99,6 +108,8 @@ impl DumpView {
     ) -> Self {
         let file = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.file")));
         let programs = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.programs")));
+        let schemas = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.schemas")));
+        let tables = cx.new(|cx| InputState::new(window, cx).placeholder(tr("tasks.tables")));
         Self {
             kind,
             database,
@@ -109,6 +120,8 @@ impl DumpView {
             format: 0,
             schema_only: false,
             data_only: false,
+            schemas,
+            tables,
             clean: false,
             all: false,
             globals_only: false,
@@ -174,6 +187,20 @@ impl DumpView {
         self.lines.iter().map(String::as_str)
     }
 
+    /// What a backup takes: names separated by commas.
+    pub fn set_objects(
+        &mut self,
+        schemas: &str,
+        tables: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for (input, value) in [(&self.schemas, schemas), (&self.tables, tables)] {
+            let value = value.to_owned();
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+    }
+
     fn job(&self, cx: &App) -> Result<Job, String> {
         let path = PathBuf::from(self.file.read(cx).value().trim());
         if !path.is_absolute() {
@@ -192,6 +219,8 @@ impl DumpView {
                 format: FORMATS[self.format].0,
                 schema_only: self.schema_only,
                 data_only: self.data_only,
+                schemas: names(&self.schemas.read(cx).value()),
+                tables: names(&self.tables.read(cx).value()),
             },
             Kind::Restore => Job::Restore {
                 database,
@@ -388,7 +417,9 @@ impl DumpView {
                         this.schema_only &= !on;
                     },
                     cx,
-                )),
+                ))
+                .child(Input::new(&self.schemas).small())
+                .child(Input::new(&self.tables).small()),
             Kind::Restore => h_flex().child(check(
                 "clean",
                 "tasks.clean",

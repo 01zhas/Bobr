@@ -465,11 +465,11 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Вид	org.jkiss.dbeaver.tasks	Database Tasks	не так	BOBR-278	BOBR-262	открывается вкладкой, а не панелью вида
 Вид	org.jkiss.dbeaver.ui.dashboardView	Database Dashboard	не так	BOBR-278		открывается вкладкой, а не панелью вида
 Задачи: меню вида	org.eclipse.ui.edit.delete	Delete	не так	BOBR-278		функция есть, но не на этом месте
-Задачи: меню вида	org.jkiss.dbeaver.folder.task.create	Create new task folder	нет	BOBR-278	BOBR-262	
+Задачи: меню вида	org.jkiss.dbeaver.folder.task.create	Create new task folder	не так	BOBR-278	BOBR-262	кнопка на вкладке задач, а не в меню вида
 Задачи: меню вида	org.jkiss.dbeaver.task.create	Create new task ...	не так	BOBR-278		функция есть, но не на этом месте
 Задачи: меню вида > Project	dynamic:org.jkiss.dbeaver.tasks.menu.project.active	Projects	не так	BOBR-278		функция есть, но не на этом месте
 Задачи: панель	org.jkiss.dbeaver.task.create	Create new task ...	не так	BOBR-278		функция есть, но не на этом месте
-Задачи: панель	org.jkiss.dbeaver.task.group	Group tasks by category	нет	BOBR-278	BOBR-262	
+Задачи: панель	org.jkiss.dbeaver.task.group	Group tasks by category	есть	BOBR-278	BOBR-262	
 Задачи: панель	org.jkiss.dbeaver.task.run	Run task	не так	BOBR-278		функция есть, но не на этом месте
 Менеджер запросов: меню вида	org.eclipse.ui.file.refresh	Refresh query history	не так	BOBR-278		функция есть, но не на этом месте
 Менеджер запросов: меню вида	org.jkiss.dbeaver.core.qm.clear	Clear log	нет	BOBR-278	BOBR-257	

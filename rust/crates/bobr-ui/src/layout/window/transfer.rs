@@ -172,6 +172,7 @@ fn export_saver(active: &connection::Active, database: Option<&str>, cx: &App) -
             connection: connection.clone(),
             database: database.clone(),
             programs: String::new(),
+            folder: String::new(),
             action: Action::Export(kept),
         })
     })
@@ -189,6 +190,7 @@ fn import_saver(active: &connection::Active, database: Option<&str>, cx: &App) -
             connection: connection.clone(),
             database: database.clone(),
             programs: String::new(),
+            folder: String::new(),
             action: Action::Import(kept),
         })
     })

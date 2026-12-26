@@ -1623,6 +1623,7 @@ fn task_saver(active: &crate::connection::Active, database: &str, cx: &App) -> S
             connection: connection.clone(),
             database: database.clone(),
             programs: programs.to_owned(),
+            folder: String::new(),
             action: Action::of(job),
         })
     })
@@ -1644,6 +1645,7 @@ fn statement_saver(
             connection: connection.clone(),
             database: database.clone(),
             programs: String::new(),
+            folder: String::new(),
             action: Action::Sql {
                 sql: sql.to_owned(),
             },

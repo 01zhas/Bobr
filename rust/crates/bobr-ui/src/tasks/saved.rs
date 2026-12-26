@@ -40,6 +40,9 @@ pub struct Task {
     /// The folder of the programs of PostgreSQL, when they are not found by themselves.
     #[serde(default)]
     pub programs: String,
+    /// The folder of the list which shows the task; none when empty.
+    #[serde(default)]
+    pub folder: String,
     pub action: Action,
 }
 
@@ -52,6 +55,10 @@ pub enum Action {
         format: String,
         schema_only: bool,
         data_only: bool,
+        #[serde(default)]
+        schemas: Vec<String>,
+        #[serde(default)]
+        tables: Vec<String>,
     },
     BackupAll {
         path: PathBuf,
@@ -89,6 +96,8 @@ impl Action {
                 format,
                 schema_only,
                 data_only,
+                schemas,
+                tables,
                 ..
             } => Action::Backup {
                 path,
@@ -99,6 +108,8 @@ impl Action {
                     .to_owned(),
                 schema_only,
                 data_only,
+                schemas,
+                tables,
             },
             Job::BackupAll {
                 path, globals_only, ..
@@ -115,6 +126,8 @@ impl Action {
                 format,
                 schema_only,
                 data_only,
+                schemas,
+                tables,
             } => Job::Backup {
                 database,
                 path,
@@ -125,6 +138,8 @@ impl Action {
                     .0,
                 schema_only,
                 data_only,
+                schemas,
+                tables,
             },
             Action::BackupAll { path, globals_only } => Job::BackupAll {
                 database,
@@ -208,7 +223,14 @@ impl Store {
         }
         let mut tasks = self.tasks()?;
         match tasks.iter_mut().find(|old| old.name == task.name) {
-            Some(old) => *old = task,
+            Some(old) => {
+                // saved again from a form, the task stays in its folder
+                let folder = match task.folder.is_empty() {
+                    true => std::mem::take(&mut old.folder),
+                    false => task.folder.clone(),
+                };
+                *old = Task { folder, ..task };
+            }
             None => tasks.push(task),
         }
         write(&self.root.join("tasks.json"), &tasks)
@@ -218,6 +240,73 @@ impl Store {
         let mut tasks = self.tasks()?;
         tasks.retain(|task| task.name != name);
         write(&self.root.join("tasks.json"), &tasks)
+    }
+
+    /// Adds a copy of the task under a free name.
+    pub fn copy(&self, name: &str) -> Result<(), String> {
+        let tasks = self.tasks()?;
+        let task = tasks.iter().find(|task| task.name == name);
+        let task = task.ok_or_else(|| format!("No task {name}"))?;
+        let free = (2..)
+            .map(|number| format!("{name} {number}"))
+            .find(|free| tasks.iter().all(|task| task.name != *free))
+            .expect("some number is free");
+        self.save(Task {
+            name: free,
+            ..task.clone()
+        })
+    }
+
+    /// Moves the task into the folder; an empty one is the top of the list.
+    pub fn move_to(&self, name: &str, folder: &str) -> Result<(), String> {
+        if !folder.is_empty() {
+            self.add_folder(folder)?;
+        }
+        let mut tasks = self.tasks()?;
+        for task in tasks.iter_mut().filter(|task| task.name == name) {
+            task.folder = folder.to_owned();
+        }
+        write(&self.root.join("tasks.json"), &tasks)
+    }
+
+    /// The folders of the list, also the empty ones.
+    pub fn folders(&self) -> Result<Vec<String>, String> {
+        let mut folders: Vec<String> = read(&self.root.join("task-folders.json"))?;
+        folders.extend(self.tasks()?.into_iter().map(|task| task.folder));
+        folders.retain(|folder| !folder.is_empty());
+        folders.sort();
+        folders.dedup();
+        Ok(folders)
+    }
+
+    pub fn add_folder(&self, folder: &str) -> Result<(), String> {
+        if folder.trim().is_empty() {
+            return Err("A folder needs a name".to_owned());
+        }
+        let mut folders: Vec<String> = read(&self.root.join("task-folders.json"))?;
+        if !folders.iter().any(|old| old == folder) {
+            folders.push(folder.to_owned());
+        }
+        write(&self.root.join("task-folders.json"), &folders)
+    }
+
+    /// Removes the folder; its tasks move to the top of the list.
+    pub fn remove_folder(&self, folder: &str) -> Result<(), String> {
+        let mut folders: Vec<String> = read(&self.root.join("task-folders.json"))?;
+        folders.retain(|old| old != folder);
+        write(&self.root.join("task-folders.json"), &folders)?;
+        let mut tasks = self.tasks()?;
+        for task in tasks.iter_mut().filter(|task| task.folder == folder) {
+            task.folder.clear();
+        }
+        write(&self.root.join("tasks.json"), &tasks)
+    }
+
+    /// Forgets the runs of the task, or of all tasks.
+    pub fn clear_history(&self, task: Option<&str>) -> Result<(), String> {
+        let mut history = self.history()?;
+        history.retain(|run| task.is_some_and(|task| run.task != task));
+        write(&self.root.join("task-history.json"), &history)
     }
 
     /// The oldest first.

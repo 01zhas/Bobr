@@ -130,6 +130,10 @@ pub enum Job {
         format: Format,
         schema_only: bool,
         data_only: bool,
+        /// Only these schemas, by their exact names; all when empty.
+        schemas: Vec<String>,
+        /// Only these tables, each as `schema.table` or `table`; all when empty.
+        tables: Vec<String>,
     },
     /// Every database of the server with its roles and tablespaces, as one script.
     BackupAll {
@@ -189,6 +193,8 @@ impl Job {
                 format,
                 schema_only,
                 data_only,
+                schemas,
+                tables,
                 ..
             } => {
                 arguments.extend([
@@ -202,6 +208,15 @@ impl Job {
                 if *data_only {
                     arguments.push("--data-only".into());
                 }
+                arguments.extend(
+                    schemas
+                        .iter()
+                        .map(|schema| format!("--schema={}", exact(schema)).into()),
+                );
+                arguments.extend(tables.iter().map(|table| {
+                    let parts: Vec<String> = table.split('.').map(exact).collect();
+                    format!("--table={}", parts.join(".")).into()
+                }));
             }
             Job::BackupAll { globals_only, .. } => {
                 arguments.extend(["--verbose".into(), file("--file=")]);
@@ -230,6 +245,11 @@ impl Job {
         }
         arguments
     }
+}
+
+/// A name as a pattern of `pg_dump` which matches only it.
+fn exact(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 /// Whether the file is an archive for `pg_restore` and not a script.
@@ -480,6 +500,8 @@ mod tests {
             format: Format::Custom,
             schema_only: true,
             data_only: false,
+            schemas: vec!["Sales*".into()],
+            tables: vec!["public.a\"b".into()],
         };
         let mut command = Command::new("pg_dump");
         command.args(job.arguments("pg_dump"));
@@ -487,6 +509,9 @@ mod tests {
         let arguments: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
         assert!(arguments.contains(&"--dbname=dbname='a\\'b host=evil'".into()));
         assert!(!arguments.iter().any(|a| a.contains("s3cret")));
+        // the names are not patterns
+        assert!(arguments.contains(&"--schema=\"Sales*\"".into()));
+        assert!(arguments.contains(&"--table=\"public\".\"a\"\"b\"".into()));
         let set: Vec<_> = command.get_envs().collect();
         assert!(set.contains(&("PGPASSWORD".as_ref(), Some("s3cret".as_ref()))));
         assert!(set.contains(&("PGSSLMODE".as_ref(), Some("require".as_ref()))));

@@ -933,6 +933,8 @@ fn backs_up_and_restores_into_a_new_database() {
         format,
         schema_only: false,
         data_only: false,
+        schemas: Vec::new(),
+        tables: Vec::new(),
     };
 
     // neither an older program nor a canceled job leaves a file
