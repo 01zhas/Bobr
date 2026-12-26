@@ -70,9 +70,12 @@ fn a_rectangle_is_copied_with_and_without_headers() {
 
 #[test]
 fn null_is_not_an_empty_text() {
-    let grid = small();
+    let mut grid = small();
     assert_eq!(grid.record(0)[2], ("n", None));
     assert_eq!(grid.record(1)[1], ("name", Some(String::new())));
+    // as in CE, the text view leaves NULL empty unless it is asked to write it out
+    assert!(!grid.text_view(0..2).contains("[NULL]"));
+    grid.formats.text_nulls = true;
     let view = grid.text_view(0..2);
     assert_eq!(
         view,

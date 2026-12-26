@@ -529,8 +529,17 @@ impl Grid {
             let Some(values) = self.table.row(id) else {
                 continue;
             };
-            let line =
-                |&c: &usize| one_line_of(self.formats.text(&self.readable(c, values[c].clone())));
+            let line = |&c: &usize| {
+                let text = self.formats.text(&self.readable(c, values[c].clone()));
+                if text.is_none() && !self.formats.text_nulls {
+                    return String::new();
+                }
+                let text = one_line_of(text);
+                match text.char_indices().nth(self.formats.text_max) {
+                    Some((end, _)) => text[..end].to_owned(),
+                    None => text,
+                }
+            };
             table.push(visible.iter().map(line).collect());
         }
         let widths: Vec<usize> = (0..visible.len())

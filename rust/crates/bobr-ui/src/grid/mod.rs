@@ -352,15 +352,27 @@ impl TableDelegate for GridDelegate {
             .and_then(|id| self.grid.table.row(id))
             .map_or((None, None), |row| row_color(&self.colors, &row, column));
         let painted = painted.or_else(|| self.stripe(row_ix));
+        let formats = &self.grid.formats;
         let number = matches!(
             value,
             Some(Value::Int(_) | Value::Decimal(_) | Value::Float(_) | Value::Double(_))
         );
+        let date = matches!(
+            value,
+            Some(
+                Value::Date(_)
+                    | Value::Time(_)
+                    | Value::TimeTz(..)
+                    | Value::Timestamp(_)
+                    | Value::TimestampTz { .. }
+            )
+        );
+        let right = number && formats.right_numbers || date && formats.right_dates;
         let shown = value
             .as_ref()
             .and_then(|value| self.grid.transformed(column, value));
         // a transformed number is read as what it became
-        let number = number && shown.is_none();
+        let right = right && shown.is_none();
         if let (Some(id), Some((row, edited, input))) = (id, &self.editor)
             && (*row, *edited) == (id, column)
         {
@@ -381,7 +393,7 @@ impl TableDelegate for GridDelegate {
             .items_center()
             .overflow_hidden()
             .whitespace_nowrap()
-            .when(number, |cell| cell.justify_end())
+            .when(right, |cell| cell.justify_end())
             .when(value.as_ref().is_some_and(Value::is_null), |cell| {
                 cell.text_color(cx.theme().muted_foreground)
             })
@@ -775,6 +787,7 @@ impl Focusable for GridView {
 
 impl Render for GridView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let odd_rows = self.state.read(cx).delegate().grid.formats.odd_rows;
         macro_rules! moves {
             ($element:expr, $($action:ident => $rows:expr, $columns:expr, $extend:expr;)*) => {
                 $element$(.on_action(cx.listener(|this, _: &$action, _, cx| {
@@ -892,6 +905,6 @@ impl Render for GridView {
             .absolute()
             .size_full()
         })
-        .child(DataTable::new(&self.state).stripe(true))
+        .child(DataTable::new(&self.state).stripe(odd_rows))
     }
 }

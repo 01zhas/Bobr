@@ -3,9 +3,10 @@
 use bobr_data::{NumberStyle, NumericColumn, Pattern, Rounding, TimeZone, Value};
 
 use crate::settings::model::{
-    DATE_PATTERN, NUMBER_DECIMAL_SEPARATOR, NUMBER_GROUPING, NUMBER_GROUPING_SEPARATOR,
-    NUMBER_GROUPING_SIZE, NUMBER_MAX_FRACTION, NUMBER_MIN_FRACTION, NUMBER_NATIVE, NUMBER_ROUNDING,
-    NUMBER_SPECIAL_VALUES, Scope, TIME_PATTERN, TIME_TZ_PATTERN, TIME_ZONE, TIMESTAMP_PATTERN,
+    DATE_PATTERN, GRID_ODD_ROWS, NUMBER_DECIMAL_SEPARATOR, NUMBER_GROUPING,
+    NUMBER_GROUPING_SEPARATOR, NUMBER_GROUPING_SIZE, NUMBER_MAX_FRACTION, NUMBER_MIN_FRACTION,
+    NUMBER_NATIVE, NUMBER_ROUNDING, NUMBER_SPECIAL_VALUES, RIGHT_DATES, RIGHT_NUMBERS, Scope,
+    TEXT_MAX_COLUMN, TEXT_NULLS, TIME_PATTERN, TIME_TZ_PATTERN, TIME_ZONE, TIMESTAMP_PATTERN,
     TIMESTAMP_TZ_PATTERN, Values,
 };
 
@@ -13,6 +14,14 @@ use crate::settings::model::{
 /// `DBConstants.DEFAULT_*_FORMAT`.
 #[derive(Debug, Clone)]
 pub struct Formats {
+    /// Every other row of the grid has its own background.
+    pub odd_rows: bool,
+    pub right_numbers: bool,
+    pub right_dates: bool,
+    /// Whether the text view writes NULL out or leaves its place empty.
+    pub text_nulls: bool,
+    /// The longest column of the text view, in characters.
+    pub text_max: usize,
     /// `None` for the text which the database itself would take.
     number: Option<NumberStyle>,
     date: Option<Pattern>,
@@ -71,6 +80,11 @@ impl Formats {
         };
         let zone = Some(text(TIME_ZONE)).filter(|name| !name.is_empty());
         Self {
+            odd_rows: get(GRID_ODD_ROWS) == true,
+            right_numbers: get(RIGHT_NUMBERS) == true,
+            right_dates: get(RIGHT_DATES) == true,
+            text_nulls: get(TEXT_NULLS) == true,
+            text_max: number(TEXT_MAX_COLUMN),
             number: (get(NUMBER_NATIVE) != true)
                 .then(|| style.for_column(NumericColumn::default())),
             date: pattern(DATE_PATTERN, "yyyy-MM-dd", Pattern::new),

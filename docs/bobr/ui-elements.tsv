@@ -523,9 +523,9 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Настройки	org.jkiss.dbeaver.preferences.main.notifications	Notifications	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.main.resultset	Data Editor	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
 Настройки	org.jkiss.dbeaver.preferences.main.resultset.editors	Binary Editor	нет	BOBR-279	BOBR-254	
-Настройки	org.jkiss.dbeaver.preferences.main.resultset.grid	Grid	нет	BOBR-279	BOBR-254	
-Настройки	org.jkiss.dbeaver.preferences.main.resultset.plain.text	Plain text	нет	BOBR-279	BOBR-254	
-Настройки	org.jkiss.dbeaver.preferences.main.resultset.presentation	Appearance	нет	BOBR-279	BOBR-254	
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.grid	Grid	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.plain.text	Plain text	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.presentation	Appearance	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
 Настройки	org.jkiss.dbeaver.preferences.main.sql.codeeditor	Code Editor	нет	BOBR-279	BOBR-252	
 Настройки	org.jkiss.dbeaver.preferences.main.sql.completion	Code Completion	не так	BOBR-279	BOBR-252	часть параметров есть в группах Bobr
 Настройки	org.jkiss.dbeaver.preferences.main.sql.format	Formatting	не так	BOBR-279	BOBR-252	часть параметров есть в группах Bobr

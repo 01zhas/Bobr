@@ -41,6 +41,11 @@ pub const TIMESTAMP_TZ_PATTERN: &str = "results.timestamp_tz_pattern";
 pub const TIME_ZONE: &str = "results.time_zone";
 pub const CONFIRM_DANGEROUS: &str = "sql.confirm_dangerous";
 pub const CONFIRM_SAVE: &str = "results.confirm_save";
+pub const GRID_ODD_ROWS: &str = "results.grid.odd_rows";
+pub const RIGHT_NUMBERS: &str = "results.grid.right_numbers";
+pub const RIGHT_DATES: &str = "results.grid.right_dates";
+pub const TEXT_NULLS: &str = "results.text.show_nulls";
+pub const TEXT_MAX_COLUMN: &str = "results.text.max_column";
 pub const DEVELOPER: &str = "general.developer_tools";
 pub const SCRIPT_ERRORS: &str = "sql.script.errors";
 pub const SCRIPT_COMMIT: &str = "sql.script.commit";
@@ -262,6 +267,45 @@ pub const PARAMS: &[Param] = &[
         group: "settings.group_formats",
         title: "settings.time_zone",
         kind: Kind::Text,
+        scoped: true,
+    },
+    Param {
+        key: GRID_ODD_ROWS,
+        group: "settings.group_results",
+        title: "settings.odd_rows",
+        kind: Kind::Switch(true),
+        scoped: true,
+    },
+    Param {
+        key: RIGHT_NUMBERS,
+        group: "settings.group_results",
+        title: "settings.right_numbers",
+        kind: Kind::Switch(true),
+        scoped: true,
+    },
+    Param {
+        key: RIGHT_DATES,
+        group: "settings.group_results",
+        title: "settings.right_dates",
+        kind: Kind::Switch(true),
+        scoped: true,
+    },
+    Param {
+        key: TEXT_NULLS,
+        group: "settings.group_results",
+        title: "settings.text_nulls",
+        kind: Kind::Switch(false),
+        scoped: true,
+    },
+    Param {
+        key: TEXT_MAX_COLUMN,
+        group: "settings.group_results",
+        title: "settings.text_max_column",
+        kind: Kind::Number {
+            default: 255,
+            min: 1,
+            max: 100_000,
+        },
         scoped: true,
     },
     Param {
