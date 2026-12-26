@@ -181,6 +181,43 @@ fn a_change_of_the_value_panel_reaches_its_cell(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn a_day_of_the_calendar_keeps_the_time(cx: &mut TestAppContext) {
+    let (window, results, _) = open(cx);
+    let mut panel = None;
+    let values = cx.open_window(size(px(400.), px(600.)), |window, cx| {
+        let new = cx.new(|cx| ValuePanel::new(window, cx));
+        panel = Some(new.clone());
+        gpui_kit::base::Root::new(new, window, cx)
+    });
+    let panel = panel.unwrap();
+    let grid = show(cx, window, &results);
+    cx.update(|cx| {
+        grid.update(cx, |view, cx| {
+            view.update(cx, |delegate| {
+                delegate.grid.types = vec!["int4".into(), "timestamp".into()];
+                let id = delegate.grid.table.order()[0];
+                let stamp = "2026-01-02 03:04:05".to_owned();
+                assert!(delegate.grid.set_text(id, 1, stamp).is_ok());
+                delegate.grid.select(Place { row: 0, column: 1 })
+            })
+        })
+    });
+    cx.run_until_parked();
+    cx.update_window(values.into(), |_, _, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.choose_date(jiff::civil::date(2027, 5, 6), cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let grid = &grid.read(cx).state.read(cx).delegate().grid;
+        let row = grid.table.row(grid.table.order()[0]).unwrap();
+        assert_eq!(row[1].text().as_deref(), Some("2027-05-06 03:04:05"));
+    });
+}
+
 /// Draws the window, which is when an open panel reads its result.
 fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.run_until_parked();

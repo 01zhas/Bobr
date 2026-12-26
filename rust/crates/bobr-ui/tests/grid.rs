@@ -702,6 +702,17 @@ mod special {
     }
 
     #[test]
+    fn text_is_replaced_in_any_case_and_undone_at_once() {
+        let mut grid = grid();
+        assert_eq!(grid.replace("W", "v", true), 1);
+        assert_eq!(at(&grid, 2, 1).as_deref(), Some("<v>"));
+        // a number column keeps a result which is no number
+        assert_eq!(grid.replace("1", "one", true), 0);
+        grid.undo();
+        assert_eq!(at(&grid, 2, 1).as_deref(), Some("<w>"));
+    }
+
+    #[test]
     fn a_uuid_goes_only_where_it_fits() {
         let mut grid = grid();
         grid.select(place(0, 0));

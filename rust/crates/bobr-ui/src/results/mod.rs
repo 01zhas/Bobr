@@ -916,10 +916,16 @@ impl ResultsView {
     /// Goes back or forward among the applied conditions.
     pub fn travel(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let to = if forward {
-            (self.at + 1).min(self.history.len() - 1)
+            self.at + 1
         } else {
             self.at.saturating_sub(1)
         };
+        self.go_back_to(to, window, cx);
+    }
+
+    /// Applies a condition of the history again.
+    pub fn go_back_to(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let to = to.min(self.history.len() - 1);
         if to != self.at {
             self.at = to;
             let condition = self.history[to].clone();
@@ -980,6 +986,36 @@ impl ResultsView {
             .xsmall()
             .disabled(!enabled)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| click(this, window, cx)))
+    }
+
+    /// The conditions which were applied, the newest first.
+    fn history_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.weak_entity();
+        let history: Vec<(usize, SharedString)> = self
+            .history
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, condition)| !condition.is_empty())
+            .map(|(at, condition)| (at, condition.trim().to_owned().into()))
+            .collect();
+        let at = self.at;
+        Button::new("results.history")
+            .label("▾")
+            .tooltip(tr("results.history"))
+            .ghost()
+            .xsmall()
+            .disabled(history.is_empty())
+            .dropdown_menu(move |mut menu, _, _| {
+                for (to, condition) in history.clone() {
+                    let view = view.clone();
+                    let entry = PopupMenuItem::new(condition).checked(to == at);
+                    menu = menu.item(entry.on_click(move |_, window, cx| {
+                        _ = view.update(cx, |view, cx| view.go_back_to(to, window, cx));
+                    }));
+                }
+                menu
+            })
     }
 
     /// The list beside "Save".
@@ -1097,6 +1133,7 @@ impl Render for ResultsView {
                 cx,
                 |this, window, cx| this.travel(true, window, cx),
             ))
+            .child(self.history_menu(cx))
             .child(self.button("results.clear", shown, cx, |this, window, cx| {
                 this.condition
                     .update(cx, |input, cx| input.set_value("", window, cx));

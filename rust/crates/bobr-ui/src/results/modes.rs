@@ -7,9 +7,10 @@ use std::rc::Rc;
 use bobr_data::Filter;
 use bobr_transfer::formats::{self, Kind};
 use bobr_transfer::{Destination, Options};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Action, AnyElement, App, ClipboardItem, Context, Entity, Focusable as _, KeyBinding,
@@ -89,6 +90,8 @@ pub enum Ask {
 pub(super) struct Bar {
     ask: Ask,
     input: Entity<InputState>,
+    /// What "Find" replaces with.
+    replacement: Option<Entity<InputState>>,
     _subscription: Subscription,
 }
 
@@ -211,9 +214,13 @@ impl ResultsView {
             }
         });
         input.update(cx, |input, cx| input.focus(window, cx));
+        let replacement = (ask == Ask::Find && !self.read_only).then(|| {
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("results.replace_with")))
+        });
         self.modes.bar = Some(Bar {
             ask,
             input,
+            replacement,
             _subscription: subscription,
         });
         cx.notify();
@@ -253,6 +260,27 @@ impl ResultsView {
         });
         if ask != Ask::Find {
             self.close_bar(window, cx);
+        }
+    }
+
+    /// Replaces the text of "Find" in the cell under the cursor, or in every loaded cell.
+    pub fn replace_found(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(bar), Some(grid)) = (&self.modes.bar, self.shown_grid()) else {
+            return;
+        };
+        let Some(replacement) = &bar.replacement else {
+            return;
+        };
+        let text = bar.input.read(cx).value().to_string();
+        let with = replacement.read(cx).value().to_string();
+        if text.is_empty() || Policy::of(cx).edit {
+            return;
+        }
+        grid.update(cx, |view, cx| {
+            view.change(cx, |grid| _ = grid.replace(&text, &with, all));
+        });
+        if !all {
+            self.answer_bar(&text, window, cx);
         }
     }
 
@@ -344,7 +372,18 @@ impl ResultsView {
                 .p_1()
                 .border_b_1()
                 .border_color(cx.theme().border)
+                .gap_1()
                 .child(div().w(px(280.)).child(Input::new(&bar.input)))
+                .when_some(bar.replacement.as_ref(), |row, replacement| {
+                    let replace = |id: &'static str, all: bool, cx: &mut Context<Self>| {
+                        Button::new(id).small().label(tr(id)).on_click(cx.listener(
+                            move |this, _, window, cx| this.replace_found(all, window, cx),
+                        ))
+                    };
+                    row.child(div().w(px(200.)).child(Input::new(replacement)))
+                        .child(replace("results.replace", false, cx))
+                        .child(replace("results.replace_all", true, cx))
+                })
                 .into_any_element(),
         )
     }

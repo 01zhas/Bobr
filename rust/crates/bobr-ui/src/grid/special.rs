@@ -105,6 +105,28 @@ pub fn parse_lines(text: &str, multiple_rows: bool, ignore_quotes: bool) -> Vec<
     lines
 }
 
+/// `text` with every `needle`, in any case of its letters, replaced.
+fn replaced(text: &str, needle: &str, with: &str) -> String {
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let mut ahead = rest.chars();
+        if !needle.is_empty()
+            && needle
+                .chars()
+                .all(|n| ahead.next().is_some_and(|c| same(c, n)))
+        {
+            out.push_str(with);
+            rest = ahead.as_str();
+        } else {
+            out.push(first);
+            rest = &rest[first.len_utf8()..];
+        }
+    }
+    out
+}
+
 /// What CE puts into a cell of the type; `None` for a type it has no default for.
 fn default_of(kind: &str, now: &ZonedDateTime) -> Option<Value> {
     let date = || Date::new(now.year().into(), now.month() as u8, now.day() as u8).ok();
@@ -263,6 +285,34 @@ impl Grid {
         }
         self.group_steps(start);
         first
+    }
+
+    /// Replaces `text` in any case of its letters, in the cell under the cursor or in all
+    /// loaded cells of the shown columns. Gives how many cells changed; a cell whose type cannot
+    /// take the result stays.
+    pub fn replace(&mut self, text: &str, with: &str, all: bool) -> usize {
+        let cells: Vec<(RowId, usize)> = if all {
+            let columns = self.columns.visible();
+            let rows = self.table.order().iter();
+            rows.flat_map(|&row| columns.iter().map(move |&column| (row, column)))
+                .collect()
+        } else {
+            let cursor = self.selection.as_ref().map(|s| s.cursor);
+            cursor.and_then(|c| self.cell(c)).into_iter().collect()
+        };
+        let start = self.undo.len();
+        let mut changed = 0;
+        for (row, column) in cells {
+            let Some(before) = self.editable(row, column) else {
+                continue;
+            };
+            let after = replaced(&before, text, with);
+            if after != before && self.set_text(row, column, after).is_ok() {
+                changed += 1;
+            }
+        }
+        self.group_steps(start);
+        changed
     }
 
     /// Puts a new random UUID into every selected cell which can take one.

@@ -3,15 +3,17 @@
 
 use bobr_data::{LobPreview, RowId, Value};
 use gpui_kit::component::button::Button;
+use gpui_kit::component::date_picker::{DatePicker, DatePickerEvent, DatePickerState};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, panel_handle, register_panel};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, Subscription, WeakEntity,
-    Window, div,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, Subscription,
+    WeakEntity, Window, div,
 };
+use jiff::civil;
 
-use crate::grid::{GridEvent, GridView};
+use crate::grid::{Grid, GridEvent, GridView};
 use crate::i18n::tr;
 use crate::viewers::{Draft, Format, ValueViewer};
 
@@ -81,6 +83,8 @@ pub struct ValuePanel {
     viewer: Option<Entity<ValueViewer>>,
     /// Why the last change was not taken.
     problem: Option<String>,
+    /// The calendar of a date or a time stamp.
+    calendar: Option<(Entity<DatePickerState>, Subscription)>,
     /// Redraws the button when the value in the viewer changes.
     _viewer: Option<Subscription>,
     _selection: Subscription,
@@ -94,6 +98,7 @@ impl ValuePanel {
             focus: cx.focus_handle(),
             viewer: None,
             problem: None,
+            calendar: None,
             _viewer: None,
             _selection: selection,
         };
@@ -150,8 +155,102 @@ impl ValuePanel {
         grid.update(cx, |_, cx| cx.emit(GridEvent::LoadValue { row, column }));
     }
 
+    /// The type of the column the value came from, when the value may be written back.
+    fn kind(cx: &App) -> Option<String> {
+        let target = cx.global::<Selected>().1.as_ref().filter(|t| t.writable)?;
+        let grid = target.grid.upgrade()?;
+        let types = &grid.read(cx).state.read(cx).delegate().grid.types;
+        types.get(target.column).cloned()
+    }
+
+    /// Writes a value chosen here into its cell at once.
+    fn choose(&mut self, change: impl FnOnce(&mut Grid, RowId, usize), cx: &mut Context<Self>) {
+        let Some(target) = cx.global::<Selected>().1.as_ref() else {
+            return;
+        };
+        let (Some(grid), row, column) = (target.grid.upgrade(), target.row, target.column) else {
+            return;
+        };
+        grid.update(cx, |view, cx| {
+            view.update(cx, |delegate| change(&mut delegate.grid, row, column));
+        });
+        cx.notify();
+    }
+
+    /// Puts the chosen day into the cell; the time of a time stamp stays.
+    pub fn choose_date(&mut self, date: civil::Date, cx: &mut Context<Self>) {
+        let mut problem = None;
+        self.choose(
+            |grid, row, column| {
+                let text = grid.editable(row, column).unwrap_or_default();
+                let time = text.get(10..).filter(|_| text.len() > 10).unwrap_or("");
+                problem = grid
+                    .set_text(row, column, format!("{date}{time}"))
+                    .err()
+                    .map(|error| error.to_string());
+            },
+            cx,
+        );
+        self.problem = problem;
+    }
+
+    fn new_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.calendar = None;
+        if !Self::kind(cx).is_some_and(|k| k == "date" || k.starts_with("timestamp")) {
+            return;
+        }
+        let day = selected(cx)
+            .and_then(Draft::text)
+            .and_then(|text| text.get(..10)?.parse::<civil::Date>().ok());
+        let state = cx.new(|cx| {
+            let mut state = DatePickerState::new(window, cx);
+            if let Some(day) = day {
+                state.set_date(day, window, cx);
+            }
+            state
+        });
+        let chosen = cx.subscribe(&state, |this, _, event: &DatePickerEvent, cx| {
+            let DatePickerEvent::Change(value) = event;
+            if let Some(value) = value.start() {
+                this.choose_date(value.date(), cx);
+            }
+        });
+        self.calendar = Some((state, chosen));
+    }
+
+    /// The buttons of a boolean or the calendar of a date.
+    fn chooser(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some((state, _)) = &self.calendar {
+            return Some(DatePicker::new(state).small().into_any_element());
+        }
+        if Self::kind(cx)? != "bool" {
+            return None;
+        }
+        let choice = |label: &'static str, value: Value, cx: &mut Context<Self>| {
+            Button::new(label)
+                .small()
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let value = value.clone();
+                    this.choose(
+                        |grid, row, column| _ = grid.set_value(row, column, value),
+                        cx,
+                    );
+                }))
+        };
+        Some(
+            h_flex()
+                .gap_1()
+                .child(choice("true", Value::Bool(true), cx))
+                .child(choice("false", Value::Bool(false), cx))
+                .child(choice("NULL", Value::Null, cx))
+                .into_any_element(),
+        )
+    }
+
     fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
+        self.new_calendar(window, cx);
         match (cx.global::<Selected>().0.clone(), &self.viewer) {
             (None, _) => self.viewer = None,
             (Some(value), Some(viewer)) => {
@@ -208,9 +307,13 @@ impl Render for ValuePanel {
                     .label(tr("viewer.apply"))
                     .disabled(!viewer.read(cx).draft.is_changed())
                     .on_click(cx.listener(|this, _, _, cx| this.apply(cx)));
+                let chooser = self.chooser(cx);
                 panel
                     .flex()
                     .flex_col()
+                    .when_some(chooser, |panel, chooser| {
+                        panel.child(div().p_1().child(chooser))
+                    })
                     .child(div().flex_1().min_h_0().child(viewer.clone()))
                     .when_some(self.problem.clone(), |panel, problem| {
                         panel.child(div().p_1().text_color(cx.theme().danger).child(problem))
