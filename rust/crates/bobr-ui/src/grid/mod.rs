@@ -82,6 +82,7 @@ actions!(
         FitColumns,
         FitScreen,
         SetDefault,
+        GenerateUuid,
         AdvancedCopy,
         AdvancedPaste,
         CopyColumnNames,
@@ -867,6 +868,9 @@ impl Render for GridView {
         .on_action(cx.listener(|this, _: &FitColumns, _, cx| this.fit_columns(cx)))
         .on_action(cx.listener(|this, _: &FitScreen, _, cx| this.fit_screen(cx)))
         .on_action(cx.listener(|this, _: &SetDefault, _, cx| this.change(cx, Grid::set_default)))
+        .on_action(
+            cx.listener(|this, _: &GenerateUuid, _, cx| this.change(cx, Grid::generate_uuid)),
+        )
         .on_action(cx.listener(|this, _: &AdvancedCopy, window, cx| this.advanced_copy(window, cx)))
         .on_action(
             cx.listener(|this, _: &AdvancedPaste, window, cx| this.advanced_paste(window, cx)),

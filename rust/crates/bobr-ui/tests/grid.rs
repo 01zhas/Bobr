@@ -702,6 +702,16 @@ mod special {
     }
 
     #[test]
+    fn a_uuid_goes_only_where_it_fits() {
+        let mut grid = grid();
+        grid.select(place(0, 0));
+        grid.extend(place(0, 1));
+        grid.generate_uuid();
+        assert_eq!(at(&grid, 0, 0).as_deref(), Some("1"));
+        assert!(at(&grid, 0, 1).is_some_and(|id| id.len() == 36));
+    }
+
+    #[test]
     fn the_default_value_follows_the_type() {
         let mut grid = grid();
         grid.select(place(0, 0));

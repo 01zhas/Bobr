@@ -259,3 +259,45 @@ fn every_kind_of_value_opens_on_its_tab_and_hex_keys_edit(cx: &mut TestAppContex
     cx.run_until_parked();
     cx.update(|cx| assert!(!view.read(cx).draft.is_changed()));
 }
+
+#[gpui_kit::test]
+fn a_value_is_formatted_searched_by_offset_and_turned(cx: &mut TestAppContext) {
+    cx.update(bobr_ui::init);
+    let mut view = None;
+    let window = cx.open_window(size(px(700.), px(500.)), |window, cx| {
+        let text = b"{\"a\":1}";
+        let viewer = cx.new(|cx| ValueViewer::new(draft(text, Format::Json, false), window, cx));
+        view = Some(viewer.clone());
+        gpui_kit::base::Root::new(viewer, window, cx)
+    });
+    let window = window.into();
+    let view = view.unwrap();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |viewer, cx| {
+            viewer.set_mode(Mode::Hex, window, cx);
+            viewer.go_to("0x3", cx);
+            assert_eq!(viewer.hex.cursor, 3);
+            viewer.go_to("99", cx);
+            assert_eq!(viewer.hex.cursor, 3);
+            assert!(!viewer.message.is_empty());
+
+            viewer.set_mode(Mode::Text, window, cx);
+            viewer.format_value(window, cx);
+            assert!(viewer.draft.is_changed());
+            assert!(viewer.draft.text().is_some_and(|t| t.contains('\n')));
+
+            viewer.show(draft(PNG, Format::Plain, true), window, cx);
+            viewer.rotate(cx);
+            assert_eq!(viewer.turns, 1);
+            assert_eq!(viewer.draft.bytes(), PNG);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let value = draft(PNG, Format::Plain, true);
+    let path = bobr_ui::viewers::temporary_file(&value).unwrap();
+    assert_eq!(path.extension().unwrap(), "png");
+    assert_eq!(std::fs::read(&path).unwrap(), PNG);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}

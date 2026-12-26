@@ -265,6 +265,24 @@ impl Grid {
         first
     }
 
+    /// Puts a new random UUID into every selected cell which can take one.
+    pub fn generate_uuid(&mut self) {
+        let values: Vec<(RowId, usize, Value)> = self
+            .selected_cells()
+            .into_iter()
+            .filter_map(|(row, column)| {
+                let new = uuid::Uuid::new_v4();
+                let value = match self.types.get(column)?.as_str() {
+                    "uuid" => Value::Uuid(new.as_u128()),
+                    "text" | "varchar" | "bpchar" => Value::Text(new.to_string()),
+                    _ => return None,
+                };
+                Some((row, column, value))
+            })
+            .collect();
+        self.set_values(values);
+    }
+
     /// Puts into every selected cell the default of its type, as CE does: false, zero, an empty
     /// text or the current time. It is not the default of the column in the database.
     pub fn set_default(&mut self) {

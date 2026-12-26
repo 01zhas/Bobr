@@ -64,14 +64,18 @@ pub struct ValueViewer {
     hex_scroll: UniformListScrollHandle,
     hex_focus: FocusHandle,
     search: Entity<InputState>,
+    /// The offset to go to in the grid of bytes.
+    goto: Entity<InputState>,
     tree: Entity<TreeState>,
     picture: Result<Picture, Refusal>,
     image: Option<Arc<Image>>,
     /// `None` fits the image to the panel.
     pub zoom: Option<f32>,
+    /// Quarter turns of the shown image; the value stays as it is.
+    pub turns: u8,
     /// Why the last action did nothing.
     pub message: String,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 fn language(format: Format) -> &'static str {
@@ -91,6 +95,19 @@ fn gpui_format(format: image::ImageFormat) -> Option<ImageFormat> {
         image::ImageFormat::WebP => Some(ImageFormat::Webp),
         _ => None,
     }
+}
+
+/// The image turned by quarters to the right, as PNG.
+fn turned(bytes: &[u8], turns: u8) -> Option<Vec<u8>> {
+    let image = image::load_from_memory(bytes).ok()?;
+    let image = match turns {
+        1 => image.rotate90(),
+        2 => image.rotate180(),
+        _ => image.rotate270(),
+    };
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
 }
 
 fn items(nodes: &[markup::Node], path: &str) -> Vec<TreeItem> {
@@ -116,6 +133,7 @@ impl ValueViewer {
                 .soft_wrap(true)
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("viewer.find")));
+        let goto = cx.new(|cx| InputState::new(window, cx).placeholder(tr("viewer.goto")));
         let subscriptions = [
             cx.subscribe(&editor, |this, editor, event, cx| {
                 if matches!(event, InputEvent::Change) && !this.formatted {
@@ -133,6 +151,12 @@ impl ValueViewer {
                     this.find(cx);
                 }
             }),
+            cx.subscribe(&goto, |this, goto, event, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let typed = goto.read(cx).value();
+                    this.go_to(&typed, cx);
+                }
+            }),
         ];
         let mut viewer = Self {
             draft: Draft::new(None, Format::Plain, false),
@@ -144,10 +168,12 @@ impl ValueViewer {
             hex_scroll: UniformListScrollHandle::new(),
             hex_focus: cx.focus_handle(),
             search,
+            goto,
             tree: cx.new(|cx| TreeState::new(cx)),
             picture: Err(Refusal::NotAnImage),
             image: None,
             zoom: None,
+            turns: 0,
             message: String::new(),
             _subscriptions: subscriptions,
         };
@@ -160,6 +186,7 @@ impl ValueViewer {
         self.draft = draft;
         self.formatted = false;
         self.zoom = None;
+        self.turns = 0;
         self.editor.update(cx, |editor, cx| {
             editor.set_highlighter(language(self.draft.format), cx);
         });
@@ -181,7 +208,12 @@ impl ValueViewer {
             .as_ref()
             .ok()
             .and_then(|p| gpui_format(p.format))
-            .map(|format| Arc::new(Image::from_bytes(format, self.draft.bytes().to_vec())));
+            .map(|format| (format, self.draft.bytes().to_vec()))
+            .and_then(|(format, bytes)| match self.turns {
+                0 => Some((format, bytes)),
+                turns => Some((ImageFormat::Png, turned(&bytes, turns)?)),
+            })
+            .map(|(format, bytes)| Arc::new(Image::from_bytes(format, bytes)));
     }
 
     /// Every tab reads the value anew, so that a change made in one is seen in the others.
@@ -290,6 +322,54 @@ impl ValueViewer {
             });
         })
         .detach();
+    }
+
+    /// Moves the cursor of the bytes to an offset, written in decimal or as `0x1f`.
+    pub fn go_to(&mut self, typed: &str, cx: &mut Context<Self>) {
+        let typed = typed.trim();
+        let offset = match typed
+            .strip_prefix("0x")
+            .or_else(|| typed.strip_prefix("0X"))
+        {
+            Some(digits) => usize::from_str_radix(digits, 16),
+            None => typed.parse(),
+        };
+        match offset {
+            Ok(offset) if offset < self.hex.bytes.len() => {
+                self.message.clear();
+                self.hex.go(offset, false);
+                self.scroll_to_cursor();
+            }
+            _ => self.message = tr("viewer.no_offset"),
+        }
+        cx.notify();
+    }
+
+    /// Makes the indented text the value, as "Format" of the JSON and XML editors does.
+    pub fn format_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.indented() {
+            Ok(indented) => self.replace(indented.into_bytes(), window, cx),
+            Err(message) => {
+                self.message = message;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Turns the shown image a quarter to the right.
+    pub fn rotate(&mut self, cx: &mut Context<Self>) {
+        self.turns = (self.turns + 1) % 4;
+        self.check_picture();
+        cx.notify();
+    }
+
+    /// Writes the value to a file of its own and lets the system open it.
+    fn open_in_application(&mut self, cx: &mut Context<Self>) {
+        match super::temporary_file(&self.draft) {
+            Ok(path) => cx.open_with_system(&path),
+            Err(error) => self.message = error.to_string(),
+        }
+        cx.notify();
     }
 
     /// Puts the keyboard into the grid of bytes.
@@ -444,7 +524,12 @@ impl ValueViewer {
                 v_flex()
                     .size_full()
                     .gap_1()
-                    .child(Input::new(&self.search))
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(div().flex_1().child(Input::new(&self.search)))
+                            .child(div().w(px(110.)).child(Input::new(&self.goto))),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -498,7 +583,10 @@ impl ValueViewer {
             }
             _ => return div().p_2().child(tr("viewer.no_image")).into_any_element(),
         };
-        let (width, height) = (picture.width as f32, picture.height as f32);
+        let (mut width, mut height) = (picture.width as f32, picture.height as f32);
+        if self.turns % 2 == 1 {
+            std::mem::swap(&mut width, &mut height);
+        }
         let zoom = |label: &'static str, value: Option<f32>, cx: &mut Context<Self>| {
             Button::new(label)
                 .label(label)
@@ -520,7 +608,13 @@ impl ValueViewer {
                     .child(zoom("↔", None, cx))
                     .child(zoom("50%", Some(0.5), cx))
                     .child(zoom("100%", Some(1.), cx))
-                    .child(zoom("200%", Some(2.), cx)),
+                    .child(zoom("200%", Some(2.), cx))
+                    .child(
+                        Button::new("rotate")
+                            .label("⟳")
+                            .tooltip(tr("viewer.rotate"))
+                            .on_click(cx.listener(|this, _, _, cx| this.rotate(cx))),
+                    ),
             )
             .child(match self.zoom {
                 Some(zoom) => holder
@@ -610,6 +704,20 @@ impl Render for ValueViewer {
                             .label(tr("viewer.import"))
                             .disabled(!self.draft.editable())
                             .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
+                    )
+                    .child(
+                        Button::new("format")
+                            .label(tr("viewer.format"))
+                            .disabled(!structured || !self.draft.editable() || self.draft.truncated)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.format_value(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("open")
+                            .label(tr("viewer.open"))
+                            .disabled(self.draft.is_null() || self.draft.truncated)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_in_application(cx))),
                     )
                     .child(
                         Button::new("export")

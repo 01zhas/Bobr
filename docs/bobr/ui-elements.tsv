@@ -29,7 +29,7 @@ place	element	name	state	ui_issue	function_issue	note
 Меню «Правка»	org.eclipse.ui.edit.selectAll	Select All	не так	BOBR-274		функция есть, но не на этом месте
 Меню «Правка»	org.eclipse.ui.edit.undo	Undo	не так	BOBR-274		функция есть, но не на этом месте
 Меню «Правка»	org.jkiss.dbeaver.core.edit.copy.special	Advanced Copy	не так	BOBR-274		функция есть в таблице результата (Ctrl+Shift+C), но не на этом месте
-Меню «Правка»	org.jkiss.dbeaver.core.generate.uuid	Generate UUID	нет	BOBR-274	BOBR-254	
+Меню «Правка»	org.jkiss.dbeaver.core.generate.uuid	Generate UUID	не так	BOBR-274		функция есть в меню таблицы результата, но не на этом месте
 Меню «Правка»	org.jkiss.dbeaver.core.navigator.bookmark.add	Add Bookmark	нет	BOBR-274	BOBR-257	
 Меню «Правка»	org.jkiss.dbeaver.core.resultset.applyChanges	Apply changes	не так	BOBR-274		функция есть, но не на этом месте
 Меню «Правка»	org.jkiss.dbeaver.core.resultset.generateScript	Generate script	нет	BOBR-274	BOBR-280	

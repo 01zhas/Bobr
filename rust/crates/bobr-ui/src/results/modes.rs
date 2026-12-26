@@ -473,7 +473,7 @@ pub(super) fn menu(
         ("results.fit_screen", || Box::new(grid::FitScreen)),
         ("results.copy_names", || Box::new(grid::CopyColumnNames)),
     ];
-    const ROWS: [Entry; 8] = [
+    const ROWS: [Entry; 9] = [
         ("results.select_row", || Box::new(grid::SelectRows)),
         ("results.add_before", || Box::new(grid::AddRowBefore)),
         ("results.duplicate_before", || {
@@ -483,6 +483,7 @@ pub(super) fn menu(
         ("results.copy_below", || Box::new(grid::CopyFromBelow)),
         ("results.paste", || Box::new(grid::Paste)),
         ("results.set_default", || Box::new(grid::SetDefault)),
+        ("results.generate_uuid", || Box::new(grid::GenerateUuid)),
         ("results.copy_numbers", || Box::new(grid::CopyRowNumbers)),
     ];
     let Some(grid) = view.upgrade().and_then(|view| view.read(cx).grid.clone()) else {
