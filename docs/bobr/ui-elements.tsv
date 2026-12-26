@@ -363,7 +363,7 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Результат: контекстное меню	code:edit	Подменю «Правка»	не так	BOBR-276		значение по умолчанию есть; меню другого вида
 Результат: контекстное меню	code:panels	Подменю «Панели»	нет	BOBR-276		
 Результат: контекстное меню	code:view-format	Подменю «Вид/Формат»	не так	BOBR-276		есть «Преобразовать» и цвета другими пунктами
-Результат: контекстное меню	code:hints	Подменю «Подсказки»	нет	BOBR-276	BOBR-254	
+Результат: контекстное меню	code:hints	Подменю «Подсказки»	нет	BOBR-276	BOBR-288	
 Результат: контекстное меню	code:virtual	Подменю «Логическая структура»	не так	BOBR-276	BOBR-210	есть только свой ключ строк
 Результат: контекстное меню	code:layout	Подменю «Расположение»	не так	BOBR-276	BOBR-280	нет масштаба таблицы
 Результат: контекстное меню	code:open-with	Подменю «Открыть в»	есть	BOBR-276	BOBR-263	
@@ -493,7 +493,7 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Окно подключения	code:transactions	Транзакции	нет	BOBR-279	BOBR-258	
 Окно подключения	code:metadata	Метаданные	нет	BOBR-279	BOBR-258	
 Окно подключения	code:errors	Ошибки и тайм-ауты	нет	BOBR-279	BOBR-258	
-Окно подключения	code:data-editor	Редактор данных и форматы	нет	BOBR-279	BOBR-254	
+Окно подключения	code:data-editor	Редактор данных и форматы	нет	BOBR-279	BOBR-288	
 Окно подключения	code:sql-editor	SQL-редактор	нет	BOBR-279	BOBR-252	
 Окно подключения	code:driver-choice	Выбор базы: значки, поиск, группы	не так	BOBR-279		сразу форма PostgreSQL
 Окно подключения	code:test	Проверить соединение	есть			
@@ -514,18 +514,18 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Настройки	org.jkiss.dbeaver.preferences.main	User Interface	не так	BOBR-279		часть параметров есть в группах Bobr
 Настройки	org.jkiss.dbeaver.preferences.main.confirmations	Confirmations	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.main.connections	Connections	нет	BOBR-279	BOBR-258	
-Настройки	org.jkiss.dbeaver.preferences.main.dataformat	Data Formats	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
-Настройки	org.jkiss.dbeaver.preferences.main.dataviewer	Dictionaries	нет	BOBR-279	BOBR-254	
+Настройки	org.jkiss.dbeaver.preferences.main.dataformat	Data Formats	не так	BOBR-279	BOBR-288	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.dataviewer	Dictionaries	нет	BOBR-279	BOBR-288	
 Настройки	org.jkiss.dbeaver.preferences.main.errorHandle	Errors and Timeouts	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.main.errorLogs	Error Logs	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.main.meta	Metadata	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.main.misc	Miscellaneous	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.main.notifications	Notifications	нет	BOBR-279	BOBR-258	
-Настройки	org.jkiss.dbeaver.preferences.main.resultset	Data Editor	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
-Настройки	org.jkiss.dbeaver.preferences.main.resultset.editors	Binary Editor	нет	BOBR-279	BOBR-254	
-Настройки	org.jkiss.dbeaver.preferences.main.resultset.grid	Grid	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
-Настройки	org.jkiss.dbeaver.preferences.main.resultset.plain.text	Plain text	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
-Настройки	org.jkiss.dbeaver.preferences.main.resultset.presentation	Appearance	не так	BOBR-279	BOBR-254	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.resultset	Data Editor	не так	BOBR-279	BOBR-288	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.editors	Binary Editor	нет	BOBR-279	BOBR-288	
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.grid	Grid	не так	BOBR-279	BOBR-288	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.plain.text	Plain text	не так	BOBR-279	BOBR-288	часть параметров есть в группах Bobr
+Настройки	org.jkiss.dbeaver.preferences.main.resultset.presentation	Appearance	не так	BOBR-279	BOBR-288	часть параметров есть в группах Bobr
 Настройки	org.jkiss.dbeaver.preferences.main.sql.codeeditor	Code Editor	нет	BOBR-279	BOBR-252	
 Настройки	org.jkiss.dbeaver.preferences.main.sql.completion	Code Completion	не так	BOBR-279	BOBR-252	часть параметров есть в группах Bobr
 Настройки	org.jkiss.dbeaver.preferences.main.sql.format	Formatting	не так	BOBR-279	BOBR-252	часть параметров есть в группах Bobr
@@ -541,5 +541,5 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Настройки	org.jkiss.dbeaver.preferences.network.expert	Expert Settings	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.postgresql.general	PostgreSQL	не так	BOBR-279		параметры есть отдельной группой
 Настройки	org.jkiss.dbeaver.preferences.productConfiguration	Product Configuration	нет	BOBR-279	BOBR-258	
-Настройки	org.jkiss.dbeaver.ui.editors.binary.pref.HexPreferencesPage	HEX Editor	нет	BOBR-279	BOBR-254	
+Настройки	org.jkiss.dbeaver.ui.editors.binary.pref.HexPreferencesPage	HEX Editor	нет	BOBR-279	BOBR-288	
 Окно «Новая версия»: меню	org.jkiss.dbeaver.ui.versionUpdate.releaseNotes	Release notes	нет	BOBR-274	BOBR-258	
