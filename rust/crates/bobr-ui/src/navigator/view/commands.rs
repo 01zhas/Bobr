@@ -256,8 +256,10 @@ impl TreePanel {
             window.push_notification(tr("navigator.file_not_connected"), cx);
             return;
         };
-        let mut file = data(cx).root().join("workspace/projects").join(&project);
-        file.extend(path.split('/'));
+        let file = match data(cx).store.path(&project, &path) {
+            Ok(file) => file,
+            Err(error) => return self.log(Err(error.to_string()), cx),
+        };
         let request = Request::Tool {
             project,
             id,

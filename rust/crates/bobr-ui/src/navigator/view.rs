@@ -38,11 +38,11 @@ use super::{
     DisconnectRow, EditConnection, ExpandAll, ExpandRow, ExportRows, FilterAll, FilterConnections,
     FilterContainers, FilterNames, FilterObjects, GenerateCall, GenerateCheck, GenerateDdl,
     GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect,
-    GenerateUpdate, HideSelected, ImportRows, IndexFromColumns, LoadFiles, MoveRow, NewFile,
-    NewFolder, NewObject, NewProject, OpenProperties, OpenRow, PasteRows, RefreshRow, RenameRow,
-    RestoreDatabase, RevealFile, RunNative, SaveFileAs, SearchObjects, SelectDown, SelectUp,
-    SetActiveProject, ShowDashboard, ShowDiagram, ShowDiagrams, ShowSelected, ShowSessions,
-    ShowTasks, ShowTools, SimpleView, ToggleConnected, ToggleFavorite, ToggleFilter,
+    GenerateUpdate, HideSelected, ImportRows, IndexFromColumns, LinkFile, LinkFolder, LoadFiles,
+    MoveRow, NewFile, NewFolder, NewObject, NewProject, OpenProperties, OpenRow, PasteRows,
+    RefreshRow, RenameRow, RestoreDatabase, RevealFile, RunNative, SaveFileAs, SearchObjects,
+    SelectDown, SelectUp, SetActiveProject, ShowDashboard, ShowDiagram, ShowDiagrams, ShowSelected,
+    ShowSessions, ShowTasks, ShowTools, SimpleView, ToggleConnected, ToggleFavorite, ToggleFilter,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -957,9 +957,14 @@ impl TreePanel {
     }
 
     /// The files which deleting the selection takes, for the preview.
-    pub fn delete_preview(&self) -> Vec<String> {
+    pub fn delete_preview(&self, cx: &App) -> Vec<String> {
         let mut preview = Vec::new();
         for (project, path) in self.tree.selected_files() {
+            let linked = data(cx).store.linked(&project).unwrap_or_default();
+            if linked.contains_key(&path) {
+                preview.push(format!("{project}/{path} ({})", tr("navigator.link_only")));
+                continue;
+            }
             let folder = format!("{path}/");
             let inside: Vec<String> = self
                 .snapshot
@@ -1058,7 +1063,7 @@ impl TreePanel {
         if self.tree.selected_files().is_empty() {
             return;
         }
-        let preview = self.delete_preview();
+        let preview = self.delete_preview(cx);
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let this = this.clone();
@@ -1414,6 +1419,8 @@ fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -
         .submenu(tr("navigator.files"), window, cx, |menu, _, _| {
             menu.menu(tr("navigator.new_file"), Box::new(NewFile))
                 .menu(tr("navigator.load_files"), Box::new(LoadFiles))
+                .menu(tr("navigator.link_file"), Box::new(LinkFile))
+                .menu(tr("navigator.link_folder"), Box::new(LinkFolder))
                 .menu(tr("navigator.save_copy"), Box::new(SaveFileAs))
                 .menu(tr("navigator.bind"), Box::new(BindConnection))
                 .menu(tr("navigator.reveal"), Box::new(RevealFile))
@@ -1637,6 +1644,12 @@ impl Render for TreePanel {
                 cx.listener(|this, _: &FilterNames, _, cx| {
                     this.set_filtered(Filtered::Objects, cx)
                 }),
+            )
+            .on_action(
+                cx.listener(|this, _: &LinkFile, window, cx| this.ask_link(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &LinkFolder, window, cx| this.ask_link(true, window, cx)),
             )
             .on_action(cx.listener(|this, _: &ToggleConnected, _, cx| this.toggle_connected(cx)))
             .on_action(cx.listener(|this, _: &ToggleFilter, _, cx| this.toggle_filter(cx)))

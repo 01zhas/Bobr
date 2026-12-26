@@ -55,6 +55,8 @@ actions!(
         GenerateCheck,
         GenerateDdl,
         NewProject,
+        LinkFile,
+        LinkFolder,
         ToggleConnected,
         ToggleFilter,
         ExpandAll,

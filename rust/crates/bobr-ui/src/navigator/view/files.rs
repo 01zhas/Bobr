@@ -142,6 +142,46 @@ impl TreePanel {
         }
     }
 
+    /// Shows a file or folder from elsewhere in a folder of a project, without copying it.
+    pub fn link_resource(
+        &mut self,
+        project: &str,
+        folder: &str,
+        target: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = target.file_name().and_then(|name| name.to_str()) else {
+            return;
+        };
+        let result = data(cx)
+            .store
+            .link_resource(project, &join(folder, name), target);
+        self.report(result, cx);
+    }
+
+    pub(super) fn ask_link(&mut self, folders: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((project, folder)) = self.scripts_at_cursor(cx) else {
+            return;
+        };
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: !folders,
+            directories: folders,
+            multiple: true,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            _ = this.update(cx, |this, cx| {
+                for path in &paths {
+                    this.link_resource(&project, &folder, path, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Writes a copy of the file under the cursor to `target`.
     pub fn save_copy(&mut self, project: &str, path: &str, target: &Path, cx: &mut Context<Self>) {
         let result = data(cx)
@@ -234,8 +274,14 @@ impl TreePanel {
             Some(Node::Dir { project, path } | Node::File { project, path }) => (project, &**path),
             _ => return,
         };
-        let mut target = data(cx).root().join("workspace/projects").join(project);
-        target.extend(path.split('/').filter(|part| !part.is_empty()));
+        let target = match path {
+            "" => Ok(data(cx).root().join("workspace/projects").join(project)),
+            path => data(cx).store.path(project, path),
+        };
+        let target = match target {
+            Ok(target) => target,
+            Err(error) => return self.report(Err(error), cx),
+        };
         // The fixed top folders are shown before anything is saved in them
         if target.exists() {
             cx.reveal_path(&target);

@@ -213,6 +213,15 @@ impl Data {
             "",
             &mut found,
         );
+        for (path, target) in self.store.linked(project).unwrap_or_default() {
+            if target.is_dir() {
+                walk(&target, &format!("{path}/"), &mut found);
+                found.1.push(path);
+            } else {
+                // A file which is gone stays listed, and says so when it is opened
+                found.0.push(path);
+            }
+        }
         found.0.sort();
         found.1.sort();
         found

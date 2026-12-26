@@ -8,6 +8,7 @@
 //! trash/              deleted scripts
 //! ```
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -75,7 +76,62 @@ impl Store {
     }
 
     fn file(&self, area: &str, project: &str, path: &str) -> Result<PathBuf> {
-        Workspace::script(&inside(&self.root, area)?, project, path)
+        let own = Workspace::script(&inside(&self.root, area)?, project, path)?;
+        if area != "projects" {
+            return Ok(own);
+        }
+        let links = self.linked(project)?;
+        let through = links.iter().find_map(|(link, target)| {
+            let rest = path.strip_prefix(link.as_str())?;
+            match rest.strip_prefix('/') {
+                Some(rest) => Some(inside(target, rest)),
+                None => rest.is_empty().then(|| Ok(target.clone())),
+            }
+        });
+        through.unwrap_or(Ok(own))
+    }
+
+    /// Where a file or folder of a project lies on disk, also behind a link.
+    pub fn path(&self, project: &str, path: &str) -> Result<PathBuf> {
+        self.file("projects", project, path)
+    }
+
+    /// The files and folders from elsewhere which a project shows, by their path in it.
+    pub fn linked(&self, project: &str) -> Result<BTreeMap<String, PathBuf>> {
+        let state = self.state()?;
+        let links = state["projects"][project]["linked"].as_object();
+        Ok(links
+            .into_iter()
+            .flatten()
+            .filter_map(|(path, target)| Some((path.clone(), PathBuf::from(target.as_str()?))))
+            .collect())
+    }
+
+    /// Shows the file or folder `target` as `path` of a project, without copying it.
+    pub fn link_resource(&self, project: &str, path: &str, target: &Path) -> Result<()> {
+        let target = fs::canonicalize(target).map_err(|error| io(target, error))?;
+        let text = target
+            .to_str()
+            .ok_or_else(|| Error::Unsafe(path.to_owned()))?;
+        let under = |link: &String| {
+            let rest = path.strip_prefix(link.as_str());
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        if self.linked(project)?.keys().any(under) || self.path(project, path)?.exists() {
+            return Err(Error::Exists(path.to_owned()));
+        }
+        self.edit_projects(|projects| {
+            member(&mut projects[project], "linked").insert(path.to_owned(), text.into());
+        })
+    }
+
+    /// The link which `path` lies inside of, the link itself not counted.
+    fn link_above(&self, project: &str, path: &str) -> Result<Option<String>> {
+        let links = self.linked(project)?;
+        Ok(links.into_keys().find(|link| {
+            let rest = path.strip_prefix(link.as_str());
+            rest.is_some_and(|rest| rest.starts_with('/'))
+        }))
     }
 
     /// Copies what [`legacy::read`] finds. Running it again adds what is new and never replaces
@@ -283,24 +339,35 @@ impl Store {
     /// Renames or moves a script or a folder within a project. The connection links and tabs
     /// follow it.
     pub fn rename(&self, project: &str, from: &str, to: &str) -> Result<()> {
+        let is_link = self.linked(project)?.contains_key(from);
+        // What lies behind a link stays behind it
+        let above = match is_link {
+            true => None,
+            false => self.link_above(project, from)?,
+        };
+        if self.link_above(project, to)? != above {
+            return Err(Error::Unsafe(to.to_owned()));
+        }
         let source = self.file("projects", project, from)?;
         let target = self.file("projects", project, to)?;
-        if !source.exists() {
+        if !is_link && !source.exists() {
             return Err(Error::Missing(from.to_owned()));
         }
         if target.exists() {
             return Err(Error::Exists(to.to_owned()));
         }
         let mut state = self.state()?;
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|error| io(parent, error))?;
+        if !is_link {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|error| io(parent, error))?;
+            }
+            fs::rename(&source, &target).map_err(|error| io(&source, error))?;
         }
-        fs::rename(&source, &target).map_err(|error| io(&source, error))?;
         let moved = |path: &str| {
             let rest = path.strip_prefix(from)?;
             (rest.is_empty() || rest.starts_with('/')).then(|| format!("{to}{rest}"))
         };
-        for key in ["links", "imported"] {
+        for key in ["links", "imported", "linked"] {
             let map = member(&mut state["projects"][project], key);
             let old: Vec<String> = map.keys().filter(|p| moved(p).is_some()).cloned().collect();
             for path in old {
@@ -328,6 +395,15 @@ impl Store {
     pub fn delete(&self, project: &str, path: &str, confirmed: bool) -> Result<()> {
         if !confirmed {
             return Err(Error::Unconfirmed(path.to_owned()));
+        }
+        // Deleting a link removes only the link; nothing behind a link is deleted from here
+        if self.linked(project)?.contains_key(path) {
+            return self.edit_projects(|projects| {
+                member(&mut projects[project], "linked").remove(path);
+            });
+        }
+        if self.link_above(project, path)?.is_some() {
+            return Err(Error::Unsafe(path.to_owned()));
         }
         let source = self.file("projects", project, path)?;
         let trash = self.file("trash", project, path)?;

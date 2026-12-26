@@ -382,7 +382,7 @@ fn files_open_move_and_delete_with_their_editors(cx: &mut TestAppContext) {
         gpui_kit::Focusable::focus_handle(panel, cx).focus(window, cx);
     });
     assert_eq!(
-        cx.update(|cx| tree.read(cx).delete_preview()),
+        cx.update(|cx| tree.read(cx).delete_preview(cx)),
         ["General/Scripts/old/a.sql"]
     );
     press(cx, window, "delete");
@@ -796,5 +796,48 @@ fn preferences_toggles_and_paste_change_the_tree(cx: &mut TestAppContext) {
     let rows = shown(cx, window, &files);
     assert!(rows.contains(&"    report 2.sql".to_owned()), "{rows:?}");
     assert!(rows.contains(&"      a.sql".to_owned()), "{rows:?}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui_kit::test]
+fn linked_files_are_read_in_place_and_only_the_link_is_deleted(cx: &mut TestAppContext) {
+    let (root, window, _, _) = start(cx, "linked");
+    let tree = panel(cx, View::Files);
+    let outside = root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("far.sql"), "select 5").unwrap();
+    let link = Node::Dir {
+        project: "General".into(),
+        path: "Scripts/outside".into(),
+    };
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.link_resource("General", "Scripts", &outside, cx);
+        panel.expand_all(cx);
+    });
+    let rows = shown(cx, window, &tree);
+    assert!(rows.contains(&"      far.sql".to_owned()), "{rows:?}");
+    let store = Data::open(root.join("data")).unwrap().store;
+    let (content, _) = store
+        .read_script("General", "Scripts/outside/far.sql")
+        .unwrap();
+    assert_eq!(content, b"select 5");
+    // Nothing behind the link is deleted from the tree
+    assert!(
+        store
+            .delete("General", "Scripts/outside/far.sql", true)
+            .is_err()
+    );
+
+    update(cx, window, &tree, |panel, _, cx| {
+        panel.reveal(link, cx);
+        assert_eq!(
+            panel.delete_preview(cx),
+            ["General/Scripts/outside (only the link is removed)"]
+        );
+        panel.delete_selected(cx);
+    });
+    assert!(outside.join("far.sql").exists());
+    let rows = shown(cx, window, &tree);
+    assert!(!rows.iter().any(|row| row.contains("outside")), "{rows:?}");
     fs::remove_dir_all(root).unwrap();
 }

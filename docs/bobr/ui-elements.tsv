@@ -211,7 +211,7 @@ place	element	name	state	ui_issue	function_issue	note
 Навигатор: меню вида	org.eclipse.ui.navigate.collapseAll	Collapse All	не так	BOBR-277		функция есть, но не на этом месте
 Навигатор: меню вида	org.jkiss.dbeaver.core.driver.manager	Driver Manager	не так	BOBR-277		функция есть, но не на этом месте
 Навигатор: меню вида	org.jkiss.dbeaver.core.navigator.linkeditor	Link with editor	не так	BOBR-277		функция есть, но не на этом месте
-Навигатор: меню вида	org.jkiss.dbeaver.core.navigator.preferences	Preferences	нет	BOBR-277	BOBR-255	
+Навигатор: меню вида	org.jkiss.dbeaver.core.navigator.preferences	Preferences	нет	BOBR-277		настройки навигатора есть, пункта на этом месте нет
 Навигатор: меню вида	org.jkiss.dbeaver.core.new.connection	New Database Connection	не так	BOBR-277		функция есть, но не на этом месте
 Навигатор: меню вида	org.jkiss.dbeaver.core.new.folder	New Folder	не так	BOBR-277		функция есть, но не на этом месте
 Навигатор: меню вида	org.jkiss.dbeaver.core.project.refresh	Refresh Projects	не так	BOBR-277		функция есть, но не на этом месте
@@ -270,7 +270,7 @@ place	element	name	state	ui_issue	function_issue	note
 Дерево: контекстное меню > Tools	dynamic:org.jkiss.dbeaver.core.menu.tools	Tools	не так	BOBR-277		функция есть, но не на этом месте
 Проекты: меню вида	org.eclipse.ui.navigate.collapseAll	Collapse All	не так	BOBR-277		функция есть, но не на этом месте
 Проекты: меню вида	org.jkiss.dbeaver.core.navigator.linkeditor	Link with editor	не так	BOBR-277		функция есть, но не на этом месте
-Проекты: меню вида	org.jkiss.dbeaver.core.navigator.preferences	Preferences	нет	BOBR-277	BOBR-255	
+Проекты: меню вида	org.jkiss.dbeaver.core.navigator.preferences	Preferences	нет	BOBR-277		настройки навигатора есть, пункта на этом месте нет
 Проекты: меню вида	org.jkiss.dbeaver.core.project.create	Create Project	не так	BOBR-277		функция есть, но не на этом месте
 Проекты: меню вида	org.jkiss.dbeaver.core.project.refresh	Refresh Projects	не так	BOBR-277		функция есть, но не на этом месте
 Проекты: меню вида	org.jkiss.dbeaver.git.commands.projectFromGit	Create project from Git	не так	BOBR-277		функция есть, но не на этом месте
@@ -537,7 +537,7 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Настройки	org.jkiss.dbeaver.preferences.main.toolbar.customization	Toolbar Customization	нет	BOBR-279	BOBR-280	
 Настройки	org.jkiss.dbeaver.preferences.main.transactions	Transactions	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.misc.qm	Query Manager	нет	BOBR-279	BOBR-257	
-Настройки	org.jkiss.dbeaver.preferences.navigator	Navigator	нет	BOBR-279	BOBR-255	
+Настройки	org.jkiss.dbeaver.preferences.navigator	Navigator	не так	BOBR-279		настройки есть, страница не повторяет DBeaver; недостающие настройки в BOBR-285
 Настройки	org.jkiss.dbeaver.preferences.network.expert	Expert Settings	нет	BOBR-279	BOBR-258	
 Настройки	org.jkiss.dbeaver.preferences.postgresql.general	PostgreSQL	не так	BOBR-279		параметры есть отдельной группой
 Настройки	org.jkiss.dbeaver.preferences.productConfiguration	Product Configuration	нет	BOBR-279	BOBR-258	
