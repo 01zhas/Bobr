@@ -76,7 +76,7 @@ place	element	name	state	ui_issue	function_issue	note
 Меню «База данных»	org.jkiss.dbeaver.core.invalidate	Invalidate/Reconnect	есть			
 Меню «База данных»	org.jkiss.dbeaver.core.migrate.connection	Change Connection(s) Driver	нет	BOBR-274	BOBR-259	
 Меню «База данных»	org.jkiss.dbeaver.core.new.connection	New Database Connection	есть			
-Меню «База данных»	org.jkiss.dbeaver.core.new.connection.from.url	New Connection from JDBC URL	нет	BOBR-274	BOBR-259	
+Меню «База данных»	org.jkiss.dbeaver.core.new.connection.from.url	New Connection from JDBC URL	есть	BOBR-274		
 Меню «База данных»	org.jkiss.dbeaver.core.rollback	Rollback	есть			
 Меню «База данных»	org.jkiss.dbeaver.core.txn.log	Transaction log	есть			
 Меню «База данных»	org.jkiss.dbeaver.core.txn.pending	Pending transactions	нет	BOBR-274	BOBR-257	
@@ -189,7 +189,7 @@ place	element	name	state	ui_issue	function_issue	note
 Панель инструментов: список SQL > Default command	org.jkiss.dbeaver.core.sql.editor.open.default	Default open command	нет	BOBR-274	BOBR-252	
 Панель инструментов: список «Новое соединение»	dynamic:org.jkiss.dbeaver.core.menu.newConnection.select	Recent drivers	не так	BOBR-274		функция есть, но не на этом месте
 Панель инструментов: список «Новое соединение»	org.jkiss.dbeaver.core.new.connection	New Database Connection	не так	BOBR-274		функция есть, но не на этом месте
-Панель инструментов: список «Новое соединение»	org.jkiss.dbeaver.core.new.connection.from.url	From JDBC URL ...	нет	BOBR-274	BOBR-259	
+Панель инструментов: список «Новое соединение»	org.jkiss.dbeaver.core.new.connection.from.url	From JDBC URL ...	есть	BOBR-274		
 Панель инструментов: список дашбордов	dynamic:org.jkiss.dbeaver.menu.dashboards.pulldown	Dashboards	не так	BOBR-274		функция есть, но не на этом месте
 Панель инструментов: список журнала транзакций	org.eclipse.ui.views.showView	Query Manager	нет	BOBR-274	BOBR-257	
 Панель инструментов: список журнала транзакций	org.jkiss.dbeaver.core.txn.log	Transaction log	не так	BOBR-274		функция есть, но не на этом месте

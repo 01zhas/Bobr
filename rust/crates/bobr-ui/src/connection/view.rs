@@ -166,10 +166,21 @@ pub fn show(root: &Path, project: &str, id: Option<&str>, window: &mut Window, c
         let draft = saved.read(cx).draft(id, project)?;
         Ok((saved, draft))
     });
-    let (saved, draft) = match drafted {
-        Ok(drafted) => drafted,
-        Err(error) => return window.push_notification(error.to_string(), cx),
-    };
+    match drafted {
+        Ok((saved, draft)) => open(root, saved, draft, window, cx),
+        Err(error) => window.push_notification(error.to_string(), cx),
+    }
+}
+
+/// Opens the wizard with a draft which is filled already.
+pub(super) fn open(
+    root: &Path,
+    saved: Entity<Saved>,
+    draft: Draft,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title_id = draft.id.clone();
     let java = Java::from_environment(root);
     saved.update(cx, |saved, _| saved.read_drivers(&java.drivers));
     let tester = tester(java.clone());
@@ -190,7 +201,7 @@ pub fn show(root: &Path, project: &str, id: Option<&str>, window: &mut Window, c
             window.refresh();
         })
         .detach();
-    let title = match id {
+    let title = match title_id {
         Some(_) => "navigator.edit_connection",
         None => "command.new_connection",
     };
@@ -231,7 +242,9 @@ impl Wizard {
                         } else {
                             String::new()
                         };
-                        Some(input("", true, hint))
+                        // a new connection may bring one from a typed address
+                        let typed = if draft.id.is_none() { value } else { "" };
+                        Some(input(typed, true, hint))
                     }
                     _ => Some(input(value, false, String::new())),
                 }

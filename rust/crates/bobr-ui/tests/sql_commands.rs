@@ -317,3 +317,21 @@ fn rows(cx: &mut TestAppContext, main: &Entity<MainWindow>) -> usize {
         grid.read(cx).state.read(cx).delegate().grid.rows()
     })
 }
+
+#[gpui_kit::test]
+fn an_address_leads_to_the_wizard(cx: &mut TestAppContext) {
+    let root = directory();
+    let (window, _main) = start(cx, &root);
+    dispatch(cx, window, layout::commands::NewConnectionFromUrl);
+    assert!(dialog(cx, window));
+    // Enter does nothing while no driver fits
+    confirm(cx, window);
+    assert!(dialog(cx, window));
+    cx.simulate_input(window, "jdbc:postgresql://db/shop");
+    confirm(cx, window);
+    assert!(dialog(cx, window), "the wizard is open");
+    cx.update_window(window, |_, window, cx| window.close_dialog(cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(!dialog(cx, window), "the address dialog is gone");
+}

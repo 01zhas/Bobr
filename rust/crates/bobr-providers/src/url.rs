@@ -50,6 +50,83 @@ pub(crate) fn expand(template: &str, values: &BTreeMap<&str, &str>) -> Result<St
     Ok(parts.remove(0).0)
 }
 
+/// One sequence of literals and parameters: a template with each optional part taken or not.
+#[derive(Clone)]
+enum Token<'a> {
+    Char(char),
+    Name(&'a str),
+}
+
+fn variants(template: &str) -> Vec<Vec<Token<'_>>> {
+    // The variants of each open part, the ones with more optional parts first.
+    let mut open: Vec<Vec<Vec<Token<'_>>>> = vec![vec![Vec::new()]];
+    let mut rest = template;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        let tokens = match c {
+            '[' => {
+                open.push(vec![Vec::new()]);
+                continue;
+            }
+            ']' if open.len() > 1 => {
+                let mut part = open.pop().expect("an open part");
+                part.push(Vec::new());
+                part
+            }
+            '{' => {
+                let (name, after) = rest.split_once('}').unwrap_or((rest, ""));
+                rest = after;
+                vec![vec![Token::Name(name)]]
+            }
+            c => vec![vec![Token::Char(c)]],
+        };
+        let last = open.last_mut().expect("the address");
+        *last = last
+            .iter()
+            .flat_map(|head| tokens.iter().map(|tail| [&head[..], &tail[..]].concat()))
+            .collect();
+    }
+    open.swap_remove(0)
+}
+
+/// What the address holds at the parameters of the tokens, `None` when it does not fit them.
+fn matches<'a>(tokens: &[Token<'a>], address: &str) -> Option<Vec<(&'a str, String)>> {
+    let Some((token, tokens)) = tokens.split_first() else {
+        return address.is_empty().then(Vec::new);
+    };
+    match *token {
+        Token::Char(c) => matches(tokens, address.strip_prefix(c)?),
+        Token::Name(name) => {
+            // the characters of `DatabaseURL.getPropertyRegex`; a path may hold any
+            let path = name == "folder" || name == "file";
+            let fits = |c: char| path || c.is_ascii_alphanumeric() || "_-.~".contains(c);
+            let longest = address.find(|c| !fits(c)).unwrap_or(address.len());
+            let ends = (1..=longest)
+                .rev()
+                .filter(|&end| address.is_char_boundary(end));
+            ends.into_iter().find_map(|end| {
+                let mut found = matches(tokens, &address[end..])?;
+                found.push((name, address[..end].to_owned()));
+                Some(found)
+            })
+        }
+    }
+}
+
+/// The parts of an address which was typed, by the template of a driver: the reverse of the
+/// expansion (`DatabaseURL.extractConfigurationFromUrl`). `None` when it is not of this form.
+pub fn recognize(template: &str, address: &str) -> Option<BTreeMap<String, String>> {
+    let found = variants(template)
+        .iter()
+        .find_map(|tokens| matches(tokens, address))?;
+    Some(
+        found
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +152,25 @@ mod tests {
             expand(nested, &values(&[("host", "h"), ("user", "u")])).unwrap(),
             "x://h;a=u"
         );
+    }
+
+    #[test]
+    fn reads_the_parts_of_a_typed_address() {
+        let parts = recognize(POSTGRESQL, "jdbc:postgresql://db-1.local:5433/app").unwrap();
+        assert_eq!(parts["host"], "db-1.local");
+        assert_eq!(parts["port"], "5433");
+        assert_eq!(parts["database"], "app");
+        let parts = recognize(POSTGRESQL, "jdbc:postgresql://db/").unwrap();
+        assert_eq!(parts.keys().collect::<Vec<_>>(), ["host"]);
+        for other in [
+            "jdbc:postgresql://db",
+            "jdbc:postgresql://user:p@db/app",
+            "jdbc:mysql://db/app",
+        ] {
+            assert!(recognize(POSTGRESQL, other).is_none(), "{other}");
+        }
+        let file = recognize("jdbc:sqlite:{file}", "jdbc:sqlite:/tmp/a b.db").unwrap();
+        assert_eq!(file["file"], "/tmp/a b.db");
     }
 
     #[test]

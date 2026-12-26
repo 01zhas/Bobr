@@ -149,7 +149,11 @@ pub(super) fn toolbar(
         .child(
             button("new-connection", ce("database"), "command.new_connection")
                 .dropdown_caret(true)
-                .dropdown_menu(|menu, _, _| menu.menu("PostgreSQL", Box::new(NewConnection))),
+                .dropdown_menu(|menu, _, _| {
+                    let from_url = tr("command.new_connection_from_url");
+                    menu.menu("PostgreSQL", Box::new(NewConnection))
+                        .menu(from_url, Box::new(NewConnectionFromUrl))
+                }),
         )
         .child(separator(cx))
         .child(command(

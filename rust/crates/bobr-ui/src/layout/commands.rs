@@ -32,6 +32,7 @@ actions!(
         CommandPalette,
         Quit,
         NewConnection,
+        NewConnectionFromUrl,
         ImportWorkspace,
         ExportData,
         ImportData,
@@ -211,6 +212,7 @@ fn catalog() -> [(&'static str, Vec<Option<Entry>>); 6] {
             "menu.database",
             vec![
                 entry("command.new_connection", NewConnection),
+                entry("command.new_connection_from_url", NewConnectionFromUrl),
                 entry("command.drivers", DriverManager),
                 entry("command.connect", Connect),
                 entry("command.reconnect", Reconnect),

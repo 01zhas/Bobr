@@ -28,7 +28,7 @@ use bobr_workspace::behavior::{Behavior, behavior, connection_types};
 
 use crate::connection::Profile as Target;
 use crate::connection::network::{Network, SOCKS, SSH};
-use bobr_providers::{DriverRegistry, Password};
+use bobr_providers::{Driver, DriverRegistry, Password, recognize};
 use bobr_workspace::Store;
 use bobr_workspace::filters::{self, ObjectFilter};
 use serde_json::{Map, Value, json};
@@ -106,6 +106,25 @@ fn handlers(values: &BTreeMap<String, String>) -> Value {
         handlers.insert(id.into(), handler.into());
     }
     handlers.into()
+}
+
+/// A name or value of the query of an address, with `%XX` and `+` as the driver reads them.
+fn decoded(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        rest = after;
+        let hex = after.get(..2).filter(|_| byte == b'%');
+        let code = hex.and_then(|hex| std::str::from_utf8(hex).ok());
+        match code.and_then(|code| u8::from_str_radix(code, 16).ok()) {
+            Some(code) => {
+                bytes.push(code);
+                rest = &after[2..];
+            }
+            None => bytes.push(if byte == b'+' { b' ' } else { byte }),
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The names and values of the driver properties which the user typed.
@@ -375,6 +394,47 @@ impl Saved {
             save_password: profile.saved_secrets().any(|name| name == PASSWORD),
             restricted: false,
         })
+    }
+
+    /// The drivers whose address template fits `url` (`NewConnectionFromUrlDialog`).
+    pub fn drivers_for(&self, url: &str) -> Vec<&Driver> {
+        let address = url.trim().split('?').next().unwrap_or_default();
+        let fits = |driver: &&Driver| recognize(&driver.url_template, address).is_some();
+        self.drivers.iter().filter(fits).collect()
+    }
+
+    /// The draft of a new connection of `driver` with what a JDBC address says. A password in
+    /// it is left in the draft only, which no file holds.
+    pub fn draft_from_url(&self, driver: &str, project: &str, url: &str) -> Result<Draft, Error> {
+        let driver = self.drivers.get(driver).ok_or_else(|| unknown("driver"))?;
+        let url = url.trim();
+        let (address, query) = url.split_once('?').unwrap_or((url, ""));
+        let mut parts =
+            recognize(&driver.url_template, address).ok_or_else(|| unknown("address"))?;
+        let mut draft = self.draft(None, project)?;
+        draft.driver = driver.id.clone();
+        let port = parts.remove("port").or_else(|| driver.default_port.clone());
+        draft.values.insert("port".into(), port.unwrap_or_default());
+        for key in ["host", "database"] {
+            let value = parts.remove(key).unwrap_or_default();
+            draft.values.insert(key.into(), value);
+        }
+        if let Some(user) = &driver.default_user {
+            draft.values.insert("user".into(), user.clone());
+        }
+        let mut typed = Vec::new();
+        for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            let (name, value) = (decoded(name), decoded(value));
+            if ["user", PASSWORD, "sslmode"].contains(&name.as_str()) {
+                draft.values.insert(name, value);
+            } else if !name.to_ascii_lowercase().contains(PASSWORD) {
+                // any other secret, such as `sslpassword`, must not reach the profile file
+                typed.push(format!("{name}={value}"));
+            }
+        }
+        draft.values.insert(PROPERTIES.to_owned(), typed.join("\n"));
+        Ok(draft)
     }
 
     /// Stores the draft and returns its id and where a typed password went.

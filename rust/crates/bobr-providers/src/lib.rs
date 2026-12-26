@@ -15,3 +15,4 @@ pub use driver::{
     Connection, Driver, DriverRegistry, Password, Settings, USER_FILE, save_user_drivers,
     user_drivers,
 };
+pub use url::recognize;

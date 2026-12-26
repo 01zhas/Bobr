@@ -1377,6 +1377,17 @@ impl MainWindow {
         crate::connection::view::show(data.root(), &project, None, window, cx);
     }
 
+    fn new_connection_from_url(
+        &mut self,
+        _: &NewConnectionFromUrl,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project = Self::current_project(cx);
+        let data = Self::data(cx);
+        crate::connection::url_view::show(data.root(), &project, window, cx);
+    }
+
     /// The Git dialog, at the project of the current script.
     fn git(&mut self, _: &Git, window: &mut Window, cx: &mut Context<Self>) {
         let project = Self::current_project(cx);
@@ -1602,6 +1613,7 @@ impl Render for MainWindow {
                 cx.listener(|this, _: &Serializable, window, cx| this.set_isolation(8, window, cx)),
             )
             .on_action(cx.listener(Self::new_connection))
+            .on_action(cx.listener(Self::new_connection_from_url))
             .on_action(cx.listener(Self::import_workspace))
             .on_action(cx.listener(Self::export_data))
             .on_action(cx.listener(Self::import_data))

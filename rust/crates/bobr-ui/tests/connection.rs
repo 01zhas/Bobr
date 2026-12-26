@@ -449,3 +449,35 @@ fn the_behaviour_of_a_connection_is_saved_and_reaches_the_state() {
     // nothing of it is taken for a property of the driver
     assert!(profile.settings.properties.is_empty());
 }
+
+#[test]
+fn an_address_fills_a_new_connection_and_its_password_stays_out_of_the_file() {
+    let root = root("url");
+    let mut connections = Saved::open(&root, Box::new(Store::default())).expect("open");
+    let url = "jdbc:postgresql://db:6432/shop?user=ann&password=p%40ss&sslmode=require\
+               &sslpassword=k3y&ApplicationName=my+app";
+    let drivers = connections.drivers_for(url);
+    assert!(drivers.iter().any(|driver| driver.id == "postgres-jdbc"));
+    assert!(
+        connections
+            .drivers_for("jdbc:postgresql://a:b@db/x")
+            .is_empty()
+    );
+    let draft = connections
+        .draft_from_url("postgres-jdbc", "General", url)
+        .expect("draft");
+    for (key, value) in [
+        ("host", "db"),
+        ("port", "6432"),
+        ("database", "shop"),
+        ("user", "ann"),
+        ("password", "p@ss"),
+        ("sslmode", "require"),
+        ("properties", "ApplicationName=my app"),
+    ] {
+        assert_eq!(draft.values[key], value, "{key}");
+    }
+    connections.save(&draft).expect("save");
+    let file = fs::read_to_string(root.join(FILE)).expect("file");
+    assert!(!file.contains("p@ss") && !file.contains("k3y"), "{file}");
+}

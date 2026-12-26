@@ -22,6 +22,7 @@ pub mod import_view;
 pub mod metadata;
 pub mod model;
 pub mod network;
+pub mod url_view;
 pub mod view;
 
 use std::collections::HashMap;
