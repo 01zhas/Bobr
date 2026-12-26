@@ -418,9 +418,20 @@ impl Render for ExchangeDialog {
             true => "command.import",
             false => "command.export",
         };
+        // the connections of other programs have their own page
+        let foreign = self.import.then(|| {
+            let data = self.data.clone();
+            Button::new("foreign")
+                .label(tr("foreign.title"))
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    super::foreign_view::show(data.clone(), window, cx);
+                })
+        });
         v_flex()
             .gap_2()
             .child(kinds)
+            .children(foreign.map(|button| h_flex().child(button)))
             .child(div().text_sm().child(tr(path_label)))
             .child(path)
             .children(projects)

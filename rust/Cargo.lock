@@ -440,13 +440,16 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "base64",
+ "blowfish",
  "bobr-core",
  "cbc",
+ "encoding_rs",
  "flate2",
  "pbkdf2",
  "regex",
  "roxmltree",
  "serde_json",
+ "sha1",
  "sha2",
  "zip",
 ]

@@ -16,6 +16,7 @@
 pub mod bootstrap;
 pub mod events;
 pub mod exchange_view;
+pub mod foreign_view;
 pub mod import;
 pub mod import_view;
 pub mod metadata;
