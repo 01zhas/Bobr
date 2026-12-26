@@ -1,6 +1,7 @@
 //! One statement and all the rows it returns.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use bobr_catalog::Answer;
 use bobr_data::Value;
@@ -28,6 +29,23 @@ pub(super) fn run(
     sql: String,
     timeout: Duration,
 ) -> Result<Rows, Answer> {
+    run_until(worker, session, sql, timeout, &AtomicBool::new(false))
+}
+
+/// How often a running statement looks whether it was canceled.
+const POLL: Duration = Duration::from_millis(100);
+
+/// [`run`] which cancels the statement as soon as `cancel` is set.
+pub(super) fn run_until(
+    worker: &Supervisor,
+    session: Session,
+    sql: String,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Rows, Answer> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(failed("The statement was canceled"));
+    }
     let lost = || failed("The connection to the database driver is gone");
     let mut request = worker
         .on(session, |request, session| Message::Execute {
@@ -45,11 +63,20 @@ pub(super) fn run(
         partial: false,
     };
     loop {
-        let reply = match request.next_timeout(timeout) {
-            Some(Ok(reply)) => reply,
-            Some(Err(_)) => return Err(lost()),
-            // Dropping the request cancels it.
-            None => return Err(failed("The database did not answer in time")),
+        let asked = Instant::now();
+        let reply = loop {
+            match request.next_timeout(POLL.min(timeout)) {
+                Some(Ok(reply)) => break reply,
+                Some(Err(_)) => return Err(lost()),
+                // Dropping the request cancels it.
+                None if cancel.load(Ordering::Relaxed) => {
+                    return Err(failed("The statement was canceled"));
+                }
+                None if asked.elapsed() >= timeout => {
+                    return Err(failed("The database did not answer in time"));
+                }
+                None => {}
+            }
         };
         match reply {
             Message::Columns { columns, .. } => found.columns = columns,

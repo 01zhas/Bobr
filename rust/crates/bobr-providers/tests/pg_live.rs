@@ -3,12 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bobr_catalog::{Answer, ConnectionId, Key, Object, ObjectKind, Request, Segment};
 use bobr_data::Value;
 use bobr_jdbc::protocol::{Hidden, Message};
 use bobr_jdbc::supervisor::{Launch, Session, Supervisor};
+use bobr_providers::pg::search::{self, DataQuery, Match, ObjectQuery};
 use bobr_providers::{DriverRegistry, pg};
 use bobr_sql::{Dialect, Options, Splitter};
 
@@ -1549,4 +1551,140 @@ fn attaches_to_a_call_of_another_session() {
         eprintln!("the call left alone: {:?}", call.join().expect("the call"));
     });
     run(&worker, setup, "drop function public.bobr_twice(int)");
+}
+
+#[test]
+#[ignore = "needs the worker and a PostgreSQL server"]
+fn finds_objects_and_values_of_postgresql() {
+    let Ok(url) = std::env::var("BOBR_JDBC_PG_URL") else {
+        return;
+    };
+    // jdbc:postgresql://host:port/database
+    let (host, rest) = url
+        .strip_prefix("jdbc:postgresql://")
+        .and_then(|rest| rest.split_once(':'))
+        .expect("an address with a port");
+    let (port, database) = rest.split_once('/').expect("a database");
+    let user = env("BOBR_JDBC_PG_USER");
+    let worker = Supervisor::new(Launch {
+        java: "java".into(),
+        classpath: env("BOBR_JDBC_WORKER_CLASSES").into(),
+        options: vec!["-Xmx256m".to_owned()],
+        start_timeout: TIMEOUT,
+    });
+    let form = [
+        ("host", host),
+        ("port", port),
+        ("database", database),
+        ("user", user.as_str()),
+        ("sslmode", "disable"),
+    ];
+    let session = connect(&worker, &form).expect("connected");
+    for sql in [
+        "drop schema if exists bobr_find cascade",
+        "create schema bobr_find",
+        "create table bobr_find.people (id int primary key, name text, note json, \
+         uid uuid, born date)",
+        "comment on column bobr_find.people.born is 'birthday of the person'",
+        "create view bobr_find.adults as select name from bobr_find.people where name = 'Zed'",
+        "insert into bobr_find.people values (7, 'Alisher', '{\"nick\": \"ali\"}', \
+         '0e37df36-f698-11e6-8dd4-cb9ced3df976', now()), (8, 'Dana', null, null, null)",
+    ] {
+        run(&worker, session, sql);
+    }
+    let go = AtomicBool::new(false);
+    let mut wanted = ObjectQuery {
+        mask: "peo".into(),
+        matching: Match::StartsWith,
+        case_sensitive: false,
+        comments: false,
+        definitions: false,
+        kinds: search::KINDS.to_vec(),
+        schema: Some("bobr_find".into()),
+        max: 100,
+    };
+    let find = |query: &ObjectQuery| {
+        let found = search::objects(&worker, session, query, &go, TIMEOUT).expect("search");
+        let names = found.into_iter().map(|f| f.name);
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(find(&wanted), ["people", "people_pkey"]);
+    wanted.mask = "birthday".into();
+    wanted.comments = true;
+    assert_eq!(find(&wanted), ["born"]);
+    wanted.mask = "Zed".into();
+    wanted.definitions = true;
+    assert_eq!(find(&wanted), ["adults"]);
+    wanted.max = 0;
+    assert_eq!(find(&wanted), Vec::<String>::new());
+
+    let mut data = DataQuery {
+        text: "ALI".into(),
+        schema: "bobr_find".into(),
+        tables: Vec::new(),
+        case_sensitive: false,
+        indexed_only: false,
+        numbers: true,
+        lobs: true,
+        foreign: false,
+        max_rows: 100,
+    };
+    let look = |data: &DataQuery, cancel: &AtomicBool| {
+        let mut hits = Vec::new();
+        let outcome = search::data(&worker, session, data, cancel, TIMEOUT, &mut |hit| {
+            hits.push((hit.table, hit.rows, hit.sql));
+        });
+        (outcome, hits)
+    };
+    let (outcome, hits) = look(&data, &go);
+    assert_eq!(outcome.expect("search").failed, []);
+    let counts: Vec<(&str, u64)> = hits.iter().map(|(t, n, _)| (&**t, *n)).collect();
+    assert_eq!(counts, [("people", 1)]);
+    // The statement of a hit shows the rows which were counted
+    let statement = hits[0].2.trim_end().trim_end_matches(';');
+    assert_eq!(query(&worker, session, statement).expect("rows").len(), 1);
+    for (text, found) in [
+        ("8", 1),
+        ("0e37df36-f698-11e6-8dd4-cb9ced3df976", 1),
+        ("nick", 1),
+    ] {
+        data.text = text.into();
+        let (_, hits) = look(&data, &go);
+        assert_eq!(hits.iter().map(|h| h.1).sum::<u64>(), found, "{text}");
+    }
+    data.text = "nick".into();
+    data.lobs = false;
+    assert!(look(&data, &go).1.is_empty());
+    // Without a schema every schema of the user is searched
+    data.text = "Dana".into();
+    data.schema = String::new();
+    let (_, all) = look(&data, &go);
+    assert!(all.iter().any(|hit| hit.0 == "people"), "{all:?}");
+    data.schema = "bobr_find".into();
+    data.text = "Ali".into();
+    data.indexed_only = true;
+    assert!(look(&data, &go).1.is_empty());
+
+    let canceled = AtomicBool::new(true);
+    assert!(look(&data, &canceled).0.is_err());
+    // A statement which is running is canceled, and the session goes on
+    run(
+        &worker,
+        session,
+        "create view bobr_find.slow as select pg_sleep(30)::text as waits",
+    );
+    let cancel = AtomicBool::new(false);
+    data.indexed_only = false;
+    data.tables = vec!["slow".into()];
+    data.text = "x".into();
+    let started = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_secs(2));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(look(&data, &cancel).0.expect("canceled").searched, 0);
+    });
+    assert!(started.elapsed() < Duration::from_secs(20));
+    run(&worker, session, "drop schema bobr_find cascade");
 }

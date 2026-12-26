@@ -28,6 +28,7 @@ use gpui_kit::{
 use serde_json::Value;
 
 use super::backend::{ActiveBackend, Backend};
+use super::find::Scope;
 use super::model::{
     Catalogs, DoubleClick, FILE_FOLDERS, Filtered, List, Node, Note, Row, Snapshot, Tree, View,
     moved_node,
@@ -40,9 +41,10 @@ use super::{
     GenerateDelete, GenerateInnerJoin, GenerateInsert, GenerateJoin, GenerateMerge, GenerateSelect,
     GenerateUpdate, HideSelected, ImportRows, IndexFromColumns, LinkFile, LinkFolder, LoadFiles,
     MoveRow, NewFile, NewFolder, NewObject, NewProject, OpenProperties, OpenRow, PasteRows,
-    RefreshRow, RenameRow, RestoreDatabase, RevealFile, RunNative, SaveFileAs, SearchObjects,
-    SelectDown, SelectUp, SetActiveProject, ShowDashboard, ShowDiagram, ShowDiagrams, ShowSelected,
-    ShowSessions, ShowTasks, ShowTools, SimpleView, ToggleConnected, ToggleFavorite, ToggleFilter,
+    RefreshRow, RenameRow, RestoreDatabase, RevealFile, RunNative, SaveFileAs, SearchData,
+    SearchDatabase, SearchObjects, SelectDown, SelectUp, SetActiveProject, ShowDashboard,
+    ShowDiagram, ShowDiagrams, ShowSelected, ShowSessions, ShowTasks, ShowTools, SimpleView,
+    ToggleConnected, ToggleFavorite, ToggleFilter,
 };
 use crate::components::icon;
 use crate::connection::{self, Active, ConnectionEvent};
@@ -260,6 +262,8 @@ pub struct TreePanel {
     linked: bool,
     last_linked: Option<Source>,
     _subscriptions: Vec<Subscription>,
+    /// A node to scroll to as soon as it has been read.
+    wanted: Option<Node>,
 }
 
 fn data(cx: &App) -> std::rc::Rc<crate::layout::data::Data> {
@@ -322,6 +326,7 @@ impl TreePanel {
             focus: cx.focus_handle(),
             linked: false,
             last_linked: None,
+            wanted: None,
             _subscriptions: subscriptions,
         };
         // Projects and their script folders start open
@@ -355,6 +360,12 @@ impl TreePanel {
             self.tree
                 .rows(self.view, &self.snapshot, &hub.catalogs, &hub.favorites);
         self.rows = rows;
+        if let Some(node) = self.wanted.take() {
+            match self.position(&node) {
+                Some(_) => self.scroll_to(&node),
+                None => self.wanted = Some(node),
+            }
+        }
         let wanted = missing
             .iter()
             .any(|list| hub.catalogs.connected(&list.project, &list.id));
@@ -374,6 +385,55 @@ impl TreePanel {
         self.rows
             .iter()
             .position(|row| row.note.is_none() && row.node == *node)
+    }
+
+    /// [`Self::reveal`] for a node which may not be read yet: it is brought into view once it
+    /// is there.
+    pub(crate) fn reveal_later(&mut self, node: Node, cx: &mut Context<Self>) {
+        self.reveal(node.clone(), cx);
+        if self.position(&node).is_none() {
+            self.wanted = Some(node);
+        }
+    }
+
+    /// The search of the server for what the cursor stands on.
+    pub fn find(&mut self, data: bool, window: &mut Window, cx: &mut Context<Self>) {
+        super::find::show(self.find_scope(), data, window, cx);
+    }
+
+    /// The connection, database, schema and tables under the cursor and the selection.
+    pub fn find_scope(&self) -> Scope {
+        let mut scope = Scope::default();
+        let Some(node) = self.tree.cursor.as_ref() else {
+            return scope;
+        };
+        scope.connection = node.connection().map(|(p, i)| (p.to_owned(), i.to_owned()));
+        let Node::Object { path, .. } = node else {
+            return scope;
+        };
+        let (database, inside) = pg::within(path);
+        scope.database = database.map(str::to_owned);
+        let schema = inside.first().filter(|s| s.kind == ObjectKind::Schema);
+        scope.schema = schema.map(|s| s.name.to_string());
+        for node in self.tree.selected.iter().chain([node]) {
+            let Node::Object { path, .. } = node else {
+                continue;
+            };
+            let table = match pg::within(path).1 {
+                [schema, relation, ..] if scope.schema.as_deref() == Some(&*schema.name) => {
+                    matches!(
+                        relation.kind,
+                        ObjectKind::Table | ObjectKind::View | ObjectKind::ForeignTable
+                    )
+                    .then(|| relation.name.to_string())
+                }
+                _ => None,
+            };
+            if let Some(table) = table.filter(|t| !scope.tables.contains(t)) {
+                scope.tables.push(table);
+            }
+        }
+        scope
     }
 
     fn scroll_to(&self, node: &Node) {
@@ -1395,6 +1455,8 @@ fn commands(menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -
                     .menu(tr("navigator.filtered_objects"), Box::new(FilterNames))
             },
         )
+        .menu(tr("find.objects_menu"), Box::new(SearchDatabase))
+        .menu(tr("find.data_menu"), Box::new(SearchData))
         .menu(tr("navigator.toggle_filter"), Box::new(ToggleFilter))
         .menu(tr("navigator.connected_only"), Box::new(ToggleConnected))
         .menu(tr("navigator.expand_all"), Box::new(ExpandAll))
@@ -1651,6 +1713,10 @@ impl Render for TreePanel {
             .on_action(
                 cx.listener(|this, _: &LinkFolder, window, cx| this.ask_link(true, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &SearchDatabase, window, cx| {
+                this.find(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SearchData, window, cx| this.find(true, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleConnected, _, cx| this.toggle_connected(cx)))
             .on_action(cx.listener(|this, _: &ToggleFilter, _, cx| this.toggle_filter(cx)))
             .on_action(cx.listener(|this, _: &ExpandAll, _, cx| this.expand_all(cx)))

@@ -3,6 +3,7 @@
 
 pub mod backend;
 pub mod filtering;
+pub mod find;
 pub mod model;
 mod search;
 mod view;
@@ -44,6 +45,8 @@ actions!(
         CopyName,
         CompareObjects,
         SearchObjects,
+        SearchDatabase,
+        SearchData,
         GenerateSelect,
         GenerateInsert,
         GenerateUpdate,
@@ -101,6 +104,7 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("delete", DeleteRows, context),
         KeyBinding::new("f5", RefreshRow, context),
         KeyBinding::new(crate::primary!("shift-d"), SearchObjects, window),
+        KeyBinding::new("ctrl-h", SearchDatabase, window),
     ]);
     cx.on_action(|_: &SearchObjects, cx| search::open(cx));
 }

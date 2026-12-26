@@ -11,6 +11,7 @@ pub mod generate;
 mod navigator;
 mod plan;
 mod rows;
+pub mod search;
 mod server_ddl;
 mod sql;
 
