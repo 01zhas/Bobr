@@ -299,7 +299,9 @@ pub const PARAMS: &[Param] = &[
         key: RIGHT_DATES,
         group: "settings.group_results",
         title: "settings.right_dates",
-        kind: Kind::Switch(true),
+        // CE turns this on, but it fits its columns to the values first; here a narrow column
+        // would cut off the year
+        kind: Kind::Switch(false),
         scoped: true,
     },
     Param {
