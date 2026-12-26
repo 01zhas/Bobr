@@ -28,7 +28,7 @@ use gpui_kit::{
 use serde_json::Value;
 
 use super::backend::{ActiveBackend, Backend};
-use super::find::Scope;
+use super::find::{Scope, Source as SearchSource};
 use super::model::{
     Catalogs, DoubleClick, FILE_FOLDERS, Filtered, List, Node, Note, Row, Snapshot, Tree, View,
     moved_node,
@@ -405,36 +405,52 @@ impl TreePanel {
         super::find::show(self.find_scope(), data, window, cx);
     }
 
-    /// The connection, database, schema and tables under the cursor and the selection.
+    /// The connections, databases, schemas and tables of the cursor and the selection.
     pub fn find_scope(&self) -> Scope {
         let mut scope = Scope::default();
-        let Some(node) = self.tree.cursor.as_ref() else {
-            return scope;
-        };
-        scope.connection = node.connection().map(|(p, i)| (p.to_owned(), i.to_owned()));
-        let Node::Object { path, .. } = node else {
-            return scope;
-        };
-        let (database, inside) = pg::within(path);
-        scope.database = database.map(str::to_owned);
-        let schema = inside.first().filter(|s| s.kind == ObjectKind::Schema);
-        scope.schema = schema.map(|s| s.name.to_string());
-        for node in self.tree.selected.iter().chain([node]) {
-            let Node::Object { path, .. } = node else {
+        let cursor = self.tree.cursor.as_ref();
+        let selected = self.tree.selected.iter().filter(|&n| Some(n) != cursor);
+        for node in cursor.into_iter().chain(selected) {
+            let Some((project, id)) = node.connection() else {
                 continue;
             };
-            let table = match pg::within(path).1 {
-                [schema, relation, ..] if scope.schema.as_deref() == Some(&*schema.name) => {
-                    matches!(
-                        relation.kind,
-                        ObjectKind::Table | ObjectKind::View | ObjectKind::ForeignTable
-                    )
-                    .then(|| relation.name.to_string())
-                }
-                _ => None,
+            let mut source = SearchSource {
+                connection: (project.to_owned(), id.to_owned()),
+                ..SearchSource::default()
             };
-            if let Some(table) = table.filter(|t| !scope.tables.contains(t)) {
-                scope.tables.push(table);
+            let path = match node {
+                Node::Object { path, .. } | Node::Group { path, .. } => &path[..],
+                _ => &[],
+            };
+            let (database, inside) = pg::within(path);
+            source.database = database.map(str::to_owned);
+            let schema = inside.first().filter(|s| s.kind == ObjectKind::Schema);
+            source.schema = schema.map(|s| s.name.to_string());
+            if let [_, relation, ..] = inside
+                && matches!(
+                    relation.kind,
+                    ObjectKind::Table | ObjectKind::View | ObjectKind::ForeignTable
+                )
+            {
+                source.tables.push(relation.name.to_string());
+            }
+            // the tables of one schema are one source
+            let same = scope.sources.iter().position(|known| {
+                !source.tables.is_empty()
+                    && !known.tables.is_empty()
+                    && (&known.connection, &known.database, &known.schema)
+                        == (&source.connection, &source.database, &source.schema)
+            });
+            match same {
+                Some(at) => {
+                    for table in source.tables {
+                        if !scope.sources[at].tables.contains(&table) {
+                            scope.sources[at].tables.push(table);
+                        }
+                    }
+                }
+                None if !scope.sources.contains(&source) => scope.sources.push(source),
+                None => {}
             }
         }
         scope

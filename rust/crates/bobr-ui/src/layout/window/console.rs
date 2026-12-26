@@ -1555,6 +1555,21 @@ impl MainWindow {
         }
     }
 
+    /// A new editor with the statement, which runs at once.
+    pub(super) fn run_sql(
+        &mut self,
+        connection: String,
+        sql: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_sql(sql, window, cx);
+        if let Some(editor) = Self::active_editor(cx) {
+            editor.update(cx, |editor, _| editor.chosen = Some(connection));
+        }
+        self.execute(false, window, cx);
+    }
+
     /// The one statement under the cursor or selected.
     pub(super) fn statement(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let editor = Self::active_editor(cx)?;

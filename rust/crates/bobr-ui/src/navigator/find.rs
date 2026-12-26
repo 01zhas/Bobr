@@ -15,7 +15,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable as _, SharedString, Subscription, Window, div, px};
@@ -24,18 +25,23 @@ use super::model::{Node, View};
 use super::view::TreePanel;
 use crate::connection::{self, Active};
 use crate::i18n::tr;
-use crate::layout::panels::{self, Request};
+use crate::layout::panels::{self, Request, Shared};
+use serde_json::Value;
 
 const TIMEOUT: Duration = Duration::from_secs(600);
+const HISTORY: &str = "search-history.json";
+const HISTORY_LENGTH: usize = 20;
+const HISTORY_SHOWN: usize = 8;
 /// Rows of one table which a search of data counts.
 const DATA_ROWS: &str = "10";
 const OBJECTS: &str = "100";
 
-/// What the cursor of the navigator says the search is about.
-#[derive(Clone, Debug, Default)]
-pub struct Scope {
-    /// The project and the id of the connection; the active one without.
-    pub connection: Option<(String, String)>,
+/// One thing which is searched: a database of an open connection, one of its schemas, or some
+/// of the tables of a schema.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Source {
+    /// The project and the id of the connection.
+    pub connection: (String, String),
     /// The database, when it is not that of the connection.
     pub database: Option<String>,
     pub schema: Option<String>,
@@ -43,9 +49,33 @@ pub struct Scope {
     pub tables: Vec<String>,
 }
 
+impl Source {
+    /// Whether a search of `self` also covers `other`.
+    fn covers(&self, other: &Source) -> bool {
+        self != other
+            && self.connection == other.connection
+            && self.database == other.database
+            && self.schema.is_none()
+            && self.tables.is_empty()
+    }
+}
+
+/// What the selection of the navigator says the search is about.
+#[derive(Clone, Debug, Default)]
+pub struct Scope {
+    pub sources: Vec<Source>,
+}
+
+/// A source which a row was found in, with its connection.
+struct Origin {
+    source: Source,
+    active: Arc<Active>,
+}
+
 enum Row {
-    Object(Found),
+    Object(Arc<Origin>, Found),
     Table {
+        origin: Arc<Origin>,
         schema: String,
         table: String,
         rows: u64,
@@ -61,10 +91,12 @@ enum Said {
 /// The dialog of the two searches.
 pub struct Find {
     data: bool,
-    scope: Scope,
     text: Entity<InputState>,
-    schema: Entity<InputState>,
     max: Entity<InputState>,
+    /// What can be searched and whether it is checked.
+    sources: Vec<(Source, bool)>,
+    /// The texts searched for before, the last first.
+    history: Vec<String>,
     matching: Match,
     case_sensitive: bool,
     comments: bool,
@@ -78,8 +110,6 @@ pub struct Find {
     message: String,
     /// Set while a search runs; setting the flag cancels it.
     running: Option<Arc<AtomicBool>>,
-    /// The connection of the rows, so that a click goes to it.
-    target: Option<Arc<Active>>,
     _subscription: Subscription,
 }
 
@@ -89,6 +119,25 @@ impl Drop for Find {
             cancel.store(true, Ordering::Relaxed);
         }
     }
+}
+
+fn open_of(connection: &(String, String), cx: &mut App) -> Option<Arc<Active>> {
+    connection::global(cx)
+        .read(cx)
+        .all()
+        .iter()
+        .find(|a| (&a.project, &a.id) == (&connection.0, &connection.1))
+        .cloned()
+}
+
+fn history_of(data: bool, cx: &App) -> Vec<String> {
+    let Some(shared) = cx.try_global::<Shared>() else {
+        return Vec::new();
+    };
+    let stored = shared.data.read_json(HISTORY).unwrap_or_default();
+    let texts = stored[if data { "data" } else { "objects" }].as_array();
+    let texts = texts.into_iter().flatten().filter_map(Value::as_str);
+    texts.map(str::to_owned).collect()
 }
 
 fn input(value: &str, window: &mut Window, cx: &mut Context<Find>) -> Entity<InputState> {
@@ -116,12 +165,22 @@ impl Find {
                 this.start(window, cx);
             }
         });
-        let schema = scope.schema.clone().unwrap_or_default();
-        Self {
+        let mut sources: Vec<(Source, bool)> =
+            scope.sources.into_iter().map(|s| (s, true)).collect();
+        if sources.is_empty()
+            && let Some(active) = connection::active(cx)
+        {
+            let source = Source {
+                connection: (active.project.clone(), active.id.clone()),
+                ..Source::default()
+            };
+            sources.push((source, true));
+        }
+        let mut this = Self {
             data,
-            schema: input(&schema, window, cx),
             max: input(if data { DATA_ROWS } else { OBJECTS }, window, cx),
-            scope,
+            sources,
+            history: history_of(data, cx),
             text,
             matching: Match::default(),
             case_sensitive: false,
@@ -135,8 +194,104 @@ impl Find {
             rows: Vec::new(),
             message: String::new(),
             running: None,
-            target: None,
             _subscription: subscription,
+        };
+        this.list_sources(cx);
+        this
+    }
+
+    /// Asks every open connection what it has, to check more sources.
+    fn list_sources(&mut self, cx: &mut Context<Self>) {
+        let open: Vec<Arc<Active>> = connection::global(cx).read(cx).all().to_vec();
+        for active in open {
+            if active.driver.provider != pg::ID {
+                continue;
+            }
+            let connection = (active.project.clone(), active.id.clone());
+            let listed = cx.background_spawn(async move {
+                search::sources(&active.worker, active.session, TIMEOUT)
+            });
+            cx.spawn(async move |this, cx| {
+                let Ok(found) = listed.await else {
+                    return;
+                };
+                _ = this.update(cx, |this, cx| {
+                    this.offer(connection, found);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn offer(&mut self, connection: (String, String), found: search::Sources) {
+        let whole = Source {
+            connection,
+            ..Source::default()
+        };
+        let schemas = found.schemas.into_iter().map(|schema| Source {
+            schema: Some(schema),
+            ..whole.clone()
+        });
+        let databases = found.databases.into_iter().map(|database| Source {
+            database: Some(database),
+            ..whole.clone()
+        });
+        let offered: Vec<Source> = [whole.clone()]
+            .into_iter()
+            .chain(schemas)
+            .chain(databases)
+            .collect();
+        for source in offered {
+            if !self.sources.iter().any(|(known, _)| *known == source) {
+                self.sources.push((source, false));
+            }
+        }
+        // by connection; its own database first
+        self.sources.sort_by(|(a, _), (b, _)| {
+            (&a.connection, &a.database, &a.schema, &a.tables).cmp(&(
+                &b.connection,
+                &b.database,
+                &b.schema,
+                &b.tables,
+            ))
+        });
+    }
+
+    /// The sources which can be checked, as they are shown.
+    pub fn offered(&self, cx: &mut App) -> Vec<String> {
+        let sources: Vec<Source> = self.sources.iter().map(|(s, _)| s.clone()).collect();
+        sources.iter().map(|s| source_label(s, cx)).collect()
+    }
+
+    /// Checks or unchecks the source which is shown as `label`.
+    pub fn check_source(&mut self, label: &str, checked: bool, cx: &mut Context<Self>) {
+        let labels = self.offered(cx);
+        if let Some(at) = labels.iter().position(|known| known == label) {
+            self.sources[at].1 = checked;
+            cx.notify();
+        }
+    }
+
+    pub fn history(&self) -> &[String] {
+        &self.history
+    }
+
+    fn remember(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.history.retain(|known| known != text);
+        self.history.insert(0, text.to_owned());
+        self.history.truncate(HISTORY_LENGTH);
+        let Some(shared) = cx.try_global::<Shared>() else {
+            return;
+        };
+        let data = shared.data.clone();
+        let mut stored = data.read_json(HISTORY).unwrap_or_default();
+        if !stored.is_object() {
+            stored = Value::Object(Default::default());
+        }
+        stored[if self.data { "data" } else { "objects" }] = self.history.clone().into();
+        if let Err(error) = data.write_json(HISTORY, &stored) {
+            cx.global_mut::<Shared>().log.push(error.to_string());
         }
     }
 
@@ -146,15 +301,17 @@ impl Find {
             .update(cx, |input, cx| input.set_value(text, window, cx));
     }
 
-    pub fn set_schema(&mut self, schema: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let schema = schema.to_owned();
-        self.schema
-            .update(cx, |input, cx| input.set_value(schema, window, cx));
-    }
-
     /// The found rows as they are shown.
     pub fn found(&self) -> Vec<String> {
-        self.rows.iter().map(label).collect()
+        let several = self.several();
+        self.rows.iter().map(|row| label(row, several)).collect()
+    }
+
+    /// Whether the rows come from more than one source, so that they name theirs.
+    fn several(&self) -> bool {
+        let mut origins: Vec<&Source> = self.rows.iter().map(|row| &origin(row).source).collect();
+        origins.dedup();
+        origins.len() > 1
     }
 
     pub fn running(&self) -> bool {
@@ -171,16 +328,24 @@ impl Find {
         }
     }
 
-    fn connection(&self, cx: &mut App) -> Option<Arc<Active>> {
-        match &self.scope.connection {
-            Some((project, id)) => connection::global(cx)
-                .read(cx)
-                .all()
-                .iter()
-                .find(|a| a.project == *project && a.id == *id)
-                .cloned(),
-            None => connection::active(cx),
-        }
+    /// The checked sources with their connections, without those which another one covers.
+    fn checked(&self, cx: &mut App) -> Vec<Arc<Origin>> {
+        let checked: Vec<&Source> = self
+            .sources
+            .iter()
+            .filter_map(|(source, on)| on.then_some(source))
+            .collect();
+        checked
+            .iter()
+            .filter(|source| !checked.iter().any(|other| other.covers(source)))
+            .filter_map(|&source| {
+                let active = open_of(&source.connection, cx)?;
+                Some(Arc::new(Origin {
+                    source: source.clone(),
+                    active,
+                }))
+            })
+            .collect()
     }
 
     /// Runs the search of the shown page; a running one is canceled first.
@@ -190,44 +355,39 @@ impl Find {
         if text.is_empty() {
             return;
         }
-        let Some(active) = self.connection(cx) else {
-            self.message = tr("find.not_connected");
+        let origins = self.checked(cx);
+        if origins.is_empty() {
+            self.message = tr("find.no_source");
             return cx.notify();
-        };
-        if active.driver.provider != pg::ID {
+        }
+        if origins.iter().any(|o| o.active.driver.provider != pg::ID) {
             self.message = tr("find.only_postgresql");
             return cx.notify();
         }
-        let schema = self.schema.read(cx).value().trim().to_owned();
         let max = self.max.read(cx).value().trim().parse::<u64>().ok();
         let Some(max) = max.filter(|&max| max > 0) else {
             self.message = tr("find.wrong_max");
             return cx.notify();
         };
+        self.remember(&text, cx);
         self.rows.clear();
         self.message.clear();
-        self.target = Some(active.clone());
         let cancel = Arc::new(AtomicBool::new(false));
         self.running = Some(cancel.clone());
-        let database = self.scope.database.clone();
-        let objects = ObjectQuery {
+        let mut objects = ObjectQuery {
             mask: text.clone(),
             matching: self.matching,
             case_sensitive: self.case_sensitive,
             comments: self.comments,
             definitions: self.definitions,
             kinds: self.kinds.clone(),
-            schema: Some(schema.clone()).filter(|s| !s.is_empty()),
+            schema: None,
             max: usize::try_from(max).unwrap_or(usize::MAX),
         };
         let values = self.data.then(|| DataQuery {
             text,
-            // the tables of the cursor belong to its schema and to no other
-            tables: match self.scope.schema.as_deref() == Some(schema.as_str()) {
-                true => self.scope.tables.clone(),
-                false => Vec::new(),
-            },
-            schema,
+            schema: String::new(),
+            tables: Vec::new(),
             case_sensitive: self.case_sensitive,
             indexed_only: self.indexed_only,
             numbers: self.numbers,
@@ -238,35 +398,62 @@ impl Find {
         let (sender, mut receiver) = mpsc::unbounded();
         // a search of data may take minutes, which is no work for the pool of short ones
         thread::spawn(move || {
-            let result = active.session_of(database.as_deref()).and_then(|session| {
-                let worker = &active.worker;
-                match values {
-                    Some(query) => {
-                        let mut hit = |hit: search::TableHits| {
-                            _ = sender.unbounded_send(Said::Row(Row::Table {
-                                schema: hit.schema,
-                                table: hit.table,
-                                rows: hit.rows,
-                                sql: hit.sql,
-                            }));
-                        };
-                        search::data(worker, session, &query, &cancel, TIMEOUT, &mut hit)
-                    }
-                    None => {
-                        search::objects(worker, session, &objects, &cancel, TIMEOUT).map(|found| {
-                            for found in found {
-                                _ = sender.unbounded_send(Said::Row(Row::Object(found)));
-                            }
-                            DataOutcome::default()
-                        })
-                    }
+            let mut all = DataOutcome::default();
+            let mut found = 0;
+            let mut result = Ok(());
+            for origin in origins {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
                 }
-                .map_err(|error| error.report())
-            });
-            let canceled = cancel.load(Ordering::Relaxed);
-            let result = match canceled {
+                let source = &origin.source;
+                let session = origin.active.session_of(source.database.as_deref());
+                let done = session.and_then(|session| {
+                    let worker = &origin.active.worker;
+                    match values.clone() {
+                        Some(mut query) => {
+                            query.schema = source.schema.clone().unwrap_or_default();
+                            query.tables.clone_from(&source.tables);
+                            let mut hit = |hit: search::TableHits| {
+                                _ = sender.unbounded_send(Said::Row(Row::Table {
+                                    origin: origin.clone(),
+                                    schema: hit.schema,
+                                    table: hit.table,
+                                    rows: hit.rows,
+                                    sql: hit.sql,
+                                }));
+                            };
+                            search::data(worker, session, &query, &cancel, TIMEOUT, &mut hit)
+                        }
+                        None => {
+                            objects.schema.clone_from(&source.schema);
+                            let left = ObjectQuery {
+                                max: objects.max - found,
+                                ..objects.clone()
+                            };
+                            search::objects(worker, session, &left, &cancel, TIMEOUT).map(|rows| {
+                                found += rows.len();
+                                for row in rows {
+                                    let row = Row::Object(origin.clone(), row);
+                                    _ = sender.unbounded_send(Said::Row(row));
+                                }
+                                DataOutcome::default()
+                            })
+                        }
+                    }
+                    .map_err(|error| error.report())
+                });
+                match done {
+                    Ok(outcome) => {
+                        all.searched += outcome.searched;
+                        all.failed.extend(outcome.failed);
+                    }
+                    // the others are still searched
+                    Err(error) => result = Err(error),
+                }
+            }
+            let result = match cancel.load(Ordering::Relaxed) {
                 true => Err(tr("find.canceled")),
-                false => result,
+                false => result.map(|()| all),
             };
             _ = sender.unbounded_send(Said::Ended(result));
         });
@@ -305,18 +492,20 @@ impl Find {
         }
     }
 
-    /// Shows the object of a row in the navigator, or the rows of a table in a new editor.
+    /// Shows the object of a row in the navigator, or runs the statement which shows the rows
+    /// of a table in a new editor.
     pub fn open_row(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(row), Some(active)) = (self.rows.get(at), self.target.clone()) else {
+        let Some(row) = self.rows.get(at) else {
             return;
         };
-        let database = self.scope.database.clone();
+        let origin = origin(row).clone();
+        let database = origin.source.database.clone();
         let mut path: Vec<Segment> = database
             .iter()
             .map(|name| Segment::new(ObjectKind::Database, name.as_str()))
             .collect();
         match row {
-            Row::Object(found) => {
+            Row::Object(_, found) => {
                 if !found.schema.is_empty() {
                     path.push(Segment::new(ObjectKind::Schema, found.schema.as_str()));
                 }
@@ -329,8 +518,8 @@ impl Find {
             Row::Table { sql, .. } if database.is_none() => {
                 let sql = sql.clone();
                 window.close_dialog(cx);
-                connection::global(cx).update(cx, |all, cx| all.select(active.generation, cx));
-                return panels::request(Request::Sql(sql), window, cx);
+                let connection = origin.active.name.clone();
+                return panels::request(Request::RunSql { connection, sql }, window, cx);
             }
             Row::Table { schema, table, .. } => {
                 path.push(Segment::new(ObjectKind::Schema, schema.as_str()));
@@ -338,8 +527,8 @@ impl Find {
             }
         }
         let node = Node::Object {
-            project: active.project.clone(),
-            id: active.id.clone(),
+            project: origin.active.project.clone(),
+            id: origin.active.id.clone(),
             path,
         };
         if let Some(panel) = TreePanel::of(View::Connections, cx) {
@@ -375,6 +564,7 @@ impl Find {
                 this.data = data;
                 this.rows.clear();
                 this.message.clear();
+                this.history = history_of(data, cx);
                 let max = if data { DATA_ROWS } else { OBJECTS };
                 this.max
                     .update(cx, |input, cx| input.set_value(max, window, cx));
@@ -464,9 +654,15 @@ impl Find {
     }
 }
 
-fn label(row: &Row) -> String {
+fn origin(row: &Row) -> &Arc<Origin> {
     match row {
-        Row::Object(found) => {
+        Row::Object(origin, _) | Row::Table { origin, .. } => origin,
+    }
+}
+
+fn label(row: &Row, several: bool) -> String {
+    let text = match row {
+        Row::Object(_, found) => {
             let parent = found.parent.as_ref().map(|(_, name)| name.as_str());
             let parts = [Some(found.schema.as_str()), parent, Some(&found.name)];
             let parts: Vec<&str> = parts
@@ -482,14 +678,36 @@ fn label(row: &Row) -> String {
             rows,
             ..
         } => format!("{schema}.{table}: {rows}"),
+    };
+    if !several {
+        return text;
     }
+    let origin = origin(row);
+    let database = origin.source.database.as_deref();
+    let database = database.map_or_else(String::new, |d| format!("/{d}"));
+    format!("{}{database}: {text}", origin.active.name)
+}
+
+/// The connection, database and schema of a source, with its tables.
+fn source_label(source: &Source, cx: &mut App) -> String {
+    let name = open_of(&source.connection, cx).map(|a| a.name.clone());
+    let mut text = name.unwrap_or_else(|| source.connection.1.clone());
+    for part in [&source.database, &source.schema].into_iter().flatten() {
+        text.push('/');
+        text.push_str(part);
+    }
+    if !source.tables.is_empty() {
+        text.push_str(": ");
+        text.push_str(&source.tables.join(", "));
+    }
+    text
 }
 
 impl Render for Find {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hover = cx.theme().list_hover;
         let muted = cx.theme().muted_foreground;
-        let rows: Vec<_> = self.rows.iter().map(label).enumerate().collect();
+        let rows: Vec<_> = self.found().into_iter().enumerate().collect();
         let rows = rows.into_iter().map(|(at, text)| {
             h_flex()
                 .id(at)
@@ -499,6 +717,43 @@ impl Render for Find {
                 .on_click(cx.listener(move |this, _, window, cx| this.open_row(at, window, cx)))
         });
         let rows: Vec<_> = rows.collect();
+        let labels = self.offered(cx);
+        let sources = labels.into_iter().zip(&self.sources).enumerate();
+        let sources: Vec<_> = sources
+            .map(|(at, (label, (source, checked)))| {
+                let indent = [&source.database, &source.schema]
+                    .into_iter()
+                    .flatten()
+                    .count()
+                    + usize::from(!source.tables.is_empty());
+                div().pl(px(16. * indent as f32)).child(
+                    Checkbox::new(("source", at))
+                        .label(label)
+                        .checked(*checked)
+                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                            this.sources[at].1 = *checked;
+                            cx.notify();
+                        })),
+                )
+            })
+            .collect();
+        let history: Vec<_> = self
+            .history
+            .iter()
+            .take(HISTORY_SHOWN)
+            .enumerate()
+            .map(|(at, text)| {
+                let text = text.clone();
+                Button::new(("history", at))
+                    .label(text.clone())
+                    .ghost()
+                    .xsmall()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_text(&text, window, cx);
+                        this.start(window, cx);
+                    }))
+            })
+            .collect();
         let labelled = |key: &'static str, input: &Entity<InputState>| {
             h_flex()
                 .gap_2()
@@ -519,7 +774,14 @@ impl Render for Find {
                     .child(self.page(true, cx)),
             )
             .child(Input::new(&self.text))
-            .child(labelled("find.schema", &self.schema))
+            .child(h_flex().gap_1().flex_wrap().children(history))
+            .child(
+                v_flex()
+                    .id("find-sources")
+                    .max_h(px(120.))
+                    .overflow_y_scroll()
+                    .children(sources),
+            )
             .child(labelled(max_label, &self.max))
             .child(self.options(cx))
             .child(

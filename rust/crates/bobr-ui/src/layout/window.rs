@@ -113,6 +113,9 @@ impl MainWindow {
                     }
                     Request::Object(object) => this.show_object(object, window, cx),
                     Request::Sql(sql) => this.open_sql(sql, window, cx),
+                    Request::RunSql { connection, sql } => {
+                        this.run_sql(connection, sql, window, cx)
+                    }
                     Request::Generate(what, objects) => {
                         this.generate_sql(what, objects, window, cx)
                     }

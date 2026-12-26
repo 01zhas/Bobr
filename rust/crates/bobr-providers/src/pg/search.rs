@@ -252,6 +252,33 @@ pub fn objects(
     Ok(found)
 }
 
+/// What a search can be narrowed to: the schemas of the database of the session and the other
+/// databases of the server.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sources {
+    pub schemas: Vec<String>,
+    pub databases: Vec<String>,
+}
+
+pub fn sources(worker: &Supervisor, session: Session, timeout: Duration) -> Result<Sources, Error> {
+    let sql = "select 's', nspname from pg_catalog.pg_namespace \
+               where nspname <> 'information_schema' and nspname !~ '^pg_' \
+               union all select 'd', datname from pg_catalog.pg_database \
+               where datallowconn and not datistemplate \
+               and datname <> pg_catalog.current_database() order by 1, 2";
+    let never = AtomicBool::new(false);
+    let read = rows::run_until(worker, session, sql.to_owned(), timeout, &never).map_err(error)?;
+    let mut found = Sources::default();
+    for row in &read.rows {
+        let text = |at: usize| row.get(at).and_then(rows::text).unwrap_or_default();
+        match text(0).as_str() {
+            "d" => found.databases.push(text(1)),
+            _ => found.schemas.push(text(1)),
+        }
+    }
+    Ok(found)
+}
+
 /// A search for a value in the rows of the tables of one schema.
 #[derive(Clone, Debug)]
 pub struct DataQuery {

@@ -154,6 +154,11 @@ pub(crate) enum Request {
     },
     /// A new SQL editor of the open connection with this text.
     Sql(String),
+    /// The same for the open connection with this name, and the statement is run.
+    RunSql {
+        connection: String,
+        sql: String,
+    },
     /// "Generate SQL" for objects of one database.
     Generate(crate::generate::Generate, Vec<ObjectRef>),
     /// Compare objects of the navigator by their properties.
