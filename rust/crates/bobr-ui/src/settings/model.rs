@@ -98,9 +98,10 @@ pub const PARAMS: &[Param] = &[
         group: "settings.group_interface",
         title: "settings.appearance",
         kind: Kind::Choice(&[
-            ("system", "settings.system"),
-            ("light", "settings.light"),
+            // The chosen look of Bobr, docs/bobr/ui-style.md
             ("dark", "settings.dark"),
+            ("light", "settings.light"),
+            ("system", "settings.system"),
         ]),
         scoped: false,
     },

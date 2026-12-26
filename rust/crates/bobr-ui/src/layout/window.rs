@@ -5,9 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::dock::{
-    DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, PanelStyle, panel_handle,
-};
+use gpui_kit::component::dock::{DockArea, DockEvent, DockLayout, DockPlacement, panel_handle};
 use gpui_kit::component::menu::AppMenuBar;
 use gpui_kit::component::{ActiveTheme as _, ThemeMode, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -28,6 +26,7 @@ mod sql_commands;
 mod transfer;
 mod virtual_table;
 
+use super::cards::{Cards, HALF_GAP};
 use super::commands::*;
 use super::data::{Appearance, Data, LAYOUT_VERSION, Settings};
 use super::panels::*;
@@ -180,8 +179,7 @@ impl MainWindow {
         set_menus(cx);
         let menu_bar = AppMenuBar::new(cx);
 
-        let (area, skin) = DockSkin::dock_area("main", Some(LAYOUT_VERSION), window, cx);
-        skin.set_panel_style(PanelStyle::TabBar, cx);
+        let area = Cards::area(LAYOUT_VERSION, window, cx);
         area.update(cx, |area, cx| area.set_center_emptiable(true, window, cx));
 
         let subscriptions = vec![
@@ -1516,7 +1514,7 @@ impl Render for MainWindow {
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .size_full()
-            .bg(cx.theme().background)
+            .bg(cx.theme().title_bar)
             .text_color(cx.theme().foreground)
             // for the idle disconnect
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.touched(cx)))
@@ -1594,7 +1592,13 @@ impl Render for MainWindow {
                 Self::active_editor(cx).is_some(),
                 cx,
             ))
-            .child(div().flex_1().min_h_0().child(self.area.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .px(HALF_GAP)
+                    .child(self.area.clone()),
+            )
             .child(status_line(self.status(cx), Self::active_editor(cx), cx))
     }
 }

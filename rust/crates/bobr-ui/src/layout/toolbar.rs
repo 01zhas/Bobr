@@ -3,15 +3,17 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Action, App, Context, Div, SharedString, Window, div, rgb};
+use gpui_kit::{Action, App, Context, Div, Img, Window, div, rems, rgb};
 
 use super::commands::*;
 use super::window::MainWindow;
+use crate::components::icon;
 use crate::i18n::tr;
+use crate::theme::FONT_SIZE;
+
+const HEIGHT: f32 = 30.;
 
 /// What the toolbar knows of the connection of the active editor. The part of the client which
 /// opens connections sets it with [`MainWindow::set_session`].
@@ -66,27 +68,31 @@ impl Session {
     }
 }
 
-fn button(id: &'static str, icon: Icon, tooltip: &str) -> Button {
+/// `image` is an icon of CE, which keeps its colours.
+fn button(id: &'static str, image: &str, tooltip: &str) -> Button {
+    drawn(id, icon(image), tooltip)
+}
+
+fn drawn(id: &'static str, image: Img, tooltip: &str) -> Button {
     Button::new(id)
         .ghost()
         .small()
-        .icon(icon)
+        .compact()
+        .child(image)
         .tooltip(tr(tooltip))
-}
-
-fn ce(name: &str) -> Icon {
-    Icon::empty().path(SharedString::from(format!("dbeaver/{name}")))
 }
 
 /// A button which dispatches `action`.
 fn command(
     id: &'static str,
-    icon: Icon,
+    image: &str,
     tooltip: &str,
     action: impl Action,
     enabled: bool,
 ) -> Button {
-    button(id, icon, tooltip).disabled(!enabled).on_click(
+    // The colours of an icon do not follow the button, so it is dimmed here
+    let image = icon(image).when(!enabled, |image| image.opacity(0.4));
+    drawn(id, image, tooltip).disabled(!enabled).on_click(
         move |_, window: &mut Window, cx: &mut App| {
             window.dispatch_action(action.boxed_clone(), cx);
         },
@@ -142,40 +148,40 @@ pub(super) fn toolbar(
     h_flex()
         .id("toolbar")
         .w_full()
+        .h(rems(HEIGHT / FONT_SIZE))
+        .flex_none()
         .px_1()
         .gap_0p5()
-        .border_b_1()
-        .border_color(cx.theme().border)
         .child(
-            button("new-connection", ce("database"), "command.new_connection")
+            button("new-connection", "database", "command.new_connection")
                 .dropdown_caret(true)
                 .dropdown_menu(|menu, _, _| menu.menu("PostgreSQL", Box::new(NewConnection))),
         )
         .child(separator(cx))
         .child(command(
             "connect",
-            ce("connect"),
+            "connect",
             "command.connect",
             Connect,
             can.connect,
         ))
         .child(command(
             "reconnect",
-            ce("reconnect"),
+            "reconnect",
             "command.reconnect",
             Reconnect,
             can.connected,
         ))
         .child(command(
             "disconnect",
-            ce("disconnect"),
+            "disconnect",
             "command.disconnect",
             Disconnect,
             can.connected,
         ))
         .child(separator(cx))
         .child(
-            button("sql", ce("script"), "toolbar.sql")
+            button("sql", "script", "toolbar.sql")
                 .label("SQL")
                 .dropdown_caret(true)
                 .dropdown_menu(|menu, _, _| {
@@ -188,7 +194,7 @@ pub(super) fn toolbar(
                 .child(
                     command(
                         "commit",
-                        ce("commit"),
+                        "commit",
                         "command.commit",
                         Commit,
                         can.transaction,
@@ -198,7 +204,7 @@ pub(super) fn toolbar(
                 .child(
                     command(
                         "rollback",
-                        ce("rollback"),
+                        "rollback",
                         "command.rollback",
                         Rollback,
                         can.transaction,
@@ -206,50 +212,46 @@ pub(super) fn toolbar(
                     .label(tr("command.rollback")),
                 )
                 .child(
-                    button(
-                        "transaction-mode",
-                        ce("txn_auto"),
-                        "toolbar.transaction_mode",
-                    )
-                    .label(if auto {
-                        "Auto".to_owned()
-                    } else {
-                        tr("toolbar.manual")
-                    })
-                    .dropdown_caret(true)
-                    .dropdown_menu(move |menu, _, _| {
-                        menu.menu_with_check(
-                            tr("command.auto_commit"),
-                            auto,
-                            AutoCommit.boxed_clone(),
-                        )
-                        .menu_with_check(
-                            tr("command.manual_commit"),
-                            !auto,
-                            ManualCommit.boxed_clone(),
-                        )
-                        .separator()
-                        .menu_with_check(
-                            tr("command.read_committed"),
-                            matches!(isolation, None | Some(1 | 2)),
-                            ReadCommitted.boxed_clone(),
-                        )
-                        .menu_with_check(
-                            tr("command.repeatable_read"),
-                            isolation == Some(4),
-                            RepeatableRead.boxed_clone(),
-                        )
-                        .menu_with_check(
-                            tr("command.serializable"),
-                            isolation == Some(8),
-                            Serializable.boxed_clone(),
-                        )
-                    }),
+                    button("transaction-mode", "txn_auto", "toolbar.transaction_mode")
+                        .label(if auto {
+                            "Auto".to_owned()
+                        } else {
+                            tr("toolbar.manual")
+                        })
+                        .dropdown_caret(true)
+                        .dropdown_menu(move |menu, _, _| {
+                            menu.menu_with_check(
+                                tr("command.auto_commit"),
+                                auto,
+                                AutoCommit.boxed_clone(),
+                            )
+                            .menu_with_check(
+                                tr("command.manual_commit"),
+                                !auto,
+                                ManualCommit.boxed_clone(),
+                            )
+                            .separator()
+                            .menu_with_check(
+                                tr("command.read_committed"),
+                                matches!(isolation, None | Some(1 | 2)),
+                                ReadCommitted.boxed_clone(),
+                            )
+                            .menu_with_check(
+                                tr("command.repeatable_read"),
+                                isolation == Some(4),
+                                RepeatableRead.boxed_clone(),
+                            )
+                            .menu_with_check(
+                                tr("command.serializable"),
+                                isolation == Some(8),
+                                Serializable.boxed_clone(),
+                            )
+                        }),
                 )
                 .child(
                     command(
                         "transaction-log",
-                        ce("txn_log"),
+                        "txn_log",
                         "command.transaction_log",
                         TransactionLog,
                         session.connected,
@@ -260,7 +262,7 @@ pub(super) fn toolbar(
                 )
                 .child(separator(cx))
                 .child(selector(
-                    button("connection", ce("database"), "toolbar.connection")
+                    button("connection", "database", "toolbar.connection")
                         .label(
                             session
                                 .connection
@@ -290,7 +292,7 @@ pub(super) fn toolbar(
                         .child(name)
                 }))
                 .child(selector(
-                    button("schema", ce("folder"), "toolbar.schema")
+                    button("schema", "folder", "toolbar.schema")
                         .label(session.schema.clone().unwrap_or_else(|| "N/A".to_owned()))
                         .dropdown_caret(true)
                         .disabled(!session.connected),
@@ -301,13 +303,14 @@ pub(super) fn toolbar(
                 ))
         })
         .child(div().flex_1())
-        .child(command(
-            "search",
-            Icon::new(IconName::Search),
-            "command.palette",
-            CommandPalette,
-            true,
-        ))
+        .child(
+            Button::new("search")
+                .ghost()
+                .small()
+                .icon(IconName::Search)
+                .tooltip(tr("command.palette"))
+                .on_click(|_, window, cx| window.dispatch_action(CommandPalette.boxed_clone(), cx)),
+        )
 }
 
 #[cfg(test)]

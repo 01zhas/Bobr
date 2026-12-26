@@ -42,7 +42,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            appearance: Appearance::System,
+            // The chosen look of Bobr, docs/bobr/ui-style.md
+            appearance: Appearance::Dark,
             locale: None,
             scale: 1.0,
         }
@@ -102,8 +103,8 @@ impl Data {
         Settings {
             appearance: match text("appearance").as_str() {
                 Some("light") => Appearance::Light,
-                Some("dark") => Appearance::Dark,
-                _ => Appearance::System,
+                Some("system") => Appearance::System,
+                _ => Appearance::Dark,
             },
             locale: text("locale")
                 .as_str()

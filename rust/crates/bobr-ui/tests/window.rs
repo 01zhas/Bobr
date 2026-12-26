@@ -6,9 +6,11 @@ use std::path::PathBuf;
 
 use bobr_ui::layout::{self, EditorPanel, MainWindow, Source, data::Data};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::dock::DockPlacement;
+use gpui_kit::component::dock::{DockPlacement, PanelId};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px, size};
+use gpui_kit::{
+    AnyWindowHandle, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
+};
 
 fn directory(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("bobr-window-{name}-{}", Data::buffer_id()));
@@ -364,4 +366,47 @@ fn the_value_panel_shows_the_selected_value(cx: &mut TestAppContext) {
     press(cx, window, "f7");
     assert!(!right(cx));
     let _ = fs::remove_dir_all(root);
+}
+
+#[gpui_kit::test]
+fn a_tab_is_chosen_with_a_click_and_closed_with_the_middle_button(cx: &mut TestAppContext) {
+    setup(cx);
+    let root = directory("cards");
+    let data = Data::open(&root).unwrap();
+    let sources = [script("Scripts/one.sql"), script("Scripts/two.sql")];
+    for path in ["Scripts/one.sql", "Scripts/two.sql"] {
+        data.store
+            .save_script("General", path, b"select 1", None)
+            .unwrap();
+    }
+    let (window, main) = start(cx, &root);
+    for source in &sources {
+        open(cx, window, &main, source.clone());
+    }
+    let tab = |cx: &mut TestAppContext, source: &Source| {
+        let id = PanelId::from(editor(cx, source).entity_id());
+        let mut cx = VisualTestContext::from_window(window, cx);
+        // The selector of a test must be static
+        cx.debug_bounds(format!("tab-{id:?}").leak())
+            .expect("the tab is drawn")
+    };
+    let active = |cx: &mut TestAppContext| {
+        cx.update(|cx| MainWindow::active_editor(cx).map(|editor| editor.read(cx).source().clone()))
+    };
+    assert_eq!(active(cx), Some(sources[1].clone()));
+    let (first, second) = (tab(cx, &sources[0]), tab(cx, &sources[1]));
+    assert!(first.right() <= second.left(), "{first:?} {second:?}");
+
+    VisualTestContext::from_window(window, cx).simulate_click(first.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(active(cx), Some(sources[0].clone()));
+
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let button = MouseButton::Middle;
+    visual.simulate_mouse_down(second.center(), button, Modifiers::default());
+    visual.simulate_mouse_up(second.center(), button, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| MainWindow::editors(cx).len()), 1);
+    assert_eq!(active(cx), Some(sources[0].clone()));
+    fs::remove_dir_all(root).unwrap();
 }

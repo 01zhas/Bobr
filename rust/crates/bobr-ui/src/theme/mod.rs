@@ -2,9 +2,10 @@
 //! colours are still those of CE on Linux.
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
-use gpui_kit::{App, Window, px};
+use gpui_kit::{App, BoxShadow, Window, hsla, px};
 
 const LIGHT: &str = "Bobr Light";
 const DARK: &str = "Bobr Graphite";
@@ -36,6 +37,14 @@ pub(crate) fn init(cx: &mut App) {
         theme.dark_theme = dark;
     });
     Theme::sync_system_appearance(None, cx);
+    DARK_MODE.store(cx.theme().is_dark(), Ordering::Relaxed);
+}
+
+/// Icons are made without the context, so the mode is kept here for them too.
+static DARK_MODE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn is_graphite() -> bool {
+    DARK_MODE.load(Ordering::Relaxed)
 }
 
 /// Follows the light or dark appearance of the system while the window is open.
@@ -57,8 +66,35 @@ pub fn scale(cx: &App) -> f32 {
 pub fn apply(mode: ThemeMode, scale: f32, cx: &mut App) {
     // The change reloads the theme with its own font size, so the size is set after it
     Theme::change(mode, None, cx);
+    DARK_MODE.store(mode.is_dark(), Ordering::Relaxed);
     Theme::update(cx, |theme| {
         theme.font_size = px(FONT_SIZE * scale);
         theme.mono_font_size = px(MONO_FONT_SIZE * scale);
     });
+}
+
+/// The shadow of a panel and of what pops up over the window.
+pub fn panel_shadow(cx: &App) -> Vec<BoxShadow> {
+    let (shade, edge) = if cx.theme().is_dark() {
+        (0.38, 0.05)
+    } else {
+        (0.14, 0.)
+    };
+    vec![
+        BoxShadow::new(px(0.), px(5.), hsla(0., 0., 0., shade)).blur_radius(px(13.)),
+        BoxShadow::new(px(0.), px(1.), hsla(0., 0., 1., edge)).inset(),
+    ]
+}
+
+/// The shadow of the selected tab.
+pub fn tab_shadow(cx: &App) -> Vec<BoxShadow> {
+    let (shade, edge) = if cx.theme().is_dark() {
+        (0.35, 0.06)
+    } else {
+        (0.12, 0.)
+    };
+    vec![
+        BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., shade)).blur_radius(px(5.)),
+        BoxShadow::new(px(0.), px(1.), hsla(0., 0., 1., edge)).inset(),
+    ]
 }

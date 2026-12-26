@@ -11,7 +11,7 @@ use crate::theme::FONT_SIZE;
 
 /// An icon of CE by its name in [`assets`], 16 px at 100 % and growing with the UI scale.
 pub fn icon(name: &str) -> Img {
-    img(format!("dbeaver/{name}"))
+    img(assets::path(name))
         .size(rems(16. / FONT_SIZE))
         .flex_none()
 }

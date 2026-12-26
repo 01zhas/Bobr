@@ -28,6 +28,7 @@ command.save: Сохранить
 command.import_workspace: "Перенести из DBeaver…"
 command.quit: Выход
 command.close_tab: Закрыть
+layout.more_tabs: "Другие вкладки"
 command.close_others: Закрыть остальные
 command.close_all: Закрыть все
 command.pin_tab: Закрепить или открепить вкладку

@@ -67,13 +67,52 @@ icons! {
     "view" => "org.jkiss.dbeaver.model/icons/tree/view.svg",
 }
 
+/// The folders of the asset source: the icons as they are, and in the colours of the dark theme.
+const CE: &str = "dbeaver/";
+const GRAPHITE: &str = "dbeaver-graphite/";
+
+/// The path of an icon of CE for the theme in use.
+pub fn path(name: &str) -> String {
+    let folder = if crate::theme::is_graphite() {
+        GRAPHITE
+    } else {
+        CE
+    };
+    format!("{folder}{name}")
+}
+
+/// The drawing stays, the colours become those of `docs/bobr/ui-style.md`.
+fn graphite(name: &str, icon: &[u8]) -> Vec<u8> {
+    let mut icon = String::from_utf8_lossy(icon).into_owned();
+    if name.starts_with("folder") {
+        // The first area is the folder itself, what lies on it keeps the colours of its kind
+        icon = icon
+            .replacen("fill=\"white\"", "fill=\"#CF7F2A\"", 1)
+            .replace("#71717A", "#F2A550");
+    }
+    for (from, to) in [
+        ("fill=\"white\"", "fill=\"#DFEAF6\""),
+        ("#3387C5", "#58A6EE"),
+        ("#ED8000", "#F4A04A"),
+        ("#4FA143", "#69C274"),
+        ("#F44D20", "#F4705A"),
+        ("#71717A", "#8B92A0"),
+    ] {
+        icon = icon.replace(from, to);
+    }
+    icon.into_bytes()
+}
+
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match path.strip_prefix("dbeaver/") {
+        match path.strip_prefix(CE) {
             Some(name) => Ok(dbeaver_icon(name).map(Cow::Borrowed)),
-            None => gpui_kit::assets::Assets.load(path),
+            None => match path.strip_prefix(GRAPHITE) {
+                Some(name) => Ok(dbeaver_icon(name).map(|icon| Cow::Owned(graphite(name, icon)))),
+                None => gpui_kit::assets::Assets.load(path),
+            },
         }
     }
 

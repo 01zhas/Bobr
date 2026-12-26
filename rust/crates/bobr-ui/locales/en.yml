@@ -29,6 +29,7 @@ command.save: Save
 command.import_workspace: "Import from DBeaver…"
 command.quit: Exit
 command.close_tab: Close
+layout.more_tabs: "More tabs"
 command.close_others: Close others
 command.close_all: Close all
 command.pin_tab: Pin or unpin tab

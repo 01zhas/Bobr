@@ -1,6 +1,7 @@
 //! The main window of the client: menu bar, the dock with its panels and editors, status line.
 //! The places of the panels are those of the DBeaver perspective.
 
+mod cards;
 pub mod commands;
 pub mod data;
 pub mod panels;
