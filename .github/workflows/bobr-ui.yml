@@ -102,15 +102,27 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: dbeaver
         run: tools/bobr/macos/package.sh "$RUNNER_TEMP/out"
+      # Built binaries: Homebrew has none for Intel and would compile for most of an hour.
+      # They have no psql, so the table of the connection test is made in single-user mode.
       - name: Start PostgreSQL
         if: ${{ !cancelled() }}
+        timeout-minutes: 10
         run: |
-          brew install postgresql@16
-          pg="$(brew --prefix postgresql@16)/bin"
-          "$pg/initdb" -D "$RUNNER_TEMP/pg" -U postgres --auth=trust --encoding=UTF8
-          "$pg/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -h 127.0.0.1" -l "$RUNNER_TEMP/pg.log" start
-          "$pg/psql" -h 127.0.0.1 -p 55432 -U postgres -d postgres -v ON_ERROR_STOP=1 \
-            -c 'create table rhub_orders (rhub_total numeric)'
+          if [ "$(uname -m)" = arm64 ]; then
+            platform=darwin-arm64v8 sum=f8c8cbd962a25a15e918fe094813a9ad48e6c99e0c9e93a1cf98b986cb840dd7
+          else
+            platform=darwin-amd64 sum=551a49cfc9997905b271bc49e06e5e55f2874e1606d8ff88993700520addab30
+          fi
+          name=embedded-postgres-binaries-$platform
+          mkdir "$RUNNER_TEMP/pgsql"
+          cd "$RUNNER_TEMP/pgsql"
+          curl -fsSL --retry 5 -o postgres.jar "https://repo1.maven.org/maven2/io/zonky/test/postgres/$name/16.16.0/$name-16.16.0.jar"
+          echo "$sum  postgres.jar" | shasum -a 256 -c -
+          unzip -q postgres.jar '*.txz'
+          tar -xf ./*.txz
+          bin/initdb -D "$RUNNER_TEMP/pg" -U postgres --auth=trust --encoding=UTF8
+          echo 'create table rhub_orders (rhub_total numeric)' | bin/postgres --single -j -D "$RUNNER_TEMP/pg" postgres
+          bin/pg_ctl -D "$RUNNER_TEMP/pg" -o "-p 55432 -h 127.0.0.1 -k ''" -l "$RUNNER_TEMP/pg.log" -w start
       - name: Connect to PostgreSQL with the Java, worker and driver of the application
         if: ${{ !cancelled() }}
         working-directory: dbeaver/rust/crates/bobr-ui
