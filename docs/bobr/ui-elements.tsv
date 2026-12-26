@@ -171,7 +171,7 @@ place	element	name	state	ui_issue	function_issue	note
 Панель инструментов	org.jkiss.dbeaver.ui.tools.select.schema	Select active schema	не так	BOBR-274		исчезает без редактора
 Панель инструментов	code:search	Поиск по командам	есть			
 Панель инструментов	code:perspective	Переключатель перспективы и значок справа	нет	BOBR-274		
-Панель инструментов	code:db-search	Поиск по базе со списком	нет	BOBR-274	BOBR-256	поиск объектов есть в навигаторе
+Панель инструментов	code:db-search	Поиск по базе со списком	нет	BOBR-274		поиск по базе есть в окне из меню навигатора, пункта на этом месте нет
 Панель инструментов: список Commit	org.jkiss.dbeaver.core.commit	Commit	не так	BOBR-274		функция есть, но не на этом месте
 Панель инструментов: список Commit	org.jkiss.dbeaver.core.txn.log	Transaction log	не так	BOBR-274		функция есть, но не на этом месте
 Панель инструментов: список Git	org.jkiss.dbeaver.core.view.toggle	Show/Hide view	не так	BOBR-274		функция есть, но не на этом месте
@@ -451,7 +451,7 @@ SQL-редактор: меню полосы номеров строк	org.jkiss.
 Диаграмма: панель	code:palette	Палитра справа: заметка, связь	не так	BOBR-278		заметка есть кнопкой
 Вид	com.dbeaver.ssh.tunnels	SSH tunnel explorer	нет	BOBR-278	BOBR-259	
 Вид	org.eclipse.pde.runtime.LogView	Error Log	нет	BOBR-278	BOBR-257	
-Вид	org.eclipse.search.ui.views.SearchView	Search	нет	BOBR-278	BOBR-256	
+Вид	org.eclipse.search.ui.views.SearchView	Search	нет	BOBR-278		поиск есть в окне из меню навигатора, отдельного вида нет
 Вид	org.eclipse.ui.texteditor.TemplatesView	Templates	нет	BOBR-278	BOBR-252	
 Вид	org.eclipse.ui.views.ContentOutline	Outline	нет	BOBR-278	BOBR-252	
 Вид	org.eclipse.ui.views.ProgressView	Background Tasks	нет	BOBR-278	BOBR-257	

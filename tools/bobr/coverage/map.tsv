@@ -156,7 +156,7 @@ bundle	org.jkiss.dbeaver.ui.editors.sql.terminal	ui	BOBR-108,BOBR-131,BOBR-252	r
 bundle	org.jkiss.dbeaver.ui.editors.xml	ui	BOBR-107,BOBR-254	rust/crates/bobr-ui/tests/viewers.rs	partial
 bundle	org.jkiss.dbeaver.ui.forms	ui	BOBR-87,BOBR-102		excluded
 bundle	org.jkiss.dbeaver.ui.navigator	ui	BOBR-88,BOBR-103,BOBR-141,BOBR-255,BOBR-285	rust/crates/bobr-ui/tests/navigator.rs	partial
-bundle	org.jkiss.dbeaver.ui.search	ui	BOBR-88,BOBR-103,BOBR-256	rust/crates/bobr-ui/tests/navigator.rs	partial
+bundle	org.jkiss.dbeaver.ui.search	ui	BOBR-88,BOBR-103,BOBR-256,BOBR-287	rust/crates/bobr-ui/tests/navigator.rs,rust/crates/bobr-ui/tests/find.rs,rust/crates/bobr-providers/tests/pg_live.rs	partial
 bundle	org.jkiss.dbeaver.ui.statistics	ui	BOBR-96,BOBR-125		excluded
 bundle	org.jkiss.dbeaver.ui.swt.linux	infra	BOBR-87,BOBR-143		excluded
 bundle	org.jkiss.dbeaver.ui.swt.macos	infra	BOBR-87,BOBR-143,BOBR-266		deferred
